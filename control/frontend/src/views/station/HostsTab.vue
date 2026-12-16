@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HostText from '@/components/HostText.vue'
 import { computed, onMounted, ref } from 'vue'
 import { RefreshCw, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -109,12 +110,12 @@ onMounted(load)
         <ErrorAlert title="Domain nicht gespeichert" :message="hostAction.error.value" />
         <table v-if="data.hosts.length" class="bc-table">
           <thead>
-            <tr><th>Domain</th><th class="bc-hide-narrow">DNS-Prüfung</th><th><span class="bc-sr">Aktionen</span></th></tr>
+            <tr><th class="rp-col-wide">Domain</th><th class="bc-hide-narrow">DNS-Prüfung</th><th><span class="bc-sr">Aktionen</span></th></tr>
           </thead>
           <tbody>
             <tr v-for="host in data.hosts" :key="host.id">
               <td>
-                <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <span class="rp-mono">{{ host.host }}</span></span>
+                <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <HostText :text="host.host" /></span>
                 <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}</span>
               </td>
               <td class="bc-hide-narrow">{{ host.dns_message ?? dnsLabel(host) }}</td>
@@ -152,12 +153,12 @@ onMounted(load)
         <ErrorAlert title="Altadresse nicht gespeichert" :message="aliasAction.error.value" />
         <table v-if="data.aliases.length" class="bc-table">
           <thead>
-            <tr><th>Adresse</th><th class="bc-hide-narrow">Führt zu</th><th><span class="bc-sr">Aktionen</span></th></tr>
+            <tr><th class="rp-col-wide">Adresse</th><th class="bc-hide-narrow">Führt zu</th><th><span class="bc-sr">Aktionen</span></th></tr>
           </thead>
           <tbody>
             <tr v-for="alias in data.aliases" :key="alias.id">
               <td>
-                <span class="bc-row-title rp-mono">{{ aliasAddress(alias) }}</span>
+                <span class="bc-row-title"><HostText :text="aliasAddress(alias)" /></span>
                 <span class="bc-row-sub bc-only-narrow">{{ target(alias) }}</span>
               </td>
               <td class="bc-hide-narrow">{{ target(alias) }}</td>

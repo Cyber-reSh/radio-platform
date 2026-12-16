@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HostText from '@/components/HostText.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ExternalLink, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -73,8 +74,8 @@ onMounted(load)
 
       <dl v-if="hosts && hosts.hosts.length" class="rp-facts" aria-label="Eigene Domains">
         <template v-for="host in hosts.hosts" :key="host.id">
-          <dt class="rp-mono">{{ host.host }}</dt>
-          <dd><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" show-label /><span v-if="host.dns_message" class="rp-hint"> {{ host.dns_message }}</span></dd>
+          <dt><HostText :text="host.host" /></dt>
+          <dd><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" show-label /><p v-if="host.dns_message" class="rp-hint rp-facts__note">{{ host.dns_message }}</p></dd>
         </template>
       </dl>
 

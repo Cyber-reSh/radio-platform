@@ -21,3 +21,8 @@ export function dnsLabel(host: CustomHost): string {
 export function aliasAddress(alias: HostAlias): string {
   return `${alias.host ?? '*'}${alias.port !== null ? `:${alias.port}` : ''}${alias.path}`
 }
+
+/** Zerlegt Domain oder Adresse in Teile, nach denen umbrochen werden darf: nach „.“, „:“ und „/“. */
+export function breakParts(text: string): string[] {
+  return text.split(/(?<=[.:/])/).filter((part) => part !== '')
+}

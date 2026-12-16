@@ -129,3 +129,7 @@
 .rp-inline-form > div { flex: 1 1 18rem; }
 .rp-progress { font-weight: 700; color: var(--bc-text-loud); }
 .rp-inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-left: 4px; }
+/* Domains und Adressen in Tabellen: Umbruch nur an den Stellen, die HostText vorgibt. */
+.rp-host { overflow-wrap: normal; word-break: normal; }
+@media (min-width: 640px) { .rp-col-wide { width: 40%; } }
+.rp-facts__note { margin: 4px 0 0; }

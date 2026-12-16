@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import HostsTab from '../src/views/station/HostsTab.vue'
 import MigrationTab from '../src/views/station/MigrationTab.vue'
+import { breakParts } from '../src/lib/hosts'
 import type { HostsResponse, MigrationResponse, StationDetail } from '../src/types'
 
 const station = { slug: 'visador', name: 'Visador Radio' } as unknown as StationDetail
@@ -83,6 +84,13 @@ describe('Domains', () => {
     await flushPromises()
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.find('button').exists()).toBe(false)
+  })
+})
+
+describe('Umbruch von Adressen', () => {
+  it('bricht nur nach Punkt, Doppelpunkt und Schrägstrich um', () => {
+    expect(breakParts('listen.visador.example:8040/visador.mp3')).toEqual(['listen.', 'visador.', 'example:', '8040/', 'visador.', 'mp3'])
+    expect(breakParts('*:8040/')).toEqual(['*:', '8040/'])
   })
 })
 
