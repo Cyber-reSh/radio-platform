@@ -7,8 +7,9 @@ case "${1:-web}" in
     exec frankenphp run --config /etc/frankenphp/Caddyfile
     ;;
   worker)
+    # Verarbeitet die Warteschlange und die wiederkehrenden Aufgaben (Live-Daten, Alarme).
     # Endet nach WORKER_TIME_LIMIT Sekunden von selbst; der Container startet dann neu und lädt frischen Code.
-    exec php bin/console messenger:consume async \
+    exec php bin/console messenger:consume async scheduler_default \
       --time-limit="${WORKER_TIME_LIMIT:-3600}" --memory-limit="${WORKER_MEMORY_LIMIT:-256M}" --no-interaction
     ;;
   migrate)

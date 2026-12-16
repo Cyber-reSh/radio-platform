@@ -80,7 +80,7 @@ final class InvitationTest extends ApiTestCase
         self::assertStringContainsString('Der Link gilt 1 Stunden', $this->mailText());
         $invitation = $this->em()->getRepository(Invitation::class)->findOneBy(['email' => 'neu@example.org']);
         self::assertNotNull($invitation);
-        self::assertEquals(new \DateTimeImmutable('2026-12-16 11:00:00'), $invitation->expiresAt());
+        self::assertEquals($clock->now()->modify('+1 hour'), $invitation->expiresAt());
         $token = $this->mailToken('/invite/');
 
         $clock->modify('+61 minutes');

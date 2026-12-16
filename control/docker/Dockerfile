@@ -1,0 +1,55 @@
+# Abbild von control: FrankenPHP (Caddy mit PHP 8.4) liefert Oberfläche, API und statische Dateien aus einem Prozess.
+# Dasselbe Abbild läuft als Worker (`worker`) und für Migrationen (`migrate`), siehe docker/entrypoint.sh.
+# Bauen aus der Wurzel des Repositorys: docker build -f control/docker/Dockerfile .
+ARG NODE_IMAGE=node:24-trixie-slim
+ARG COMPOSER_IMAGE=composer:2
+ARG PHP_IMAGE=dunglas/frankenphp:1-php8.4-trixie
+
+FROM ${NODE_IMAGE} AS frontend
+WORKDIR /build/frontend
+COPY control/frontend/package.json control/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY control/frontend/ ./
+RUN mkdir -p /build/public && npx vite build
+
+FROM ${COMPOSER_IMAGE} AS composer
+
+FROM composer AS vendor
+WORKDIR /build
+COPY control/composer.json control/composer.lock control/symfony.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress --prefer-dist --ignore-platform-reqs
+
+FROM ${PHP_IMAGE} AS app
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && install-php-extensions pdo_pgsql intl opcache zip
+ENV APP_ENV=prod \
+    APP_DEBUG=0 \
+    FFMPEG_BIN=/usr/bin/ffmpeg \
+    FALLBACK_DIR=/fallback \
+    SETUP_CODE_PATH=/app/var/setup-code \
+    PHP_TIMEZONE=Europe/Berlin \
+    PHP_UPLOAD_MAX_FILESIZE=60M \
+    PHP_POST_MAX_SIZE=64M \
+    PHP_MEMORY_LIMIT=256M
+COPY control/docker/php.ini $PHP_INI_DIR/conf.d/zz-control.ini
+COPY control/docker/Caddyfile /etc/frankenphp/Caddyfile
+COPY control/docker/entrypoint.sh /usr/local/bin/control-entrypoint
+COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+WORKDIR /app
+COPY control/ ./
+COPY --from=vendor /build/vendor ./vendor
+COPY --from=frontend /build/public/app ./public/app
+RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
+ && mkdir -p var/cache var/log /fallback \
+ && composer dump-autoload --no-dev --classmap-authoritative --no-interaction \
+ && APP_SECRET=build-only php bin/console cache:warmup --no-optional-warmers \
+ && chmod 0755 /usr/local/bin/control-entrypoint \
+ && useradd --system --uid 10002 --home-dir /app --shell /usr/sbin/nologin control \
+ && chown -R control:control var /fallback /data /config
+USER control
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]
+ENTRYPOINT ["/usr/local/bin/control-entrypoint"]
+CMD ["web"]

@@ -1,0 +1,103 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import StatusIcon from '@/components/StatusIcon.vue'
+import { api, errorMessage } from '@/api'
+import type { EncoderState, LiveResponse, StationDetail, State } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const data = ref<LiveResponse | null>(null)
+const error = ref('')
+const now = ref(Date.now())
+let timer: ReturnType<typeof setTimeout> | undefined
+let clock: ReturnType<typeof setInterval> | undefined
+
+const ENCODER: Record<EncoderState, { state: State; label: string }> = {
+  running: { state: 'ok', label: 'Encoder läuft' },
+  restarting: { state: 'warn', label: 'Encoder startet neu' },
+  stopped: { state: 'error', label: 'Encoder gestoppt' },
+  unknown: { state: 'off', label: 'Zustand des Encoders unbekannt' },
+}
+
+async function load(): Promise<void> {
+  try {
+    data.value = await api<LiveResponse>('GET', `/api/stations/${props.station.slug}/live`)
+    error.value = ''
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+  timer = setTimeout(load, Math.max(2, data.value?.refresh_seconds ?? 10) * 1000)
+}
+
+onMounted(() => {
+  void load()
+  clock = setInterval(() => (now.value = Date.now()), 1000)
+})
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  clearInterval(clock)
+})
+
+const live = computed(() => data.value?.live ?? null)
+const age = computed(() => (live.value?.updated_at ? Math.max(0, Math.round((now.value - Date.parse(live.value.updated_at)) / 1000)) : null))
+const stale = computed(() => age.value !== null && data.value !== null && age.value > data.value.refresh_seconds * 3)
+const encoder = computed(() => ENCODER[live.value?.encoder_state ?? 'unknown'])
+const declared = computed(() => props.station.source_codec.toUpperCase())
+
+function ageText(seconds: number): string {
+  if (seconds < 90) return `vor ${seconds} Sekunden`
+  if (seconds < 5400) return `vor ${Math.round(seconds / 60)} Minuten`
+  return `vor ${Math.round(seconds / 3600)} Stunden`
+}
+
+const number = new Intl.NumberFormat('de-DE')
+</script>
+
+<template>
+  <div class="bc-panel__body rp-live">
+    <ErrorAlert title="Live-Daten nicht geladen" :message="error" />
+
+    <p v-if="data && !live" class="rp-empty">
+      Für diesen Sender liegen noch keine Live-Daten vor. Der Worker fragt Icecast und den Encoder alle {{ data.refresh_seconds }} Sekunden ab;
+      bleibt die Anzeige leer, prüfe im Betrieb, ob der Worker läuft.
+    </p>
+
+    <template v-if="live">
+      <div v-if="stale" class="bc-alert bc-alert--warn" role="status" data-testid="live-stale">
+        <p class="bc-alert__title">Die Live-Daten sind veraltet</p>
+        <p>Der letzte Stand ist {{ ageText(age ?? 0) }} entstanden. Icecast antwortet gerade nicht; die Zahlen unten zeigen den letzten bekannten Stand.</p>
+      </div>
+      <div v-if="live.source_format_mismatch && live.detected_format" class="bc-alert bc-alert--warn" role="status" data-testid="live-mismatch">
+        <p class="bc-alert__title">Die Quelle sendet ein anderes Format</p>
+        <p>
+          Die Quelle sendet {{ live.detected_format }}, eingetragen ist {{ declared }}. Der {{ declared }}-Stream wird deshalb neu kodiert.
+          Passe das Format der Quelle im Reiter „Quelle“ an.
+        </p>
+      </div>
+
+      <div class="bc-kpis">
+        <div class="bc-kpi"><p class="bc-kpi__value" data-testid="live-total">{{ number.format(live.listeners_total) }}</p><p class="bc-kpi__label">Hörer jetzt</p></div>
+        <div class="bc-kpi"><p class="bc-kpi__value">{{ number.format(live.peak_today) }}</p><p class="bc-kpi__label">Spitze heute</p></div>
+        <div v-for="stream in data?.streams ?? []" :key="stream.template" class="bc-kpi">
+          <p class="bc-kpi__value">{{ number.format(stream.listeners) }}</p><p class="bc-kpi__label">{{ stream.name }}</p>
+        </div>
+      </div>
+
+      <dl class="rp-facts">
+        <dt>Quelle</dt>
+        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="live.source_connected ? 'Quelle verbunden' : 'Quelle getrennt'" show-label data-testid="live-source" /></dd>
+        <dt>Encoder</dt>
+        <dd>
+          <StatusIcon :state="encoder.state" :label="encoder.label" show-label data-testid="live-encoder" />
+          <span v-if="live.encoder_restarts > 0" class="rp-hint"> · {{ live.encoder_restarts }} Neustarts seit dem Start des Agents</span>
+        </dd>
+        <dt>Format der Quelle</dt>
+        <dd>{{ live.detected_format ?? 'noch nicht erkannt' }}</dd>
+        <dt>Aktueller Titel</dt>
+        <dd class="rp-title">{{ live.current_title ?? 'kein Titel gemeldet' }}</dd>
+        <dt>Stand</dt>
+        <dd>{{ age === null ? 'Icecast hat noch nicht geantwortet' : ageText(age) }}</dd>
+      </dl>
+    </template>
+  </div>
+</template>

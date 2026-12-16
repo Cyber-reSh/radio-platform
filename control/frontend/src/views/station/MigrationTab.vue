@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ExternalLink, Trash2 } from '@lucide/vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import StatusIcon from '@/components/StatusIcon.vue'
+import SwitchField from '@/components/SwitchField.vue'
+import { api, errorMessage } from '@/api'
+import { useForm } from '@/lib/useForm'
+import { dnsLabel, dnsState } from '@/lib/hosts'
+import type { HostsResponse, MigrationItem, MigrationResponse, StationDetail } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const data = ref<MigrationResponse | null>(null)
+const hosts = ref<HostsResponse | null>(null)
+const loadError = ref<string | null>(null)
+const message = ref<string | null>(null)
+const empty = () => ({ label: '', url: '', kind: 'website', note: '' })
+const form = ref(empty())
+const { busy, error, fields, run } = useForm()
+const progress = computed(() => (data.value ? `${data.value.summary.switched} von ${data.value.summary.total} umgestellt` : ''))
+
+async function load(): Promise<void> {
+  try {
+    const [m, h] = await Promise.all([
+      api<MigrationResponse>('GET', `/api/stations/${props.station.slug}/migration-items`),
+      api<HostsResponse>('GET', `/api/stations/${props.station.slug}/hosts`),
+    ])
+    data.value = m
+    hosts.value = h
+  } catch (e) {
+    loadError.value = errorMessage(e)
+  }
+}
+
+async function create(): Promise<void> {
+  message.value = null
+  const body = { ...form.value, url: form.value.url || null, note: form.value.note || null }
+  const result = await run(() => api<MigrationItem>('POST', `/api/stations/${props.station.slug}/migration-items`, body))
+  if (!result) return
+  message.value = `„${result.label}“ steht jetzt in der Umzugsliste.`
+  form.value = empty()
+  await load()
+}
+
+async function toggle(item: MigrationItem, switched: boolean): Promise<void> {
+  const result = await run(() => api<MigrationItem>('PATCH', `/api/stations/${props.station.slug}/migration-items/${item.id}`, { switched }))
+  if (!result) return
+  await load()
+}
+
+async function remove(item: MigrationItem): Promise<void> {
+  if (!window.confirm(`„${item.label}“ aus der Umzugsliste entfernen?`)) return
+  const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/migration-items/${item.id}`))
+  if (!result) return
+  message.value = result.message
+  await load()
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="bc-panel__body rp-stack">
+    <p class="rp-hint">
+      Hier steht jede Stelle, an der die alten Stream-Adressen des Senders eingetragen sind: Website, Apps, Verzeichnisse wie radio.de und TuneIn.
+      Hake eine Stelle ab, sobald sie auf die neuen Adressen zeigt.
+    </p>
+    <ErrorAlert :message="loadError ?? error" />
+    <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
+
+    <template v-if="data">
+      <p v-if="data.summary.total" class="rp-progress" data-testid="migration-progress">{{ progress }}</p>
+
+      <dl v-if="hosts && hosts.hosts.length" class="rp-facts" aria-label="Eigene Domains">
+        <template v-for="host in hosts.hosts" :key="host.id">
+          <dt class="rp-mono">{{ host.host }}</dt>
+          <dd><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" show-label /><span v-if="host.dns_message" class="rp-hint"> {{ host.dns_message }}</span></dd>
+        </template>
+      </dl>
+
+      <table v-if="data.items.length" class="bc-table">
+        <thead>
+          <tr><th>Stelle</th><th class="bc-hide-narrow">Art</th><th>Umgestellt</th><th><span class="bc-sr">Aktionen</span></th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in data.items" :key="item.id">
+            <td>
+              <span class="bc-row-title">
+                <StatusIcon :state="item.switched ? 'ok' : 'warn'" :label="item.switched ? 'umgestellt' : 'noch offen'" />
+                {{ item.label }}
+                <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer" :title="item.url"><ExternalLink aria-hidden="true" class="rp-inline-icon" /><span class="bc-sr">{{ item.label }} öffnen</span></a>
+              </span>
+              <span class="bc-row-sub"><span class="bc-only-narrow">{{ item.kind_label }}</span><template v-if="item.note"><span class="bc-only-narrow"> · </span>{{ item.note }}</template></span>
+            </td>
+            <td class="bc-hide-narrow">{{ item.kind_label }}</td>
+            <td><SwitchField :model-value="item.switched" :label="`${item.label} umgestellt`" :disabled="!manage || busy" @update:model-value="(value: boolean) => toggle(item, value)" /></td>
+            <td class="rp-row-actions">
+              <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`${item.label} entfernen`" :disabled="busy" @click="remove(item)">
+                <Trash2 aria-hidden="true" /><span class="bc-sr">{{ item.label }} entfernen</span>
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="rp-hint">Die Umzugsliste ist noch leer.</p>
+
+      <form v-if="manage" class="rp-stack" @submit.prevent="create">
+        <h3 class="rp-section-title">Neue Stelle</h3>
+        <div class="rp-grid-2">
+          <div>
+            <label for="migration-label">Bezeichnung</label>
+            <input id="migration-label" v-model="form.label" class="bc-input" required maxlength="120" placeholder="z. B. radio.de" :aria-invalid="!!fields.label" />
+          </div>
+          <div>
+            <label for="migration-kind">Art</label>
+            <select id="migration-kind" v-model="form.kind" class="bc-select">
+              <option v-for="k in data.kinds" :key="k.key" :value="k.key">{{ k.label }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="migration-url">Adresse (optional)</label>
+            <input id="migration-url" v-model="form.url" class="bc-input rp-mono" type="url" maxlength="500" placeholder="https://" :aria-invalid="!!fields.url" />
+          </div>
+          <div>
+            <label for="migration-note">Notiz (optional)</label>
+            <input id="migration-note" v-model="form.note" class="bc-input" maxlength="2000" placeholder="z. B. Formular beim Support" />
+          </div>
+        </div>
+        <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">In die Liste aufnehmen</button></div>
+      </form>
+    </template>
+  </div>
+</template>

@@ -116,3 +116,16 @@
 .rp-guide summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 .rp-guide ol { margin: 8px 0 8px 20px; padding: 0; }
 .rp-guide li + li { margin-top: 6px; }
+
+/* Live-Ansicht ----------------------------------------------------------- */
+.rp-live .bc-alert { margin-bottom: 16px; }
+.rp-title { overflow-wrap: anywhere; }
+.rp-inline-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.rp-inline-action .rp-hint { margin: 0; }
+.rp-section-title { margin: 0; }
+.rp-subtitle { margin: 0; font-size: 1rem; }
+.rp-row-actions { white-space: nowrap; text-align: right; }
+.rp-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
+.rp-inline-form > div { flex: 1 1 18rem; }
+.rp-progress { font-weight: 700; color: var(--bc-text-loud); }
+.rp-inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-left: 4px; }

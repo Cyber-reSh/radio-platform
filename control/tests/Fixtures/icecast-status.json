@@ -1,0 +1,4 @@
+{"icestats":{"admin":"betrieb@example.org","host":"icecast","server_id":"Icecast 2.4.4","source":[
+{"listenurl":"http://icecast:8000/visador/mp3","listeners":7,"listener_peak":9,"server_name":"Visador Radio","server_type":"audio/mpeg"},
+{"listenurl":"http://icecast:8000/visador/aac-high","listeners":3,"listener_peak":3,"server_type":"audio/aac"},
+{"listenurl":"http://icecast:8000/wismar/mp3","listeners":11,"listener_peak":12,"server_type":"audio/mpeg"}]}}

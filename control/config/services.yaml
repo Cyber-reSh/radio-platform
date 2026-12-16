@@ -50,3 +50,17 @@ services:
             $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
             $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
             $fallbackDir: '%env(FALLBACK_DIR)%'
+
+    App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
+
+    App\Delivery\Application\TraefikConfig:
+        arguments:
+            $balancerService: '%env(TRAEFIK_BALANCER_SERVICE)%'
+            $certResolver: '%env(TRAEFIK_CERT_RESOLVER)%'
+            $httpEntryPoints: '%env(TRAEFIK_HTTP_ENTRYPOINTS)%'
+            $httpsEntryPoints: '%env(TRAEFIK_HTTPS_ENTRYPOINTS)%'
+
+when@test:
+    services:
+        App\Delivery\Application\DnsResolver:
+            class: App\Tests\Support\FakeDnsResolver

@@ -53,7 +53,9 @@ final readonly class ApiErrorSubscriber implements EventSubscriberInterface
                 // Nicht angemeldet: Die Security antwortet mit 401 über den Einstiegspunkt.
                 return;
             }
-            [$status, $code, $message] = [403, 'forbidden', 'Dafür fehlen dir die Rechte. Frag einen Administrator deines Senders.'];
+            // Interne Dienste bekommen den Grund aus #[IsGranted(message: …)], etwa welches Token fehlt.
+            $internal = str_starts_with($event->getRequest()->getPathInfo(), '/api/internal/') && $e->getMessage() !== 'Access Denied.';
+            [$status, $code, $message] = [403, 'forbidden', $internal ? $e->getMessage() : 'Dafür fehlen dir die Rechte. Frag einen Administrator deines Senders.'];
         } elseif ($e instanceof HttpExceptionInterface) {
             $status = $e->getStatusCode();
             [$code, $message] = match ($status) {

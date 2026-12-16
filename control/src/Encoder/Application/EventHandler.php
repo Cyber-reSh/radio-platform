@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace App\Encoder\Application;
 
+use App\Alerts\Application\SourceDownCheck;
+use App\Alerts\Infrastructure\CheckSourceDownMessage;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Shared\Application\ApiException;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\AuditRecorder;
 use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 /**
  * Verarbeitet Meldungen des Encoders: Verbindungen der Quelle, abgelehnte Anmeldungen und Titelwechsel.
@@ -25,6 +30,9 @@ final readonly class EventHandler
         private EntityManagerInterface $em,
         private AuditRecorder $audit,
         private ClockInterface $clock,
+        private MessageBusInterface $bus,
+        private SettingsRegistry $settings,
+        private SourceDownCheck $alerts,
     ) {
     }
 
@@ -43,11 +51,22 @@ final readonly class EventHandler
 
         match ($type) {
             SourceEvent::METADATA => $this->trackChanged($station, $at, $fields),
-            SourceEvent::DISCONNECTED => $this->openPlay($station)?->end($at),
+            SourceEvent::DISCONNECTED => $this->sourceDisconnected($station, $at),
             SourceEvent::CONNECTED => $this->sourceConnected($station, $fields),
             default => null,
         };
         $this->em->flush();
+        if ($type === SourceEvent::CONNECTED) {
+            $this->alerts->recovered($station, $at);
+        }
+    }
+
+    /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
+    private function sourceDisconnected(Station $station, \DateTimeImmutable $at): void
+    {
+        $this->openPlay($station)?->end($at);
+        $delay = $this->settings->int('alerts.source_down_after_seconds') * 1000;
+        $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
     }
 
     /** @param array<string, string> $fields */

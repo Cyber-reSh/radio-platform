@@ -115,6 +115,27 @@ export interface AuditEntry {
 
 export type State = 'ok' | 'warn' | 'error' | 'off'
 
+export type EncoderState = 'running' | 'restarting' | 'stopped' | 'unknown'
+
+export interface LiveSnapshot {
+  listeners: Record<string, number>
+  listeners_total: number
+  peak_today: number
+  source_connected: boolean
+  current_title: string | null
+  detected_format: string | null
+  source_format_mismatch: boolean
+  encoder_state: EncoderState
+  encoder_restarts: number
+  updated_at: string | null
+}
+
+export interface LiveResponse {
+  live: LiveSnapshot | null
+  streams: { template: string; name: string; listeners: number }[]
+  refresh_seconds: number
+}
+
 export interface RelayOutput {
   id: string
   stream: string
@@ -125,4 +146,50 @@ export interface RelayOutput {
   username: string | null
   label: string | null
   enabled: boolean
+}
+
+export interface CustomHost {
+  id: string
+  host: string
+  dns_ok: boolean | null
+  dns_message: string | null
+  dns_checked_at: string | null
+}
+
+export type StatusFormat = 'shoutcast-7' | 'currentsong' | 'icecast-json' | 'played-html'
+
+export interface HostAlias {
+  id: string
+  host: string | null
+  port: number | null
+  path: string
+  target_kind: 'stream' | 'status'
+  stream: string | null
+  status_format: StatusFormat | null
+}
+
+export interface HostsResponse {
+  hosts: CustomHost[]
+  aliases: HostAlias[]
+  legacy_ports: number[]
+  platform_host: string
+  platform_ips: string[]
+  status_formats: StatusFormat[]
+}
+
+export interface MigrationItem {
+  id: string
+  label: string
+  url: string | null
+  kind: string
+  kind_label: string
+  note: string | null
+  switched: boolean
+  switched_at: string | null
+}
+
+export interface MigrationResponse {
+  items: MigrationItem[]
+  kinds: { key: string; label: string }[]
+  summary: { total: number; switched: number }
 }

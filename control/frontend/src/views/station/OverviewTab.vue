@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import MailSentNotice from '@/components/MailSentNotice.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api } from '@/api'
 import { session } from '@/session'
@@ -14,6 +15,14 @@ const enabled = ref(props.station.enabled)
 const alertEmails = ref(props.station.alert_emails.join('\n'))
 const saved = ref(false)
 const { busy, error, fields, run } = useForm()
+const testForm = useForm()
+const testSent = ref<string | null>(null)
+
+async function sendTestAlert(): Promise<void> {
+  testSent.value = null
+  const result = await testForm.run(() => api<{ message: string }>('POST', `/api/stations/${props.station.slug}/alerts/test`))
+  if (result !== undefined) testSent.value = result.message
+}
 
 async function save(): Promise<void> {
   saved.value = false
@@ -42,7 +51,13 @@ async function save(): Promise<void> {
         <label for="station-alerts">Kontakte für Alarme</label>
         <div>
           <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" aria-describedby="station-alerts-hint"></textarea>
-          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Quelle ausfällt und wenn sie wieder läuft.</p>
+          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Quelle ausfällt und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.</p>
+          <div v-if="manage" class="rp-inline-action">
+            <button class="bc-button bc-button--secondary" type="button" :disabled="testForm.busy.value" data-testid="alert-test" @click="sendTestAlert">Testalarm schicken</button>
+            <p class="rp-hint">Schickt eine Testmail an die gespeicherten Kontakte. Speichere neue Adressen vorher.</p>
+          </div>
+          <ErrorAlert title="Testalarm nicht verschickt" :message="testForm.error.value" />
+          <MailSentNotice title="Testalarm ist unterwegs" :message="testSent" />
         </div>
       </div>
     </div>
