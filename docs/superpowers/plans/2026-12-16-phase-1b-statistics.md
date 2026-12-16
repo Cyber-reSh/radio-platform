@@ -44,32 +44,43 @@ GeoIP-Quelle, Dompdf für das PDF, Diagramme als SVG aus PHP (Bericht) und als V
 
 ---
 
-### Aufgabe 1: Icecast-Zugriffsprotokoll und Vector auf dem Origin
+### Aufgabe 1: Zugriffsprotokoll von Traefik und Vector auf dem Origin
+
+Rohquelle ist das Zugriffsprotokoll von Traefik (Entwurf, „Rohquelle der Statistik“).
 
 **Dateien:**
-- Ändern: `icecast/icecast.xml.template` (`<accesslog>` mit Dauer, `<logarchive>` aus), `deploy/origin/compose.yaml`
-  (Dienst `vector`, Volume `icecast-logs` lesend, Volume `vector-buffer`)
-- Neu: `deploy/vector/vector.yaml` (Quelle `file` auf `access.log*`, Sink `http` nach `${CONTROL_INGEST_URL}` mit
-  `Authorization: Bearer ${INGEST_TOKEN}`, Puffer `disk` mit `VECTOR_BUFFER_MAX_BYTES`, Wiederholung unbegrenzt),
-  `deploy/vector/tests/vector.test.sh`
+- Ändern: `deploy/origin/compose.yaml` (Traefik: `--accesslog` als JSON in `/logs/access.log`, Kopfzeilen außer
+  `User-Agent` und `Referer` verworfen, Volume `traefik-logs`; Dienst `vector`, Volume `traefik-logs` lesend, Volume
+  `vector-buffer`; Dienst `logrotate` im Prozessraum von Traefik, rotiert stündlich und schickt `USR1`, löscht nach
+  `LOG_RETENTION_DAYS`)
+- Neu: `deploy/vector/vector.yaml` (Quelle `file` auf `access.log*`, Filter auf Router der Hörer-Adressen und Status
+  200, Sink `http` nach `${CONTROL_INGEST_URL}` mit `Authorization: Bearer ${INGEST_TOKEN}`, Puffer `disk` mit
+  `VECTOR_BUFFER_MAX_BYTES`, Wiederholung unbegrenzt), `deploy/vector/tests/vector.test.sh`
+- Ändern: Altports laufen über Traefik: der Start von Traefik macht aus `LEGACY_LISTENER_PORTS` Eingänge,
+  `deploy.sh render` gibt die Ports bei Traefik frei, `traefik/dynamic.yml` leitet jeden an denselben Port des
+  Verteilers (der dort weiter lauscht und Aliase nach Port zuordnet)
 - Ändern: `deploy/origin/.env.example` (`INGEST_TOKEN`, `CONTROL_INGEST_URL`, `VECTOR_BUFFER_MAX_BYTES` Vorgabe 2 GiB,
-  `LOG_RETENTION_DAYS` Vorgabe 7)
+  `LOG_RETENTION_DAYS` Vorgabe 7, `LOG_ROTATE_INTERVAL` Vorgabe 3600 s)
 
 **Schnittstellen:**
-- Erzeugt: JSON-Zeilen `{"node": "<NODE_NAME>", "file": "...", "offset": <int>, "line": "<Zeile>"}` als Array je Anfrage.
-  `node` + `file` + `offset` ist eindeutig und dient Aufgabe 3 als Schlüssel gegen Doppel.
+- Erzeugt: je Anfrage ein JSON-Array `[{"node": "<NODE_NAME>", "line": "<Zeile von Traefik>"}, …]`. Doppelte
+  Lieferungen erkennt Aufgabe 3 an `node` und SHA-256 der Zeile: Nach dem Drehen beginnt `access.log` wieder bei
+  Offset 0, Datei und Offset taugen deshalb nicht als Schlüssel; Traefik schreibt Beginn auf die Nanosekunde, Adresse
+  und Port des Hörers in jede Zeile.
 
-- [ ] Schritt 1: `vector validate` im Container mit Beispielkonfiguration läuft grün (Test-Skript).
-- [ ] Schritt 2: Test mit Attrappe als Ziel: zehn Zeilen in `access.log`, Ziel antwortet erst mit 503, dann 202; alle
-  zehn kommen an, jede genau einmal mit Offset.
-- [ ] Schritt 3: logrotate im Icecast-Container nach `LOG_RETENTION_DAYS`.
-- [ ] Schritt 4: Commit „Statistik: Zugriffsprotokoll und Vector“.
+- [x] Schritt 1: `vector validate` im Container mit der Konfiguration (`deploy/origin/vector/tests/vector.test.sh`).
+- [x] Schritt 2: Attrappe als Ziel: zehn Zeilen, Ziel antwortet zwei Mal 503, dann 202; alle kommen genau einmal an.
+- [x] Schritt 3: Drehen: umbenannte Datei wird zu Ende gelesen, neue Datei gelesen, `logrotate.sh` schickt USR1 und
+  entfernt nach `LOG_RETENTION_DAYS` (Vorgabe und 2 Tage).
+- [x] Schritt 4: Traefik (`deploy/origin/tests/traefik.test.sh`): Altports landen beim selben Port des Verteilers, das
+  Protokoll hat Pfad samt Parametern, die Oberfläche fehlt darin (Gegenprobe ohne Abschaltung rot), USR1 öffnet neu.
+- [x] Schritt 5: Commit „Statistik: Zugriffsprotokoll von Traefik und Vector“.
 
 ### Aufgabe 2: Datenmodell Statistik
 
 **Dateien:**
 - Neu: `control/src/Stats/Domain/IngestBatch.php` (`ingest_batches`: `node`, `received_at`, `lines` JSONB, `processed_at`)
-- Neu: `control/src/Stats/Domain/Connection.php` (`stats_connections`: `node`, `file`, `offset` eindeutig, `station_id`,
+- Neu: `control/src/Stats/Domain/Connection.php` (`stats_connections`: `node` und `line_hash` eindeutig, `station_id`,
   `stream_id`, `started_at`, `ended_at`, `listener_key`, `country`, `region`, `city`, `asn`, `user_agent`, `referer`,
   `channel`, `player`, `device`, `excluded_reason` NULL)
 - Neu: `control/src/Stats/Domain/ListeningSession.php` (`stats_sessions`, partitioniert nach `started_at` je Monat:
@@ -103,7 +114,7 @@ GeoIP-Quelle, Dompdf für das PDF, Diagramme als SVG aus PHP (Bericht) und als V
 - Erzeugt: `202 {"accepted": <n>}`; 401 ohne Token, 413 über `stats.ingest_max_lines` (Vorgabe 5000) mit Meldung
   „Zu viele Zeilen in einer Anfrage. Setze batch.max_events in Vector auf höchstens 5000.“
 
-- [ ] Schritt 1: Tests `testBatchIsStoredAndQueued`, `testDuplicateOffsetsCountOnce`, `testUnknownNodeIsRejected`,
+- [ ] Schritt 1: Tests `testBatchIsStoredAndQueued`, `testDuplicateLinesCountOnce`, `testUnknownNodeIsRejected`,
   `testOversizedBatchIsExplained`.
 - [ ] Schritt 2: Umsetzen: Endpunkt schreibt nur `ingest_batches` und stellt die Nachricht ein.
 - [ ] Schritt 3: Commit.
@@ -111,8 +122,9 @@ GeoIP-Quelle, Dompdf für das PDF, Diagramme als SVG aus PHP (Bericht) und als V
 ### Aufgabe 4: Verarbeitung der Zeilen zu Verbindungen
 
 **Dateien:**
-- Neu: `control/src/Stats/Application/AccessLogParser.php` (Icecast-Format: IP, Zeit, Anfrage, Status, Bytes,
-  Referer, User-Agent, Dauer), `GeoLookup.php` (Schnittstelle) mit `Infrastructure/DbIpGeoLookup.php` (mmdb über
+- Neu: `control/src/Stats/Application/AccessLogParser.php` (JSON-Zeile von Traefik: `ClientHost`, `StartUTC`,
+  `Duration` in ns, `RequestPath` samt Parametern, `RequestHost`, `DownstreamStatus`, `DownstreamContentSize`,
+  `RouterName`, `request_User-Agent`, `request_Referer`), `GeoLookup.php` (Schnittstelle) mit `Infrastructure/DbIpGeoLookup.php` (mmdb über
   `geoip2/geoip2`), `ListenerKey.php`, `Classifier.php` (Verbreitungsweg aus `src`, Referer, User-Agent nach
   `stats.platform_patterns`; Player und Gerät aus User-Agent; Filter nach `stats.bot_patterns`, `stats.excluded_asns`,
   `stats.excluded_networks`)
@@ -124,7 +136,7 @@ GeoIP-Quelle, Dompdf für das PDF, Diagramme als SVG aus PHP (Bericht) und als V
 - Erzeugt: `AccessLogParser::parse(string $line): ?ParsedAccess` (null bei Zeilen, die kein Hörer-Abruf sind, etwa
   `/status-json.xsl` oder Status ≥ 400); `Classifier::classify(ParsedAccess, GeoResult): Classification`.
 
-- [ ] Schritt 1: Tests mit echten Zeilenformaten aus Icecast 2.4 (Fixture-Datei, Daten erfunden): Mount auf Sender und
+- [ ] Schritt 1: Tests mit echten Zeilenformaten aus Traefik 3.6 (Fixture-Datei, Daten erfunden): Mount auf Sender und
   Stream, Dauer, IPv6, fehlender Referer, `?src=radiode`, Bot „curl“, ASN eines Rechenzentrums ausgeschlossen.
 - [ ] Schritt 2: Test `testIpIsNeverStored`: nach der Verarbeitung steht die IP in keiner Spalte und in keinem Log.
 - [ ] Schritt 3: Umsetzen.

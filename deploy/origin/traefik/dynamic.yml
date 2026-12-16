@@ -9,6 +9,9 @@ http:
       entryPoints: [websecure]
       service: control
       middlewares: [secure-headers]
+      # Die Oberfläche gehört nicht in die Hörerstatistik.
+      observability:
+        accessLogs: false
       tls:
         certResolver: wildcard
         domains:
@@ -19,6 +22,8 @@ http:
       entryPoints: [web]
       service: control
       middlewares: [to-https]
+      observability:
+        accessLogs: false
 
     # Hörer-Adressen: HTTPS mit Wildcard; HTTP bleibt für alte Player und Empfänger offen.
     stream:
@@ -49,6 +54,15 @@ http:
       rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
       entryPoints: [web]
       service: icecast
+
+    # Altports (LEGACY_LISTENER_PORTS): Traefik nimmt sie an, damit jede Hörerverbindung im Zugriffsprotokoll steht,
+    # und reicht sie an denselben Port des Verteilers weiter; der Verteiler ordnet Aliase nach Port zu.
+{{- range $port := splitList "," (env "LEGACY_LISTENER_PORTS" | replace " " "") }}{{ if $port }}
+    legacy-{{ $port }}:
+      rule: PathPrefix(`/`)
+      entryPoints: [legacy-{{ $port }}]
+      service: balancer-legacy-{{ $port }}
+{{- end }}{{ end }}
 
   middlewares:
     to-https:
@@ -81,3 +95,11 @@ http:
           flushInterval: 100ms
         servers:
           - url: http://icecast:8000
+{{- range $port := splitList "," (env "LEGACY_LISTENER_PORTS" | replace " " "") }}{{ if $port }}
+    balancer-legacy-{{ $port }}:
+      loadBalancer:
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: http://balancer:{{ $port }}
+{{- end }}{{ end }}

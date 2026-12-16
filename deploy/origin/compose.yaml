@@ -47,6 +47,17 @@ services:
   traefik:
     <<: *restart
     image: ${TRAEFIK_IMAGE:-traefik:v3.6}
+    # Altports aus LEGACY_LISTENER_PORTS werden je ein Eingang „legacy-<port>“; deploy.sh render prüft die Liste und gibt
+    # die Ports frei. exec macht Traefik zu PID 1, damit logrotate es mit USR1 erreicht.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for port in $$(printf '%s' "$${LEGACY_LISTENER_PORTS:-}" | tr ',' ' '); do
+          set -- "$$@" "--entrypoints.legacy-$$port.address=:$$port"
+        done
+        exec traefik "$$@"
+      - traefik
     command:
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
@@ -67,7 +78,15 @@ services:
       - --certificatesresolvers.custom-domains.acme.httpchallenge.entrypoint=web
       - --ping=true
       - --log.level=${TRAEFIK_LOG_LEVEL:-INFO}
-      - --accesslog=false
+      # Zugriffsprotokoll als Rohquelle der Statistik: nur Hörer-Router (die Oberfläche schaltet es je Router ab),
+      # nur Antworten mit Ton (Status), von den Kopfzeilen nur User-Agent und Referer.
+      - --accesslog=true
+      - --accesslog.filepath=/logs/access.log
+      - --accesslog.format=json
+      - --accesslog.filters.statuscodes=${TRAEFIK_ACCESSLOG_STATUS_CODES:-200-299}
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.User-Agent=keep
+      - --accesslog.fields.headers.names.Referer=keep
     env_file:
       - path: ./traefik.env
         required: false
@@ -77,12 +96,14 @@ services:
       APP_HOST: ${APP_HOST:-app.${PLATFORM_DOMAIN}}
       ORIGIN_HOST: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
       TRAEFIK_HSTS_SECONDS: ${TRAEFIK_HSTS_SECONDS:-31536000}
+      LEGACY_LISTENER_PORTS: ${LEGACY_LISTENER_PORTS:-}
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
       - acme:/acme
+      - traefik-logs:/logs
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 15s
@@ -188,6 +209,47 @@ services:
     depends_on:
       - control
 
+  # Dreht das Zugriffsprotokoll von Traefik und entfernt alte Dateien. Teilt den Prozessraum mit Traefik, damit USR1
+  # ankommt; Traefik öffnet die Datei danach neu.
+  logrotate:
+    <<: *restart
+    image: ${LOGROTATE_IMAGE:-alpine:3.22}
+    pid: service:traefik
+    command: ["/bin/sh", "/logrotate.sh"]
+    environment:
+      LOG_DIR: /logs
+      LOG_FILE: access.log
+      LOG_ROTATE_INTERVAL: ${LOG_ROTATE_INTERVAL:-3600}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
+      LOG_ROTATE_PROCESS: traefik
+    volumes:
+      - ./logrotate.sh:/logrotate.sh:ro
+      - traefik-logs:/logs
+    depends_on:
+      - traefik
+
+  # Liefert das Zugriffsprotokoll an control. Puffert auf der Platte und liefert nach, wenn control nicht antwortet;
+  # das Hören hängt davon nicht ab.
+  vector:
+    <<: *restart
+    image: ${VECTOR_IMAGE:-timberio/vector:0.64.0-alpine}
+    command: ["--config", "/etc/vector/vector.yaml"]
+    environment:
+      # Die Konfiguration nimmt ihre Werte aus dieser Umgebung (deploy.sh render prüft sie vorher).
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: 'true'
+      NODE_NAME: ${NODE_NAME:-origin}
+      INGEST_TOKEN: ${INGEST_TOKEN:?INGEST_TOKEN fehlt in .env}
+      CONTROL_INGEST_URL: ${CONTROL_INGEST_URL:-http://control:8080/api/ingest/access-log}
+      VECTOR_BUFFER_MAX_BYTES: ${VECTOR_BUFFER_MAX_BYTES:-2147483648}
+      VECTOR_BATCH_MAX_EVENTS: ${VECTOR_BATCH_MAX_EVENTS:-1000}
+      VECTOR_LOG: ${VECTOR_LOG_LEVEL:-warn}
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - traefik-logs:/logs:ro
+      - vector-data:/var/lib/vector
+    depends_on:
+      - traefik
+
 volumes:
   pgdata:
   acme:
@@ -196,3 +258,5 @@ volumes:
   encoder-data:
   balancer-data:
   icecast-logs:
+  traefik-logs:
+  vector-data:

@@ -30,10 +30,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: deploy.sh mit Attrappe prüfen
         run: bash deploy/origin/tests/deploy.test.sh
+      - name: Traefik mit Altports und Zugriffsprotokoll prüfen
+        run: bash deploy/origin/tests/traefik.test.sh
+      - name: Zugriffsprotokoll, Vector und Drehen prüfen
+        run: bash deploy/origin/vector/tests/vector.test.sh
       - name: Compose-Datei mit der Vorlage prüfen
         working-directory: deploy/origin
         run: |
           sed -e 's/<domain>/radio.example/g' -e 's/<[a-z0-9-]*>/x/g' -e "s|^DEPLOY_STATE_DIR=.*|DEPLOY_STATE_DIR=$RUNNER_TEMP/state|" .env.example > "$RUNNER_TEMP/.env"
+          # Tokens mit Mindestlänge, die render prüft.
+          echo "INGEST_TOKEN=$(openssl rand -hex 32)" >> "$RUNNER_TEMP/.env"
           DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
           compose() { RADIO_VERSION=0.0.0 docker compose --project-directory . --env-file "$RUNNER_TEMP/.env" -f compose.yaml -f "$RUNNER_TEMP/ports.yaml" "$@"; }
           compose config --quiet

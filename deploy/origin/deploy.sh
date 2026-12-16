@@ -5,7 +5,7 @@
 #   deploy.sh deploy <version>     Encoder bauen, sichern, Abbilder holen, migrieren, starten, Gesundheit prüfen
 #   deploy.sh rollback             Vorige Version starten (Datenbank bleibt, wie sie ist)
 #   deploy.sh restore <datei> --yes  Datenbank aus einer Sicherung zurückholen (vorher wird der jetzige Stand gesichert)
-#   deploy.sh render               compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
+#   deploy.sh render               Einstellungen prüfen, compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
 #   deploy.sh setup-code           Einrichtungscode für das erste Admin-Konto anzeigen
 # Einstellungen stehen in .env (Vorlage .env.example), Abschnitt „deploy.sh“.
 set -euo pipefail
@@ -13,7 +13,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${DEPLOY_ENV_FILE:-$DIR/.env}"
 PORTS_FILE="${DEPLOY_PORTS_FILE:-$DIR/compose.ports.yaml}"
-REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer)
+REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer logrotate vector)
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
@@ -55,9 +55,31 @@ compose() {
     -f "$DIR/compose.yaml" -f "$PORTS_FILE" "$@"
 }
 
-# Altports aus LEGACY_LISTENER_PORTS: Der Verteiler lauscht zusätzlich auf ihnen, Docker gibt sie frei.
+# Ganze Zahl aus .env mit Vorgabe und Grenzen; der Hinweis sagt, wofür sie steht.
+number_setting() {
+  local name="$1" default="$2" min="$3" max="$4" hint="$5" value
+  value="$(setting "$name" "$default")"
+  [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge "$min" ] && [ "$value" -le "$max" ] \
+    || fail "$name muss eine ganze Zahl von $min bis $max sein ($hint), ist aber „$value“."
+}
+
+# Einstellungen der Statistik: Zugriffsprotokoll, Rotation und Lieferung an control.
+check_stats_settings() {
+  local token
+  number_setting LOG_ROTATE_INTERVAL 3600 60 86400 "Sekunden zwischen zwei Drehungen des Zugriffsprotokolls"
+  number_setting LOG_RETENTION_DAYS 7 1 90 "Tage, die gedrehte Zugriffsprotokolle auf dem Server bleiben"
+  number_setting VECTOR_BUFFER_MAX_BYTES 2147483648 268435488 1099511627776 "Byte, die Vector puffert, solange control nicht antwortet"
+  number_setting VECTOR_BATCH_MAX_EVENTS 1000 1 5000 "Zeilen je Lieferung an control, höchstens stats.ingest_max_lines"
+  token="$(setting INGEST_TOKEN "")"
+  [ "${#token}" -ge 32 ] \
+    || fail "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen. Erzeuge es mit „openssl rand -hex 32“, trage es in .env ein und als „origin=<token>“ in INGEST_TOKENS."
+}
+
+# Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
+# Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
 render() {
   local raw ports=() listen="0.0.0.0:8080" range start end port
+  check_stats_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
   start="${range%-*}"; end="${range#*-}"
@@ -78,11 +100,12 @@ render() {
       say "services: {}"
     else
       say "services:"
+      say "  traefik:"
+      say "    ports:"
+      for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
       say "  balancer:"
       say "    environment:"
       say "      BALANCER_LISTEN: \"$listen\""
-      say "    ports:"
-      for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
     fi
   } > "$PORTS_FILE.tmp"
   mv "$PORTS_FILE.tmp" "$PORTS_FILE"
