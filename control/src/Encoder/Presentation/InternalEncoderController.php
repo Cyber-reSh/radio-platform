@@ -8,6 +8,7 @@ use App\Encoder\Application\EventHandler;
 use App\Encoder\Application\ScriptRenderer;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
+use App\Sound\Application\SoundPayload;
 use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
@@ -32,6 +33,7 @@ final readonly class InternalEncoderController
         private EventHandler $events,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
+        private SoundPayload $sound,
     ) {
     }
 
@@ -43,10 +45,12 @@ final readonly class InternalEncoderController
         $scripts = [];
         foreach ($stations as $station) {
             $script = $this->renderer->render($station);
-            $scripts[] = ['station' => $station->slug(), 'hash' => ScriptRenderer::hash($script), 'script' => $script];
+            // Die Klangwerte stehen neben dem Skript: Der Agent schickt sie über den Steuer-Socket, ohne Neustart.
+            $scripts[] = ['station' => $station->slug(), 'hash' => ScriptRenderer::hash($script), 'script' => $script, 'sound' => $this->sound->forStation($station)];
         }
 
-        return new JsonResponse(['scripts' => $scripts]);
+        // Direkt kodieren: setEncodingOptions kodiert über json_decode neu und macht aus 0.0 wieder 0.
+        return JsonResponse::fromJsonString(json_encode(['scripts' => $scripts], SoundPayload::JSON_FLAGS | \JSON_THROW_ON_ERROR));
     }
 
     #[Route('/api/internal/encoder/events', name: 'api_internal_encoder_events', methods: ['POST'])]

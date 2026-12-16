@@ -7,7 +7,10 @@ namespace App\Tests\Encoder;
 use App\Encoder\Application\ScriptRenderer;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Domain\AuditEvent;
+use App\Sound\Application\SoundParameters;
+use App\Sound\Domain\StationSound;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
 
@@ -46,6 +49,32 @@ final class InternalApiTest extends ApiTestCase
         self::assertSame('visador', $body['scripts'][0]['station']);
         self::assertSame(ScriptRenderer::hash($body['scripts'][0]['script']), $body['scripts'][0]['hash']);
         self::assertStringContainsString('input.harbor(', $body['scripts'][0]['script']);
+    }
+
+    public function testScriptsCarrySoundValuesOutsideTheHash(): void
+    {
+        $station = $this->createStation('visador');
+        $this->service(SettingsRegistry::class)->set('sound.apply_ramp_ms', 750, null);
+        $this->json('GET', '/api/internal/encoder/scripts', null, self::ENCODER);
+        $raw = (string) $this->client->getResponse()->getContent();
+        $first = json_decode($raw, true)['scripts'][0];
+
+        self::assertFalse($first['sound']['active']);
+        self::assertSame(750.0, (float) $first['sound']['ramp_ms']);
+        self::assertSame((float) SoundParameters::presets()[SoundParameters::initialPreset()]['values']['agc_target'], (float) $first['sound']['on_air']['agc_target']);
+        // Liquidsoap liest nur Zahlen mit Nachkommastelle als float.
+        self::assertStringContainsString('"input_gain":0.0', $raw);
+        self::assertStringContainsString('"active":false', $raw);
+
+        $sound = new StationSound($station, new \DateTimeImmutable('2026-12-16 12:00:00'));
+        $sound->setDraft([...$sound->draft(), 'input_gain' => 4.5], new \DateTimeImmutable('2026-12-16 12:01:00'));
+        $sound->apply('Test', new \DateTimeImmutable('2026-12-16 12:02:00'));
+        $this->em()->persist($sound);
+        $this->em()->flush();
+        $second = $this->json('GET', '/api/internal/encoder/scripts', null, self::ENCODER)['scripts'][0];
+
+        self::assertSame(4.5, $second['sound']['on_air']['input_gain']);
+        self::assertSame($first['hash'], $second['hash'], 'Klangwerte starten den Sender nicht neu.');
     }
 
     public function testMetadataEventClosesAndOpensTrackPlay(): void
