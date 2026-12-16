@@ -82,6 +82,21 @@ final class StationTest extends ApiTestCase
         self::assertFalse($station->stream('mp3')?->isPassthrough());
     }
 
+    public function testSoundProcessingEndsPassthrough(): void
+    {
+        $station = $this->createStation();
+        $station->declareSourceFormat('mp3', 128);
+        $stream = $station->stream('mp3');
+        self::assertNotNull($stream);
+        self::assertTrue($stream->isPassthrough());
+        self::assertSame(128, $stream->effectiveBitrate());
+
+        $station->setSoundEnabled(true);
+        self::assertFalse($stream->isPassthrough());
+        self::assertTrue($stream->canPassThrough());
+        self::assertSame($stream->template()->bitrate(), $stream->effectiveBitrate());
+    }
+
     public function testStreamUrlsFollowDistributionChannelsSetting(): void
     {
         $this->login($this->createUser());

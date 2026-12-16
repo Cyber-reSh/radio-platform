@@ -65,6 +65,10 @@ class Station
     #[ORM\Column]
     private bool $enabled = true;
 
+    /** Klangbearbeitung auf Sendung. Sie bestimmt Skript und Durchleitung, deshalb steht sie am Sender. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $soundEnabled = false;
+
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
     private \DateTimeImmutable $createdAt;
 
@@ -220,6 +224,16 @@ class Station
     public function setEnabled(bool $enabled): void
     {
         $this->enabled = $enabled;
+    }
+
+    public function isSoundEnabled(): bool
+    {
+        return $this->soundEnabled;
+    }
+
+    public function setSoundEnabled(bool $enabled): void
+    {
+        $this->soundEnabled = $enabled;
     }
 
     public function touch(\DateTimeImmutable $now): void
