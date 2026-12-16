@@ -1,11 +1,11 @@
 # Prüft ohne Anmeldung, dass in GHCR kein Encoder-Abbild abrufbar ist. Es enthält FDK-AAC und darf nicht verteilt werden;
-# der Encoder entsteht auf dem Server (deploy.sh). Läuft nach jedem Bau der Abbilder, täglich und von Hand.
+# der Encoder entsteht auf dem Server (deploy.sh). Läuft in jedem Bau der Abbilder (images.yml ruft ihn auf), täglich
+# und von Hand. Ein workflow_run-Auslöser greift hier nicht: images.yml startet per GITHUB_TOKEN aus release.yml, und
+# solche Läufe lösen keine weiteren Workflows aus.
 name: Encoder nicht öffentlich
 
 on:
-  workflow_run:
-    workflows: ['Abbilder bauen']
-    types: [completed]
+  workflow_call:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
