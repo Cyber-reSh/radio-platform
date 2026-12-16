@@ -213,7 +213,7 @@
 .rp-sound-stage__more { justify-self: start; }
 .rp-slider__label { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; color: var(--bc-text-loud); }
 .rp-slider__label output { font-weight: 400; color: var(--bc-text); }
-.rp-slider__input { width: 100%; margin: 6px 0 0; accent-color: var(--bc-primary); }
+.rp-slider__input { width: 100%; margin: 6px 0 0; accent-color: var(--bc-track-on); }
 .rp-slider__input:focus-visible { outline: 3px solid var(--bc-focus); outline-offset: 2px; }
 .rp-sound-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; position: sticky; bottom: 0; background: var(--bc-surface); }
 .rp-sound-foot .rp-hint { flex: 1 1 14rem; margin: 0; }
