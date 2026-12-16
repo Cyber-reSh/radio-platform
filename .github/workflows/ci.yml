@@ -22,3 +22,72 @@ jobs:
       - uses: actions/checkout@v4
       - name: Versionsrechnung prüfen
         run: bash tests/next-version.sh
+
+  control:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: radio
+          POSTGRES_PASSWORD: radio-ci
+          POSTGRES_DB: radio
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U radio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://radio:radio-ci@127.0.0.1:5432/radio?serverVersion=17&charset=utf8
+    defaults:
+      run:
+        working-directory: control
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_pgsql, intl, mbstring, ctype, iconv
+          coverage: none
+          tools: composer:v2
+      - name: Abhängigkeiten installieren
+        run: composer install --no-interaction --no-progress --prefer-dist
+      - name: Container prüfen
+        run: php bin/console lint:container --env=prod
+        env:
+          APP_SECRET: ci-only-secret
+      - name: Schema gegen Migrationen prüfen
+        run: |
+          php bin/console doctrine:database:create --if-not-exists
+          php bin/console doctrine:migrations:migrate --no-interaction
+          php bin/console doctrine:schema:validate
+      - name: Statische Analyse
+        run: |
+          php bin/console cache:warmup --env=dev
+          vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      - name: Tests gegen PostgreSQL 17
+        run: php bin/phpunit
+
+  frontend:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: control/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: control/frontend/package-lock.json
+      - name: Abhängigkeiten installieren
+        run: npm ci
+      - name: Typen prüfen
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Bauen
+        run: npx vite build

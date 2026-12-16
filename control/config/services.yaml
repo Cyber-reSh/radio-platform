@@ -1,0 +1,48 @@
+parameters:
+    app.platform_domain: '%env(PLATFORM_DOMAIN)%'
+    app.platform_host: '%env(PLATFORM_HOST)%'
+    app.app_host: '%env(APP_HOST)%'
+    app.ingest_host: '%env(INGEST_HOST)%'
+    app.origin_public_url: '%env(ORIGIN_PUBLIC_URL)%'
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        bind:
+            string $projectDir: '%kernel.project_dir%'
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/Kernel.php'
+            - '../src/**/Domain/'
+
+    App\Accounts\Application\SetupCode:
+        arguments:
+            $path: '%env(SETUP_CODE_PATH)%'
+
+    App\Shared\Infrastructure\Crypto:
+        arguments:
+            $base64Key: '%env(APP_ENCRYPTION_KEY)%'
+
+    App\Shared\Infrastructure\InternalTokenAuthenticator:
+        arguments:
+            $tokens:
+                encoder: '%env(INTERNAL_TOKEN_ENCODER)%'
+                balancer: '%env(INTERNAL_TOKEN_BALANCER)%'
+                traefik: '%env(INTERNAL_TOKEN_TRAEFIK)%'
+
+    App\Shared\Application\PlatformConfig:
+        arguments:
+            $platformDomain: '%env(PLATFORM_DOMAIN)%'
+            $platformHost: '%env(PLATFORM_HOST)%'
+            $appHost: '%env(APP_HOST)%'
+            $ingestHost: '%env(INGEST_HOST)%'
+            $originPublicUrl: '%env(ORIGIN_PUBLIC_URL)%'
+            $icecastInternalUrl: '%env(ICECAST_INTERNAL_URL)%'
+            $encoderAgentUrl: '%env(ENCODER_AGENT_URL)%'
+            $encoderPortRange: '%env(ENCODER_PORT_RANGE)%'
+            $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
+            $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
+            $fallbackDir: '%env(FALLBACK_DIR)%'

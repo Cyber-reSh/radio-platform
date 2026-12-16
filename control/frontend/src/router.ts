@@ -1,0 +1,58 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { setUnauthorizedHandler } from './api'
+import { loadSession, session } from './session'
+import Shell from './layout/Shell.vue'
+import { pageCrumbs } from './lib/crumbs'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+    public?: boolean
+    operator?: boolean
+    crumbs?: { label: string; to?: string }[]
+  }
+}
+
+export const routes: RouteRecordRaw[] = [
+  { path: '/setup', component: () => import('./views/SetupView.vue'), meta: { public: true, title: 'Ersteinrichtung' } },
+  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, title: 'Anmelden' } },
+  { path: '/password/forgot', component: () => import('./views/ForgotPasswordView.vue'), meta: { public: true, title: 'Passwort vergessen' } },
+  { path: '/password/reset/:token', component: () => import('./views/ResetPasswordView.vue'), meta: { public: true, title: 'Neues Passwort' } },
+  { path: '/invite/:token', component: () => import('./views/InvitationView.vue'), meta: { public: true, title: 'Einladung annehmen' } },
+  {
+    path: '/',
+    component: Shell,
+    children: [
+      { path: '', component: () => import('./views/HomeView.vue'), meta: { title: 'Übersicht' } },
+      { path: 'stations', component: () => import('./views/StationsView.vue'), meta: { title: 'Sender' } },
+      { path: 'stations/:slug/:tab?', component: () => import('./views/StationView.vue'), meta: { title: 'Sender' } },
+      { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Vorlagen', operator: true } },
+      { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
+      { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Protokoll', operator: true } },
+      { path: ':pathMatch(.*)*', component: () => import('./views/NotFoundView.vue'), meta: { title: 'Nicht gefunden' } },
+    ],
+  },
+]
+
+export const router = createRouter({ history: createWebHistory(), routes })
+
+router.beforeEach(async (to, from) => {
+  if (to.path !== from.path) pageCrumbs.value = null
+  await loadSession()
+  if (to.meta.public) return true
+  if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }
+  if (to.meta.operator && !session.user.is_operator) return { path: '/' }
+
+  return true
+})
+
+router.afterEach((to) => {
+  const name = session.meta?.platform_name ?? 'Radio-Plattform'
+  document.title = to.meta.title ? `${to.meta.title} – ${name}` : name
+})
+
+setUnauthorizedHandler(() => {
+  session.user = null
+  const current = router.currentRoute.value
+  if (!current.meta.public) void router.push({ path: '/login', query: { from: current.fullPath } })
+})

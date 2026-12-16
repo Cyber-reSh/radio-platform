@@ -1,0 +1,53 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import SwitchField from '@/components/SwitchField.vue'
+import { api } from '@/api'
+import { session } from '@/session'
+import { useForm } from '@/lib/useForm'
+import type { StationDetail } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const emit = defineEmits<{ changed: [] }>()
+const name = ref(props.station.name)
+const enabled = ref(props.station.enabled)
+const alertEmails = ref(props.station.alert_emails.join('\n'))
+const saved = ref(false)
+const { busy, error, fields, run } = useForm()
+
+async function save(): Promise<void> {
+  saved.value = false
+  const body: Record<string, unknown> = { name: name.value, alert_emails: alertEmails.value.split(/\s*[\n,;]\s*/).filter(Boolean) }
+  if (session.user?.is_operator) body.enabled = enabled.value
+  const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
+  if (result === undefined) return
+  saved.value = true
+  emit('changed')
+}
+</script>
+
+<template>
+  <form @submit.prevent="save">
+    <div class="bc-panel__body">
+      <ErrorAlert title="Nicht gespeichert" :message="error" />
+      <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Gespeichert</p><p>Die Angaben zum Sender sind übernommen.</p></div>
+      <div class="bc-formgrid">
+        <label for="station-name">Name</label>
+        <input id="station-name" v-model="name" class="bc-input" :disabled="!manage" required maxlength="120" :aria-invalid="!!fields.name" />
+        <span class="bc-formgrid__label" id="station-enabled-label">Eingeschaltet</span>
+        <div>
+          <SwitchField v-model="enabled" label="Sender eingeschaltet" :disabled="!session.user?.is_operator" aria-labelledby="station-enabled-label" />
+          <p class="rp-hint">Ausgeschaltet nimmt die Plattform keine Quelle an und liefert keine Streams. Das schaltet der Betreiber.</p>
+        </div>
+        <label for="station-alerts">Kontakte für Alarme</label>
+        <div>
+          <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" aria-describedby="station-alerts-hint"></textarea>
+          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Quelle ausfällt und wenn sie wieder läuft.</p>
+        </div>
+      </div>
+    </div>
+    <div v-if="manage" class="bc-panel__foot">
+      <button class="bc-button" type="submit" :disabled="busy">Speichern</button>
+    </div>
+  </form>
+</template>

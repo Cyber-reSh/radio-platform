@@ -1,0 +1,105 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Accounts\Infrastructure;
+
+use App\Accounts\Application\LoginThrottle;
+use App\Accounts\Domain\User;
+use App\Accounts\Presentation\UserPresenter;
+use App\Shared\Application\AuditRecorder;
+use App\Shared\Presentation\JsonInput;
+use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
+use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
+use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
+use Symfony\Component\Security\Http\Authenticator\Passport\Credentials\PasswordCredentials;
+use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
+use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
+
+/**
+ * Anmeldung mit E-Mail und Passwort über POST /api/login. Antwortet mit JSON, begrenzt Fehlversuche.
+ */
+final class LoginAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
+{
+    public function __construct(
+        private readonly LoginThrottle $throttle,
+        private readonly EntityManagerInterface $em,
+        private readonly ClockInterface $clock,
+        private readonly AuditRecorder $audit,
+    ) {
+    }
+
+    public function supports(Request $request): bool
+    {
+        return $request->getPathInfo() === '/api/login' && $request->isMethod('POST');
+    }
+
+    public function authenticate(Request $request): Passport
+    {
+        $input = JsonInput::of($request);
+        $email = mb_strtolower(trim((string) $input->raw('email')));
+        $password = (string) $input->raw('password');
+        $request->attributes->set('_login_email', $email);
+
+        if ($this->throttle->isBlocked($this->throttleKey($request))) {
+            throw new CustomUserMessageAuthenticationException(sprintf(
+                'Zu viele Versuche. Warte %d Minuten oder setze dein Passwort über „Passwort vergessen“ zurück.',
+                $this->throttle->windowMinutes(),
+            ), [], 429);
+        }
+        if ($email === '' || $password === '') {
+            throw new CustomUserMessageAuthenticationException('Bitte gib E-Mail und Passwort ein.', [], 422);
+        }
+
+        return new Passport(new UserBadge($email), new PasswordCredentials($password));
+    }
+
+    public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
+    {
+        $this->throttle->clear($this->throttleKey($request));
+        $user = $token->getUser();
+        if (!$user instanceof User) {
+            return null;
+        }
+        $user->recordLogin($this->clock->now());
+        $this->audit->record($user, 'auth.login', 'user', $user->id()->toRfc4122());
+        $this->em->flush();
+
+        return new JsonResponse(UserPresenter::me($user));
+    }
+
+    public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
+    {
+        if ($exception instanceof CustomUserMessageAuthenticationException && \in_array($exception->getCode(), [422, 429], true)) {
+            $code = $exception->getCode() === 429 ? 'too_many_attempts' : 'invalid_input';
+
+            return new JsonResponse(['error' => ['code' => $code, 'message' => $exception->getMessageKey()]], $exception->getCode());
+        }
+        $this->throttle->recordFailure($this->throttleKey($request));
+
+        return new JsonResponse(['error' => [
+            'code' => 'invalid_credentials',
+            'message' => 'E-Mail oder Passwort stimmen nicht. Prüfe deine Eingabe oder setze dein Passwort über „Passwort vergessen“ zurück.',
+        ]], 401);
+    }
+
+    public function start(Request $request, ?AuthenticationException $authException = null): Response
+    {
+        return new JsonResponse(['error' => [
+            'code' => 'not_logged_in',
+            'message' => 'Du bist nicht angemeldet. Melde dich an und versuch es noch einmal.',
+        ]], 401);
+    }
+
+    private function throttleKey(Request $request): string
+    {
+        return 'login|'.($request->getClientIp() ?? 'unknown');
+    }
+}
