@@ -41,6 +41,12 @@
 .rp-status--off { color: var(--bc-text-quiet); }
 .rp-status__text { color: var(--bc-text); }
 
+/* Leitstand: Sender mit Störung stehen getönt mit pinker Kante, die Kachel der Störungen bekommt dieselbe Kante. */
+.bc-table tbody tr.rp-row--bad td { background: var(--bc-bad-tint); }
+.bc-table tbody tr.rp-row--bad td:first-child { box-shadow: inset 3px 0 0 var(--bc-pink); }
+.bc-kpi.rp-kpi--bad { box-shadow: inset 3px 0 0 var(--bc-pink), var(--bc-shadow); }
+.rp-overview-stand { margin: 0; padding: 12px 16px; border-top: 1px solid var(--bc-rule-soft); }
+
 /* Formulare außerhalb des Rasters (Anmeldung, kleine Karten). */
 .rp-stack { display: grid; gap: 16px; }
 .rp-stack label, .rp-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--bc-text-loud); }

@@ -1,9 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Shell from '../src/layout/Shell.vue'
 import { session } from '../src/session'
 import { THEME_STORAGE_KEY } from '../src/theme'
+import type { OverviewResponse } from '../src/types'
+
+enableAutoUnmount(afterEach)
+
+function respondOverview(disturbed: number): void {
+  const body: OverviewResponse = { stations: [], totals: { stations: 2, enabled: 2, disturbed, listeners: 0 }, refresh_seconds: 10, stale_after_seconds: 30 }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+}
 
 async function mountShell(isOperator: boolean) {
   session.loaded = true
@@ -20,7 +28,10 @@ async function mountShell(isOperator: boolean) {
 }
 
 describe('Shell', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   beforeEach(() => {
+    respondOverview(0)
     localStorage.clear()
     document.documentElement.setAttribute('data-theme', 'light')
     document.body.innerHTML = ''
@@ -53,6 +64,22 @@ describe('Shell', () => {
     expect(wrapper.get('[data-mode="dark"]').attributes('aria-pressed')).toBe('true')
     await wrapper.get('[data-mode="light"]').trigger('click')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+  })
+
+  it('zählt Sender mit Störung an der Glocke und sagt es dem Screenreader', async () => {
+    respondOverview(2)
+    const wrapper = await mountShell(false)
+    const bell = wrapper.get('[data-testid="bell"]')
+    expect(bell.get('[data-testid="bell-count"]').text()).toBe('2')
+    expect(bell.get('.bc-sr').text()).toBe('Leitstand: 2 Sender mit Störung')
+    expect(bell.attributes('href')).toBe('/')
+  })
+
+  it('zeigt ohne Störung keinen Zähler an der Glocke', async () => {
+    const wrapper = await mountShell(false)
+    const bell = wrapper.get('[data-testid="bell"]')
+    expect(bell.find('[data-testid="bell-count"]').exists()).toBe(false)
+    expect(bell.get('.bc-sr').text()).toBe('Leitstand: keine Störung')
   })
 
   it('schließt die Leiste mit Escape und gibt den Fokus an den Menüknopf', async () => {

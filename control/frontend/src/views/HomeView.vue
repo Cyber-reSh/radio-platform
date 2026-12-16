@@ -1,58 +1,81 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
-import { api, errorMessage } from '@/api'
+import { alertText, sortStations, stateLabel, summaryLine, useOverview } from '@/lib/overview'
 import { session } from '@/session'
-import type { StationSummary } from '@/types'
 
-const stations = ref<StationSummary[] | null>(null)
-const error = ref<string | null>(null)
-const streams = computed(() => (stations.value ?? []).reduce((sum, s) => sum + s.streams, 0))
-const active = computed(() => (stations.value ?? []).filter((s) => s.enabled).length)
+const overview = useOverview()
+const stations = computed(() => (overview.data ? sortStations(overview.data.stations) : null))
+const totals = computed(() => overview.data?.totals ?? null)
+const lead = computed(() => `Moin ${session.user?.name ?? ''}. ${stations.value ? summaryLine(stations.value) : 'Der Stand deiner Sender wird geladen.'}`)
 
-onMounted(async () => {
-  try {
-    stations.value = (await api<{ stations: StationSummary[] }>('GET', '/api/stations')).stations
-  } catch (e) {
-    error.value = errorMessage(e)
-  }
-})
+const number = new Intl.NumberFormat('de-DE')
+const clock = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const fetched = computed(() => (overview.fetchedAt ? clock.format(new Date(overview.fetchedAt)) : null))
+
+function listeners(value: number | null): string {
+  return value === null ? '–' : number.format(value)
+}
 </script>
 
 <template>
-  <PageTitle title="Übersicht" :lead="`Moin ${session.user?.name ?? ''}. Hier siehst du deine Sender und ihre Streams auf einen Blick.`" />
-  <ErrorAlert :message="error" />
-  <div v-if="stations" class="bc-kpis">
-    <div class="bc-kpi"><p class="bc-kpi__value">{{ stations.length }}</p><p class="bc-kpi__label">Sender</p></div>
-    <div class="bc-kpi"><p class="bc-kpi__value">{{ active }}</p><p class="bc-kpi__label">Sender eingeschaltet</p></div>
-    <div class="bc-kpi"><p class="bc-kpi__value">{{ streams }}</p><p class="bc-kpi__label">Streams aktiv</p></div>
+  <PageTitle title="Übersicht" :lead="lead" />
+  <ErrorAlert title="Der Leitstand ist nicht aktuell" :message="overview.error" />
+
+  <div v-if="totals" class="bc-kpis">
+    <div class="bc-kpi"><p class="bc-kpi__value" data-testid="kpi-listeners">{{ number.format(totals.listeners) }}</p><p class="bc-kpi__label">Hörer jetzt</p></div>
+    <div :class="['bc-kpi', { 'rp-kpi--bad': totals.disturbed > 0 }]">
+      <p class="bc-kpi__value" data-testid="kpi-disturbed">{{ totals.disturbed }}</p><p class="bc-kpi__label">Sender mit Störung</p>
+    </div>
+    <div class="bc-kpi"><p class="bc-kpi__value">{{ totals.enabled }}</p><p class="bc-kpi__label">von {{ totals.stations }} Sendern eingeschaltet</p></div>
   </div>
+
   <section class="bc-panel">
     <div class="bc-panel__head">
       <h2 class="bc-panel__title">Sender</h2>
       <RouterLink v-if="session.user?.is_operator" class="bc-button" to="/stations?new=1">Neuer Sender</RouterLink>
     </div>
-    <p v-if="!stations && !error" class="rp-loading bc-panel__body">Lade Sender …</p>
+    <p v-if="!stations && !overview.error" class="rp-loading bc-panel__body">Lade den Stand der Sender …</p>
     <p v-else-if="stations && stations.length === 0" class="rp-empty">
       Noch kein Sender angelegt.{{ session.user?.is_operator ? ' Leg den ersten über „Neuer Sender“ an.' : ' Der Betreiber schaltet dich frei, sobald dein Sender läuft.' }}
     </p>
-    <div v-else-if="stations" class="bc-table-wrap">
-      <table class="bc-table">
-        <thead><tr><th>Sender</th><th class="bc-hide-narrow">Zustand</th><th class="bc-num bc-hide-narrow">Streams</th></tr></thead>
-        <tbody>
-          <tr v-for="station in stations" :key="station.slug">
-            <td>
-              <RouterLink class="bc-row-title" :to="`/stations/${station.slug}`">{{ station.name }}</RouterLink>
-              <span class="bc-row-sub">{{ station.slug }}<span class="bc-only-narrow"> · {{ station.enabled ? 'eingeschaltet' : 'ausgeschaltet' }} · {{ station.streams }} Streams</span></span>
-            </td>
-            <td class="bc-hide-narrow"><StatusIcon :state="station.enabled ? 'ok' : 'off'" :label="station.enabled ? 'eingeschaltet' : 'ausgeschaltet'" show-label /></td>
-            <td class="bc-num bc-hide-narrow">{{ station.streams }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <template v-else-if="stations">
+      <div class="bc-table-wrap">
+        <table class="bc-table" data-testid="overview-table">
+          <thead>
+            <tr>
+              <th>Sender</th>
+              <th class="bc-hide-narrow">Zustand</th>
+              <th class="bc-num bc-hide-narrow">Hörer</th>
+              <th class="bc-hide-narrow">Läuft gerade</th>
+              <th class="bc-hide-narrow">Letzter Alarm</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="station in stations" :key="station.slug" :class="{ 'rp-row--bad': station.state === 'error' }" :data-state="station.state">
+              <td>
+                <RouterLink class="bc-row-title" :to="`/stations/${station.slug}`">{{ station.name }}</RouterLink>
+                <span class="bc-row-sub">
+                  <span class="bc-hide-narrow">{{ station.slug }}</span>
+                  <span class="bc-only-narrow">
+                    <StatusIcon :state="station.state" :label="stateLabel(station)" show-label /><template v-if="station.listeners_total !== null"> · {{ listeners(station.listeners_total) }} Hörer</template>
+                  </span>
+                </span>
+              </td>
+              <td class="bc-hide-narrow"><StatusIcon :state="station.state" :label="stateLabel(station)" show-label /></td>
+              <td class="bc-num bc-hide-narrow">{{ listeners(station.listeners_total) }}</td>
+              <td class="bc-hide-narrow rp-title">{{ station.current_title ?? '–' }}</td>
+              <td class="bc-hide-narrow">{{ alertText(station.last_alert) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="fetched && overview.data" class="rp-hint rp-overview-stand" data-testid="overview-stand">
+        Stand {{ fetched }} Uhr, neu alle {{ overview.data.refresh_seconds }} Sekunden.
+      </p>
+    </template>
   </section>
 </template>

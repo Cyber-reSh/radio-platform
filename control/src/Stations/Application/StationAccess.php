@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Stations\Application;
 
+use App\Accounts\Domain\Membership;
+use App\Accounts\Domain\User;
 use App\Shared\Application\ApiException;
 use App\Stations\Domain\Station;
 use App\Stations\Infrastructure\StationVoter;
@@ -27,6 +29,25 @@ final readonly class StationAccess
         }
 
         return $station;
+    }
+
+    /**
+     * Sender, die das Konto sehen darf, nach Name sortiert: für den Betrieb alle, sonst die eigenen.
+     *
+     * @return list<Station>
+     */
+    public function visibleStations(User $user): array
+    {
+        if ($user->isOperator()) {
+            /** @var list<Station> $stations */
+            $stations = $this->em->getRepository(Station::class)->findBy([], ['name' => 'ASC']);
+
+            return $stations;
+        }
+        $stations = array_map(static fn (Membership $m): Station => $m->station(), $user->memberships());
+        usort($stations, static fn (Station $a, Station $b): int => strcmp($a->name(), $b->name()));
+
+        return array_values($stations);
     }
 
     public function manage(string $slug): Station

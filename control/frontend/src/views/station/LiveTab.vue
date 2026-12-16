@@ -3,13 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
+import { RETRY_SECONDS, startPolling } from '@/lib/polling'
 import type { EncoderState, LiveResponse, StationDetail, State } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const data = ref<LiveResponse | null>(null)
 const error = ref('')
 const now = ref(Date.now())
-let timer: ReturnType<typeof setTimeout> | undefined
+let stopPolling: (() => void) | undefined
 let clock: ReturnType<typeof setInterval> | undefined
 
 const ENCODER: Record<EncoderState, { state: State; label: string }> = {
@@ -19,28 +20,29 @@ const ENCODER: Record<EncoderState, { state: State; label: string }> = {
   unknown: { state: 'off', label: 'Zustand des Encoders unbekannt' },
 }
 
-async function load(): Promise<void> {
+async function load(): Promise<number> {
   try {
     data.value = await api<LiveResponse>('GET', `/api/stations/${props.station.slug}/live`)
     error.value = ''
   } catch (e) {
     error.value = errorMessage(e)
   }
-  timer = setTimeout(load, Math.max(2, data.value?.refresh_seconds ?? 10) * 1000)
+
+  return data.value?.refresh_seconds ?? RETRY_SECONDS
 }
 
 onMounted(() => {
-  void load()
+  stopPolling = startPolling(load)
   clock = setInterval(() => (now.value = Date.now()), 1000)
 })
 onBeforeUnmount(() => {
-  clearTimeout(timer)
+  stopPolling?.()
   clearInterval(clock)
 })
 
 const live = computed(() => data.value?.live ?? null)
 const age = computed(() => (live.value?.updated_at ? Math.max(0, Math.round((now.value - Date.parse(live.value.updated_at)) / 1000)) : null))
-const stale = computed(() => age.value !== null && data.value !== null && age.value > data.value.refresh_seconds * 3)
+const stale = computed(() => age.value !== null && data.value !== null && age.value > data.value.stale_after_seconds)
 const encoder = computed(() => ENCODER[live.value?.encoder_state ?? 'unknown'])
 const declared = computed(() => props.station.source_codec.toUpperCase())
 
