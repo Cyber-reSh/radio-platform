@@ -20,7 +20,7 @@ impl ScriptSource for ControlClient {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// Neue Liste aus control.
     Fresh(Vec<StationScript>),

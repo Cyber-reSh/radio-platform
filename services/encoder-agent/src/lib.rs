@@ -4,5 +4,6 @@
 pub mod agent;
 pub mod config;
 pub mod runner;
+pub mod sound;
 pub mod status;
 pub mod sync;

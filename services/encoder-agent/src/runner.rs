@@ -1,6 +1,7 @@
 //! Echte Liquidsoap-Prozesse. Ausgaben landen zeilenweise mit dem Namen des Senders davor im Protokoll des Agents.
 
 use crate::agent::{Exit, ProcessRunner, RunningProcess};
+use crate::sound;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,13 +14,19 @@ pub struct LiquidsoapRunner {
     pub bin: PathBuf,
     pub events_url: String,
     pub stop_timeout: Duration,
+    pub socket_timeout: Duration,
 }
 
 impl ProcessRunner for LiquidsoapRunner {
     fn spawn(&self, station: &str, script: &Path) -> io::Result<Box<dyn RunningProcess>> {
+        // Ein Socket vom letzten Lauf ließe den neuen Prozess nicht binden.
+        let socket = sound::socket_path(script);
+        let _ = std::fs::remove_file(&socket);
         let mut child = Command::new(&self.bin)
             .arg(script)
             .env("CONTROL_EVENTS_URL", &self.events_url)
+            .env("ENCODER_CONTROL_SOCKET", &socket)
+            .env("ENCODER_SOUND_FILE", sound::sound_path(script))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -34,6 +41,10 @@ impl ProcessRunner for LiquidsoapRunner {
             child,
             stop_timeout: self.stop_timeout,
         }))
+    }
+
+    fn command(&self, socket: &Path, line: &str) -> io::Result<String> {
+        sound::send(socket, line, self.socket_timeout)
     }
 }
 

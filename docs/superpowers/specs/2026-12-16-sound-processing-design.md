@@ -161,9 +161,11 @@ Datei oder ein Wert, gelten die Vorgaben aus `SoundParameters`, die beim Erzeuge
 - Neue Schnittstelle, Anmeldung `Authorization: Bearer <CONTROL_TOKEN>`:
   - `PUT /stations/{slug}/sound` – Werte sofort setzen (Datei und Prozess)
   - `GET /stations/{slug}/sound/meters` – Messwerte
-  - `POST /stations/{slug}/sound/preview` – `{action, seconds, listen}`
-- Fehler als `{"error": {"code", "message"}}` mit deutschem Satz: Sender unbekannt (404), Prozess läuft gerade nicht
-  (409), Befehl abgelehnt (422), Socket antwortet nicht (502).
+  - `POST /stations/{slug}/sound/preview` – `{action}` mit `start`, `stop`, `status`, `original` oder `processed`
+- Fehler als `{"error": {"code", "message"}}` mit deutschem Satz: Token fehlt oder falsch (401), Sender unbekannt
+  (404), Prozess läuft gerade nicht (409), Befehl abgelehnt oder Anfrage ungültig (422), Socket antwortet nicht (502).
+- Socket und Datei liegen neben dem Skript (`<sender>.sock`, `<sender>.sound.json`). `AGENT_SOCKET_TIMEOUT`
+  (Vorgabe 2 s, 1–30 s) begrenzt das Warten auf eine Antwort.
 
 ### control
 

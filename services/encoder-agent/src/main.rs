@@ -4,7 +4,7 @@ use control_client::{CachedFile, ControlClient};
 use encoder_agent::agent::Agent;
 use encoder_agent::config::{Config, DEFAULT_LISTEN};
 use encoder_agent::runner::LiquidsoapRunner;
-use encoder_agent::status::{router, SharedStatus};
+use encoder_agent::status::{router, SharedStatus, SoundControl};
 use encoder_agent::sync::{Outcome, Syncer};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -68,6 +68,7 @@ async fn run(config: Config) -> ExitCode {
         bin: config.liquidsoap_bin.clone(),
         events_url: config.events_url.clone(),
         stop_timeout: config.stop_timeout,
+        socket_timeout: config.socket_timeout,
     };
     let agent = Arc::new(Mutex::new(Agent::new(
         runner,
@@ -86,7 +87,8 @@ async fn run(config: Config) -> ExitCode {
             return ExitCode::from(73);
         }
     };
-    let app = router(status.clone());
+    let sound: Arc<dyn SoundControl> = agent.clone();
+    let app = router(status.clone(), sound, &config.control_token);
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
             error!("Statusseite beendet: {e}");

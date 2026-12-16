@@ -4,7 +4,9 @@ use control_client::{CachedFile, ControlError};
 use encoder_agent::agent::{
     Agent, Exit, ProcessRunner, RunningProcess, ScriptList, State, StationScript,
 };
+use encoder_agent::sound::{self, SoundError};
 use encoder_agent::sync::{Outcome, ScriptSource, Syncer};
+use serde_json::json;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,6 +14,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct Log {
+    commands: Vec<String>,
+    replies: Vec<String>,
     spawns: Vec<String>,
     stops: Vec<String>,
     crash: Vec<String>,
@@ -33,10 +37,22 @@ impl ProcessRunner for FakeRunner {
             script.display()
         );
         self.0.lock().unwrap().spawns.push(station.to_owned());
+        // Wie Liquidsoap: Der Socket entsteht mit dem Start.
+        std::fs::write(sound::socket_path(script), b"").unwrap();
         Ok(Box::new(FakeProcess {
             station: station.to_owned(),
             log: self.0.clone(),
         }))
+    }
+
+    fn command(&self, socket: &Path, line: &str) -> io::Result<String> {
+        let mut log = self.0.lock().unwrap();
+        log.commands.push(format!("{} {line}", socket.display()));
+        Ok(if log.replies.is_empty() {
+            "ok".into()
+        } else {
+            log.replies.remove(0)
+        })
     }
 }
 
@@ -78,6 +94,12 @@ impl FakeRunner {
             .filter(|s| *s == station)
             .count()
     }
+    fn commands(&self) -> Vec<String> {
+        self.0.lock().unwrap().commands.clone()
+    }
+    fn reply(&self, text: &str) {
+        self.0.lock().unwrap().replies.push(text.to_owned());
+    }
     fn crash(&self, station: &str) {
         self.0.lock().unwrap().crash.push(station.to_owned());
     }
@@ -88,6 +110,7 @@ fn script(station: &str, hash: &str) -> StationScript {
         station: station.into(),
         hash: hash.into(),
         script: format!("# {station} {hash}\n"),
+        sound: None,
     }
 }
 
@@ -321,4 +344,93 @@ async fn fresh_list_is_stored_for_the_next_start() {
 
 fn syncerless_source(syncer: &Syncer<FakeSource>) -> &FakeSource {
     syncer.source()
+}
+
+fn with_sound(station: &str, hash: &str, gain: f64) -> StationScript {
+    StationScript {
+        sound: Some(json!({"on_air": {"input_gain": gain}, "active": true})),
+        ..script(station, hash)
+    }
+}
+
+#[test]
+fn sound_file_is_written_before_the_first_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(vec![with_sound("wismar", "a", 1.5)], Instant::now());
+
+    let file = std::fs::read_to_string(dir.path().join("wismar.sound.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&file).unwrap()["on_air"]["input_gain"],
+        1.5
+    );
+    assert!(
+        agent.runner().commands().is_empty(),
+        "Beim Start gilt die Datei, ein Befehl ist überflüssig."
+    );
+}
+
+#[test]
+fn changed_sound_goes_live_without_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(vec![with_sound("wismar", "a", 1.5)], Instant::now());
+    agent.reconcile(vec![with_sound("wismar", "a", 1.5)], Instant::now());
+    assert!(
+        agent.runner().commands().is_empty(),
+        "Gleiche Werte schicken nichts."
+    );
+
+    agent.reconcile(vec![with_sound("wismar", "a", -3.0)], Instant::now());
+
+    assert_eq!(agent.runner().spawns("wismar"), 1);
+    let commands = agent.runner().commands();
+    assert_eq!(commands.len(), 1);
+    assert!(
+        commands[0]
+            .ends_with(r#"wismar.sock sound.apply {"active":true,"on_air":{"input_gain":-3.0}}"#),
+        "{}",
+        commands[0]
+    );
+    let file = std::fs::read_to_string(dir.path().join("wismar.sound.json")).unwrap();
+    assert!(file.contains("-3.0"));
+}
+
+#[test]
+fn apply_sound_reports_unknown_station_and_rejections() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(vec![script("wismar", "a")], Instant::now());
+
+    assert_eq!(
+        agent.apply_sound("luebeck", json!({})),
+        Err(SoundError::Unknown("luebeck".into()))
+    );
+    agent.runner().reply("error Unbekannte Werte: bogus");
+    assert_eq!(
+        agent.apply_sound("wismar", json!({"on_air": {"bogus": 1.0}})),
+        Err(SoundError::Rejected("Unbekannte Werte: bogus".into()))
+    );
+    assert_eq!(agent.apply_sound("wismar", json!({"on_air": {}})), Ok(()));
+    assert_eq!(agent.command("wismar", "sound.meters"), Ok("ok".into()));
+}
+
+#[test]
+fn stopped_process_gets_values_from_the_file_at_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(vec![script("wismar", "a")], Instant::now());
+    agent.runner().crash("wismar");
+    agent.supervise(Instant::now());
+
+    assert_eq!(
+        agent.apply_sound("wismar", json!({"on_air": {"input_gain": 2.0}})),
+        Err(SoundError::NotRunning("wismar".into()))
+    );
+    assert!(
+        std::fs::read_to_string(dir.path().join("wismar.sound.json"))
+            .unwrap()
+            .contains("2.0")
+    );
+    assert!(agent.runner().commands().is_empty());
 }

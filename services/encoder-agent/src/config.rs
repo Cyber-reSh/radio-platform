@@ -19,6 +19,7 @@ pub struct Config {
     pub cache_path: PathBuf,
     pub restart_backoff_max: Duration,
     pub stop_timeout: Duration,
+    pub socket_timeout: Duration,
     pub liquidsoap_bin: PathBuf,
 }
 
@@ -97,6 +98,7 @@ impl Config {
                 .into(),
             restart_backoff_max: duration(&get, "AGENT_RESTART_BACKOFF_MAX", "60s", 1, 3600)?,
             stop_timeout: duration(&get, "AGENT_STOP_TIMEOUT", "10s", 1, 120)?,
+            socket_timeout: duration(&get, "AGENT_SOCKET_TIMEOUT", "2s", 1, 30)?,
             liquidsoap_bin: get("LIQUIDSOAP_BIN")
                 .unwrap_or_else(|| "liquidsoap".into())
                 .into(),
@@ -162,6 +164,7 @@ mod tests {
         assert_eq!(c.sync_interval, Duration::from_secs(5));
         assert_eq!(c.restart_backoff_max, Duration::from_secs(60));
         assert_eq!(c.listen.to_string(), DEFAULT_LISTEN);
+        assert_eq!(c.socket_timeout, Duration::from_secs(2));
         assert_eq!(
             c.events_url,
             "http://control:8080/api/internal/encoder/events"
@@ -174,8 +177,10 @@ mod tests {
             ("AGENT_SYNC_INTERVAL", "2m"),
             ("AGENT_RESTART_BACKOFF_MAX", "1500ms"),
             ("AGENT_LISTEN", "127.0.0.1:9200"),
+            ("AGENT_SOCKET_TIMEOUT", "5s"),
         ])
         .unwrap();
+        assert_eq!(c.socket_timeout, Duration::from_secs(5));
         assert_eq!(c.sync_interval, Duration::from_secs(120));
         assert_eq!(c.restart_backoff_max, Duration::from_millis(1500));
         assert_eq!(c.listen.port(), 9200);
@@ -192,6 +197,19 @@ mod tests {
                 "{err}"
             );
             assert!(err.contains(&format!("„{bad}“")), "{err}");
+        }
+    }
+
+    #[test]
+    fn rejects_socket_timeout_outside_bounds() {
+        for bad in ["0s", "31s", "x"] {
+            let err = config(&[("AGENT_SOCKET_TIMEOUT", bad)])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.starts_with("AGENT_SOCKET_TIMEOUT muss eine Dauer zwischen 1s und 30s sein"),
+                "{err}"
+            );
         }
     }
 
