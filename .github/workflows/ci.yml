@@ -46,6 +46,8 @@ jobs:
         working-directory: control
     steps:
       - uses: actions/checkout@v4
+      - name: ffmpeg für die Ersatzdateien installieren
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -91,3 +93,64 @@ jobs:
         run: npm test
       - name: Bauen
         run: npx vite build
+
+  rust:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services
+      - name: Formatierung
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+
+  encoder:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Das Abbild mit FDK-AAC bleibt in dieser CI; es wird hier weder veröffentlicht noch hochgeladen.
+      - name: Encoder-Abbild bauen (Liquidsoap mit FDK-AAC)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/Dockerfile
+          target: liquidsoap-runtime
+          tags: radio-platform-encoder:liquidsoap
+          load: true
+          cache-from: type=gha,scope=encoder-liquidsoap
+          cache-to: type=gha,scope=encoder-liquidsoap,mode=max
+      - name: Icecast-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: icecast/Dockerfile
+          tags: radio-platform-icecast:test
+          load: true
+          cache-from: type=gha,scope=icecast
+          cache-to: type=gha,scope=icecast,mode=max
+      - name: Hilfsabbild für die Prüfung bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/tests/tools.Dockerfile
+          tags: radio-platform-encoder-tools:test
+          load: true
+          cache-from: type=gha,scope=encoder-tools
+          cache-to: type=gha,scope=encoder-tools,mode=max
+      - name: Prüfung im Lauf
+        run: bash encoder/tests/integration.sh
+        env:
+          BUILD: '0'

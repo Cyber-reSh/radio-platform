@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Prüft das Encoder-Abbild im Lauf: Icecast, ein Stub für control, drei Encoder mit den Golden Files aus
+# control/tests/Encoder/ScriptRendererTest und Quellen per Icecast und Shoutcast v1.
+# Ausgabe: eine Zeile „OK …“ oder „FEHLER …“ je Prüfung. Exit 0 nur, wenn alle bestehen.
+#
+# Umgebung: ENCODER_IMAGE, ICECAST_IMAGE, TOOLS_IMAGE (Abbilder), BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen).
+# Alles, was der Lauf anlegt (Container, Netz, Volumes), trägt das Label rp-it=<Lauf> und wird am Ende entfernt.
+set -uo pipefail
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+
+# Unter Git Bash (Windows) braucht docker den Pfad in Windows-Form, weil MSYS_NO_PATHCONV die Umwandlung abschaltet.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && { pwd -W 2>/dev/null || pwd; })"
+ENCODER_IMAGE="${ENCODER_IMAGE:-radio-platform-encoder:liquidsoap}"
+ICECAST_IMAGE="${ICECAST_IMAGE:-radio-platform-icecast:test}"
+TOOLS_IMAGE="${TOOLS_IMAGE:-radio-platform-encoder-tools:test}"
+RUN="rp-it-$(date +%s)-$$"
+SOURCE_PASSWORD=fixture-source-password   # Quellpasswort der Testsender (Golden Files)
+ICECAST_PASSWORD=fixture-relay-password   # Quellpasswort des Prüf-Icecast, zugleich Ziel der Weitergabe
+TOKEN=integration-token
+FAILURES=0
+ENCODERS=()
+
+cleanup() {
+  if [ "$FAILURES" -gt 0 ]; then
+    for name in "${ENCODERS[@]}"; do
+      echo "--- Protokoll $name (Ende)"
+      docker logs --tail 40 "$RUN-$name" 2>&1 | sed 's/^/    /'
+      echo "--- Wechsel und Fehler $name"
+      docker logs "$RUN-$name" 2>&1 | grep -E '\[(takt|quelle|sendung|durchleitung)[^]]*\]|Fatal' | grep -v 'Content type' | tail -n 30 | sed 's/^/    /'
+    done
+  fi
+  if [ "${KEEP:-0}" = 1 ]; then echo "Behalten: Netz und Container mit Label rp-it=$RUN"; return; fi
+  docker ps -aq --filter "label=rp-it=$RUN" | xargs -r docker rm -f >/dev/null 2>&1
+  docker network rm "$RUN" >/dev/null 2>&1
+  docker volume ls -q --filter "label=rp-it=$RUN" | xargs -r docker volume rm >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
+
+run() { docker run --label "rp-it=$RUN" --network "$RUN" "$@"; }
+tools() { run --rm -v "$RUN-work:/work" -v "$RUN-fallback:/fallback" -v "$RUN-scripts:/scripts" "$TOOLS_IMAGE" "$@"; }
+check() {
+  local out rc
+  out="$(tools python3 /opt/it/checks.py "$@" 2>&1)"; rc=$?
+  if [ $rc -eq 0 ]; then printf '%s\n' "$out" | tail -n 1; else printf '%s\n' "$out"; FAILURES=$((FAILURES + 1)); fi
+}
+report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+
+encoder() {
+  local slug="$1" fixture="$2"
+  ENCODERS+=("$slug")
+  run -d --name "$RUN-$slug" --network-alias "encoder-$slug" \
+    -e CONTROL_EVENTS_URL=http://control:8080/api/internal/encoder/events -e CONTROL_TOKEN="$TOKEN" \
+    -e ICECAST_HOST=icecast -e ICECAST_PORT=8000 -e ICECAST_SOURCE_PASSWORD="$ICECAST_PASSWORD" -e ENCODER_FALLBACK_DIR=/fallback \
+    -v "$RUN-scripts:/scripts:ro" -v "$RUN-fallback:/fallback:ro" "$ENCODER_IMAGE" liquidsoap "/scripts/$fixture.liq" >/dev/null
+}
+
+if [ "${BUILD:-1}" = 1 ]; then
+  docker build -q -f "$ROOT/icecast/Dockerfile" -t "$ICECAST_IMAGE" "$ROOT" >/dev/null || die "Icecast-Abbild ließ sich nicht bauen"
+  docker build -q -f "$ROOT/encoder/tests/tools.Dockerfile" -t "$TOOLS_IMAGE" "$ROOT" >/dev/null || die "Hilfsabbild ließ sich nicht bauen"
+  docker image inspect "$ENCODER_IMAGE" >/dev/null 2>&1 \
+    || docker build -q -f "$ROOT/encoder/Dockerfile" --target liquidsoap-runtime -t "$ENCODER_IMAGE" "$ROOT" >/dev/null \
+    || die "Encoder-Abbild ließ sich nicht bauen"
+fi
+
+docker network create --label "rp-it=$RUN" "$RUN" >/dev/null || die "Netz ließ sich nicht anlegen"
+for volume in work fallback scripts; do docker volume create --label "rp-it=$RUN" "$RUN-$volume" >/dev/null; done
+
+# Quelle: 60 s Rauschen mit Ton als MP3 112 kbps, damit Durchleitung und Neukodierung unterscheidbar sind.
+# Ersatz: 20 s Ton 1 kHz je Sender.
+tools sh -c '
+  set -e
+  cp /opt/it/fixtures/*.liq /scripts/
+  ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=60:c=pink:a=0.2:seed=42" -f lavfi -i "sine=frequency=330:duration=60" \
+    -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -c:a libmp3lame -b:a 112k \
+    -write_xing 0 -id3v2_version 0 /work/source-112k.mp3
+  # Störung: Anfang einer MP3 mit ID3- und Xing-Kopf, mitten in den Strom geschickt, wie ihn manche Sendeprogramme liefern.
+  ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=550:duration=2" -ac 2 -ar 44100 -c:a libmp3lame -b:a 112k /work/glitch.mp3
+  for slug in test shout pull; do
+    mkdir -p /fallback/$slug
+    ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=1000:duration=20" -af volume=0.3 -ac 2 -ar 44100 /fallback/$slug/fallback.wav
+  done
+  touch /work/events.jsonl
+  chmod -R a+rwX /work /fallback /scripts
+' || die "Testdateien ließen sich nicht erzeugen"
+
+docker run --rm "$ENCODER_IMAGE" liquidsoap --build-config 2>&1 | grep -Eq 'FDK-AAC +: yes'
+report $? "liquidsoap mit fdkaac gebaut"
+for fixture in push-mp3 shoutcast-latin1 pull; do
+  out="$(run --rm -e CONTROL_EVENTS_URL=http://control:8080 -e CONTROL_TOKEN=x -e ICECAST_SOURCE_PASSWORD=x \
+    -v "$RUN-scripts:/scripts:ro" "$ENCODER_IMAGE" liquidsoap --check "/scripts/$fixture.liq" 2>&1)"
+  report $? "skript $fixture.liq" "$(printf '%s' "$out" | tail -n 4 | tr '\n' ' ')"
+done
+
+run -d --name "$RUN-icecast" --network-alias icecast -e ICECAST_SOURCE_PASSWORD="$ICECAST_PASSWORD" \
+  -e ICECAST_ADMIN_PASSWORD=integration-admin -e ICECAST_HOSTNAME=icecast "$ICECAST_IMAGE" >/dev/null
+run -d --name "$RUN-control" --network-alias control -e CONTROL_TOKEN="$TOKEN" -v "$RUN-work:/work" \
+  "$TOOLS_IMAGE" python3 /opt/it/stub_control.py >/dev/null
+tools sh -c 'for i in $(seq 1 30); do curl -sf http://icecast:8000/status-json.xsl >/dev/null && exit 0; sleep 1; done; exit 1'
+report $? "icecast startet"
+
+encoder test push-mp3
+encoder shout shoutcast-latin1
+sleep 8
+
+# Ohne Quelle läuft die Ersatzdatei.
+check audible http://icecast:8000/test/aac-high 4
+
+run -d --name "$RUN-source-test" -v "$RUN-work:/work" "$TOOLS_IMAGE" ffmpeg -nostdin -loglevel warning -re -stream_loop -1 \
+  -i /work/source-112k.mp3 -c copy -content_type audio/mpeg -legacy_icecast 1 -ice_name Testquelle \
+  -f mp3 "icecast://source:$SOURCE_PASSWORD@encoder-test:8100/live" >/dev/null
+run -d --name "$RUN-source-shout" -v "$RUN-work:/work" "$TOOLS_IMAGE" python3 /opt/it/shout_source.py \
+  encoder-shout 8111 "$SOURCE_PASSWORD" /work/source-112k.mp3 --bitrate 112 --seconds 900 \
+  --glitch-file /work/glitch.mp3 --glitch-trigger /work/glitch-shout >/dev/null
+sleep 6
+
+check event test source_connected
+check event shout source_connected
+tools curl -sf -o /dev/null "http://source:$SOURCE_PASSWORD@encoder-test:8100/admin/metadata?mode=updinfo&mount=/live&song=Pr%C3%BCfband%20-%20Erster%20Titel"
+report $? "titel per icecast gesetzt"
+tools curl -sf -o /dev/null "http://encoder-shout:8110/admin.cgi?pass=$SOURCE_PASSWORD&mode=updinfo&song=M%F6tley%20Cr%FCe%20-%20Dr.%20Feelgood"
+report $? "titel per shoutcast gesetzt (Latin-1)"
+check event test metadata "Prüfband"
+check event shout metadata "Mötley Crüe"
+
+check mount http://icecast:8000/test/aac-low aac HE-AACv2 48
+check mount http://icecast:8000/test/aac-high aac LC 128
+check mount http://icecast:8000/test/mp3 mp3 - 112
+check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
+check mount http://icecast:8000/shout/aac-high aac LC 128
+check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+check mount http://icecast:8000/relay/aac-high aac LC 128
+
+encoder pull pull
+sleep 10
+check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
+check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
+
+# Kaputte Daten der Quelle: Der Encoder fängt den Fehler ab, läuft weiter und kehrt zur Sendung zurück.
+tools touch /work/glitch-shout
+sleep 5
+docker logs "$RUN-shout" 2>&1 | grep -q "Fehler im Datenstrom"
+report $? "kaputtes paket der quelle abgefangen"
+sleep 15
+check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+
+# Quelle fällt aus: Ersatzdatei auf allen Streams, auch auf dem durchgereichten.
+docker rm -f "$RUN-source-test" >/dev/null
+sleep 5
+check event test source_disconnected
+check audible http://icecast:8000/test/aac-high 5
+check audible http://icecast:8000/test/mp3 5
+check mount http://icecast:8000/test/mp3 mp3 - 112
+
+for name in "${ENCODERS[@]}"; do
+  [ "$(docker inspect -f '{{.State.Running}}' "$RUN-$name" 2>/dev/null)" = true ]
+  report $? "encoder $name läuft durchgehend"
+done
+
+if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

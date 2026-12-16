@@ -39,7 +39,13 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free/' /etc/apt/so
 COPY --from=liquidsoap-build /tmp/stage/liquidsoap /usr/local/bin/liquidsoap
 # Die Standardbibliothek von Liquidsoap liegt unter dem opam-Präfix; derselbe Pfad wie beim Bau.
 COPY --from=liquidsoap-build /home/opam/.opam/5.3/share/liquidsoap-lang /home/opam/.opam/5.3/share/liquidsoap-lang
-RUN liquidsoap --version && liquidsoap --build-config | grep -qi fdkaac
+# Zeichensätze für Titel aus Shoutcast-Quellen (Latin-1 nach UTF-8).
+COPY --from=liquidsoap-build /home/opam/.opam/5.3/share/camomile /home/opam/.opam/5.3/share/camomile
+# Cache der Standardbibliothek beim Bau anlegen: Ohne ihn prüft Liquidsoap bei jedem Start die ganze Bibliothek neu
+# und meldet „Error while loading cache … Permission denied“.
+RUN liquidsoap --version && liquidsoap --build-config | grep -qi fdkaac \
+ && liquidsoap --cache-stdlib \
+ && chmod -R a+rX /home/opam/.opam/5.3/share/liquidsoap-lang
 USER encoder
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["liquidsoap", "--version"]

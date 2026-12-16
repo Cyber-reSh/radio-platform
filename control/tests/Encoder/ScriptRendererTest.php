@@ -16,6 +16,7 @@ use App\Tests\Support\ApiTestCase;
 final class ScriptRendererTest extends ApiTestCase
 {
     public const FIXTURE_PASSWORD = 'fixture-source-password';
+    private const FIXTURE_RELAY_PASSWORD = 'fixture-relay-password';
 
     public function testPushScriptUsesHarborPortAndCharsetsFromSettings(): void
     {
@@ -133,8 +134,10 @@ final class ScriptRendererTest extends ApiTestCase
     public function testGoldenFixturesAreUpToDate(): void
     {
         $dir = \dirname((string) static::getContainer()->getParameter('kernel.project_dir')).'/encoder/tests/fixtures';
+        $test = $this->fixtureStation('test', 'Testsender', 8100);
+        $this->addFixtureRelays($test);
         $fixtures = [
-            'push-mp3' => $this->fixtureStation('test', 'Testsender', 8100),
+            'push-mp3' => $test,
             'shoutcast-latin1' => $this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST),
             'pull' => $this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'http://icecast:8000/test/mp3'),
         ];
@@ -149,6 +152,24 @@ final class ScriptRendererTest extends ApiTestCase
             self::assertFileExists($path, 'Erzeuge die Fixtures mit UPDATE_ENCODER_FIXTURES=1 php bin/phpunit --filter testGoldenFixturesAreUpToDate.');
             self::assertSame((string) file_get_contents($path), $script, sprintf('Das Fixture %s ist veraltet. Erzeuge es mit UPDATE_ENCODER_FIXTURES=1 php bin/phpunit --filter testGoldenFixturesAreUpToDate.', $name));
         }
+    }
+
+    /**
+     * Weitergaben für den Prüflauf: AAC per Icecast an den Prüf-Icecast (Mount /relay/aac-high) und die
+     * durchgereichte MP3 per Shoutcast an einen Server, den es im Lauf nicht gibt. Der Lauf beweist damit,
+     * dass eine ausgefallene Weitergabe die übrigen Streams nicht stört.
+     */
+    private function addFixtureRelays(Station $station): void
+    {
+        $crypto = $this->service(Crypto::class);
+        $repository = $this->em()->getRepository(StreamTemplate::class);
+        $aac = $repository->findOneBy(['slug' => 'aac-high']);
+        $mp3 = $repository->findOneBy(['slug' => 'mp3']);
+        self::assertNotNull($aac);
+        self::assertNotNull($mp3);
+        $this->em()->persist(new RelayOutput($station, $aac, 'icecast', 'icecast', 8000, '/relay/aac-high', 'source', $crypto->encrypt(self::FIXTURE_RELAY_PASSWORD), 'Prüf-Icecast'));
+        $this->em()->persist(new RelayOutput($station, $mp3, 'shoutcast', 'shoutcast-missing', 8010, null, null, $crypto->encrypt(self::FIXTURE_RELAY_PASSWORD), 'Fehlender Shoutcast'));
+        $this->em()->flush();
     }
 
     private function render(Station $station): string

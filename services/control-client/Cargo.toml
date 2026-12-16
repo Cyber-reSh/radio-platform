@@ -1,0 +1,18 @@
+[package]
+name = "control-client"
+version = "0.0.0"
+description = "Zugang der Dienste zu control: JSON über HTTP mit Token und Ablage des letzten Stands"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

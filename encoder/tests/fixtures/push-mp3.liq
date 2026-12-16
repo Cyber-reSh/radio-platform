@@ -57,6 +57,7 @@ def source_disconnected() =
   send_event("source_disconnected", [])
 end
 
+# Shoutcast-Quellen melden sich ohne Mountpoint an; Liquidsoap führt sie unter "/".
 live = input.harbor(
   "live",
   id="quelle",
@@ -70,7 +71,14 @@ live = input.harbor(
   on_disconnect=source_disconnected
 )
 
-live.on_metadata(fun (m) -> send_event("metadata", m))
+# Ein kaputtes Paket der Quelle beendet sonst den ganzen Encoder. Der eigene Takt fängt den Fehler ab: Die Streams
+# laufen weiter, kurz mit der Ersatzquelle, danach wieder mit der Sendung.
+def stream_error(err) =
+  log.severe(label="takt", "Fehler im Datenstrom, der Takt läuft weiter: " ^ error.kind(err) ^ ": " ^ error.message(err))
+end
+clock.assign_new(id="test-takt", on_error=stream_error, [live])
+
+live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
 
 # Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
 decoded = ffmpeg.decode.audio(live)
@@ -79,14 +87,17 @@ decoded = ffmpeg.decode.audio(live)
 program = blank.strip(id="programm", max_blank=30., decoded)
 
 # Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/test, sonst Stille. Neue Dateien zählen ohne Neustart.
-fallback_file = playlist(id="ersatzdatei", mode="normal", reload_mode="seconds", reload=30, fallback_dir ^ "/" ^ station_slug)
-fallback_audio = fallback(id="ersatz", track_sensitive=false, [fallback_file, blank(id="stille")])
-main = fallback(id="sendung", track_sensitive=false, [program, fallback_audio])
+def make_fallback(suffix) =
+  fallback_file = playlist(id="ersatzdatei" ^ suffix, mode="normal", reload_mode="seconds", reload=30, fallback_dir ^ "/" ^ station_slug)
+  fallback(id="ersatz" ^ suffix, track_sensitive=false, [fallback_file, blank(id="stille" ^ suffix)])
+end
+main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")])
 
-# Für den durchgereichten Zweig wird der Ersatz in Format und Bitrate der Quelle kodiert.
+# Für den durchgereichten Zweig wird der Ersatz in Format und Bitrate der Quelle kodiert. Er bekommt eine eigene
+# Instanz, weil der Encoder einen eigenen Takt führt und eine Quelle nur zu einem Takt gehören kann.
 fallback_encoded = ffmpeg.encode.audio(
-  %ffmpeg(format="mp3", %audio(codec="libmp3lame", b="112k", ar=44100, ac=2)),
-  fallback_audio
+  %ffmpeg(%audio(codec="libmp3lame", b="112k", ar=44100, ac=2)),
+  make_fallback("-durchleitung")
 )
 passthrough = switch(id="durchleitung", track_sensitive=false, [({program.is_ready()}, live), ({true}, fallback_encoded)])
 
@@ -101,7 +112,7 @@ output.icecast(
   name="Testsender",
   description="HE-AAC v2 48 kbps",
   format="audio/aac",
-  icy_metadata="true",
+  send_icy_metadata=true,
   main
 )
 
@@ -116,7 +127,7 @@ output.icecast(
   name="Testsender",
   description="AAC-LC 128 kbps",
   format="audio/aac",
-  icy_metadata="true",
+  send_icy_metadata=true,
   main
 )
 
@@ -131,7 +142,40 @@ output.icecast(
   name="Testsender",
   description="MP3 112 kbps",
   format="audio/mpeg",
-  icy_metadata="true",
+  send_icy_metadata=true,
   passthrough
+)
+
+# Weitergabe an Icecast icecast:8000. Der Puffer gibt ihr
+# einen eigenen Takt: Ein Ziel, das nicht antwortet, hält so die Streams des Senders nicht an.
+relay_source_1 = buffer(id="test_relay_1-puffer", main)
+output.icecast(
+  %fdkaac(channels=2, samplerate=44100, bitrate=128, aot="mpeg4_aac_lc", afterburner=true, transmux="adts"),
+  id="test_relay_1",
+  host="icecast",
+  port=8000,
+  user="source",
+  password="fixture-relay-password",
+  mount="/relay/aac-high",
+  name="Testsender",
+  format="audio/aac",
+  send_icy_metadata=true,
+  fallible=true,
+  relay_source_1
+)
+
+# Weitergabe an Shoutcast shoutcast-missing:8010. Der Puffer gibt ihr
+# einen eigenen Takt: Ein Ziel, das nicht antwortet, hält so die Streams des Senders nicht an.
+relay_source_2 = buffer(id="test_relay_2-puffer", passthrough)
+output.shoutcast(
+  %ffmpeg(format="mp3", %audio.copy),
+  id="test_relay_2",
+  host="shoutcast-missing",
+  port=8010,
+  password="fixture-relay-password",
+  name="Testsender",
+  format="audio/mpeg",
+  fallible=true,
+  relay_source_2
 )
 
