@@ -7,7 +7,8 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
-import type { StreamTemplate } from '@/types'
+import { confirmAction, listenersSentence, reconnectSentence } from '@/lib/confirm'
+import type { OverviewResponse, StreamTemplate } from '@/types'
 
 interface Draft {
   slug: string
@@ -29,6 +30,12 @@ const editing = ref<string | null>(null)
 const draft = ref<Draft | null>(null)
 const saved = ref<string | null>(null)
 const { busy, error, fields, run } = useForm()
+const original = ref<StreamTemplate | null>(null)
+
+interface TemplateImpact { stations: { slug: string; name: string; listeners: number | null }[]; listeners: number; listeners_unknown: number }
+
+/** Felder, die im Skript des Encoders stehen; ändert sich eines, starten die betroffenen Encoder neu. */
+const ENCODER_FIELDS = ['codec', 'aac_profile', 'bitrate', 'samplerate', 'channels', 'passthrough_when_source_matches', 'sort'] as const
 
 function blank(): Draft {
   return { slug: '', name: '', codec: 'aac', aac_profile: 'lc', bitrate: 96, samplerate: 44100, channels: 2, passthrough_when_source_matches: false, sort: 100, add_to_new_stations: true, add_to_existing_stations: false }
@@ -36,6 +43,7 @@ function blank(): Draft {
 
 function edit(template: StreamTemplate | null): void {
   saved.value = null
+  original.value = template
   editing.value = template?.slug ?? null
   draft.value = template
     ? { ...template, aac_profile: template.aac_profile ?? 'lc', add_to_existing_stations: false }
@@ -50,8 +58,53 @@ async function load(): Promise<void> {
   }
 }
 
+/** Welche Sender starten mit dem Speichern neu? Null heißt: keiner, die Rückfrage entfällt. */
+async function impact(d: Draft): Promise<TemplateImpact | null> {
+  if (editing.value && original.value) {
+    const before = { ...original.value, aac_profile: original.value.aac_profile ?? 'lc' }
+    if (!ENCODER_FIELDS.some((key) => (key === 'aac_profile' ? d.codec === 'aac' && d.aac_profile !== before.aac_profile : d[key] !== before[key]))) return null
+
+    return api<TemplateImpact>('GET', `/api/stream-templates/${editing.value}/impact`)
+  }
+  if (!d.add_to_existing_stations) return null
+  const overview = await api<OverviewResponse>('GET', '/api/overview')
+  const stations = overview.stations.filter((s) => s.enabled).map((s) => ({ slug: s.slug, name: s.name, listeners: s.listeners_total }))
+
+  return {
+    stations,
+    listeners: stations.reduce((sum, s) => sum + (s.listeners ?? 0), 0),
+    listeners_unknown: stations.filter((s) => s.listeners === null).length,
+  }
+}
+
+async function confirmImpact(d: Draft): Promise<boolean> {
+  let result: TemplateImpact | null
+  try {
+    result = await impact(d)
+  } catch (e) {
+    error.value = `Vor dem Speichern ließ sich nicht ermitteln, welche Sender neu starten: ${errorMessage(e)}`
+    return false
+  }
+  if (!result || result.stations.length === 0) return true
+  const count = result.stations.length
+  const known = result.listeners_unknown === count ? null : result.listeners
+  const reconnect = reconnectSentence(known)
+
+  return confirmAction({
+    title: editing.value ? 'Vorlage ändern?' : 'Vorlage bei allen Sendern ergänzen?',
+    lines: [
+      `${count === 1 ? 'Der Encoder dieses Senders startet' : `Die Encoder dieser ${count} Sender starten`} mit den neuen Werten neu.`,
+      `${listenersSentence(known, known === null ? 0 : result.listeners_unknown)}${reconnect ? ` ${reconnect}` : ''}`,
+    ],
+    items: result.stations.map((s) => (s.listeners === null ? `${s.name} (Hörer unbekannt)` : `${s.name} (${s.listeners} Hörer)`)),
+    confirmLabel: editing.value ? 'Vorlage ändern' : 'Vorlage anlegen',
+  })
+}
+
 async function save(): Promise<void> {
   if (!draft.value) return
+  error.value = null
+  if (!(await confirmImpact(draft.value))) return
   const body = { ...draft.value, aac_profile: draft.value.codec === 'aac' ? draft.value.aac_profile : null }
   const result = await run(() =>
     editing.value ? api('PATCH', `/api/stream-templates/${editing.value}`, body) : api('POST', '/api/stream-templates', body),
@@ -146,7 +199,7 @@ onMounted(load)
             <td class="bc-hide-narrow"><StatusIcon :state="template.add_to_new_stations ? 'ok' : 'off'" :label="template.add_to_new_stations ? 'ja' : 'nein'" show-label /></td>
             <td>
               <div class="bc-row-actions">
-                <button class="bc-button bc-button--icon" type="button" :title="`${template.name} bearbeiten`" @click="edit(template)">
+                <button class="bc-button bc-button--icon" type="button" :title="`${template.name} bearbeiten`" :data-testid="`template-edit-${template.slug}`" @click="edit(template)">
                   <Pencil aria-hidden="true" /><span class="bc-sr">{{ template.name }} bearbeiten</span>
                 </button>
               </div>

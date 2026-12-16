@@ -6,6 +6,7 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
 import type { MigrationItem, MigrationResponse, StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -44,7 +45,8 @@ async function toggle(item: MigrationItem, switched: boolean): Promise<void> {
 }
 
 async function remove(item: MigrationItem): Promise<void> {
-  if (!window.confirm(`„${item.label}“ aus der Umzugsliste entfernen?`)) return
+  const ok = await confirmAction({ title: 'Aus der Umzugsliste entfernen?', lines: [`„${item.label}“ verschwindet aus der Liste und zählt im Fortschritt nicht mehr mit.`], confirmLabel: 'Entfernen', tone: 'danger' })
+  if (!ok) return
   const result = await rowAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/migration-items/${item.id}`))
   if (!result) return
   message.value = result.message

@@ -5,6 +5,8 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
+import { restartLines, stationListeners } from '@/lib/impact'
 import type { RelayOutput, StationDetail, StationStream } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -46,12 +48,30 @@ async function create(): Promise<void> {
 }
 
 async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
+  const { total } = await stationListeners(props.station.slug)
+  const ok = await confirmAction({
+    title: enabled ? 'Weitergabe einschalten?' : 'Weitergabe abschalten?',
+    lines: [
+      enabled ? `${relay.host}:${relay.port} bekommt den Stream ${streamName(relay.stream)} wieder.` : `${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`,
+      ...restartLines(props.station.name, total),
+    ],
+    confirmLabel: enabled ? 'Einschalten' : 'Abschalten',
+    tone: enabled ? 'default' : 'danger',
+  })
+  if (!ok) return
   const result = await rowAction.run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
   if (result) Object.assign(relay, result)
 }
 
 async function remove(relay: RelayOutput): Promise<void> {
-  if (!window.confirm(`Weitergabe an ${relay.host}:${relay.port} entfernen?`)) return
+  const { total } = await stationListeners(props.station.slug)
+  const ok = await confirmAction({
+    title: 'Weitergabe entfernen?',
+    lines: [`${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`, ...(relay.enabled ? restartLines(props.station.name, total) : [])],
+    confirmLabel: 'Weitergabe entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await rowAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
   if (!result) return
   message.value = result.message

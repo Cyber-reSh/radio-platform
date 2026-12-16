@@ -6,6 +6,8 @@ import SwitchField from '@/components/SwitchField.vue'
 import { api } from '@/api'
 import { session } from '@/session'
 import { useForm } from '@/lib/useForm'
+import { confirmAction, listenersSentence } from '@/lib/confirm'
+import { stationListeners } from '@/lib/impact'
 import type { StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -28,6 +30,19 @@ async function save(): Promise<void> {
   saved.value = false
   const body: Record<string, unknown> = { name: name.value, alert_emails: alertEmails.value.split(/\s*[\n,;]\s*/).filter(Boolean) }
   if (session.user?.is_operator) body.enabled = enabled.value
+  if (props.station.enabled && body.enabled === false) {
+    const { total } = await stationListeners(props.station.slug)
+    const ok = await confirmAction({
+      title: `${props.station.name} ausschalten?`,
+      lines: [
+        'Die Plattform nimmt danach keine Quelle mehr an, und alle Streams des Senders verstummen.',
+        total ? `${listenersSentence(total)} ${total === 1 ? 'Er verliert' : 'Sie verlieren'} die Verbindung.` : listenersSentence(total),
+      ],
+      confirmLabel: 'Sender ausschalten',
+      tone: 'danger',
+    })
+    if (!ok) return
+  }
   const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
   if (result === undefined) return
   saved.value = true

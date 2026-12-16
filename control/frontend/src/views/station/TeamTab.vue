@@ -3,10 +3,12 @@ import { onMounted, ref } from 'vue'
 import { Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import MailSentNotice from '@/components/MailSentNotice.vue'
+import ApplySelect from '@/components/ApplySelect.vue'
 import { api, errorMessage } from '@/api'
 import { formatDateTime } from '@/format'
 import { session } from '@/session'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
 import type { Member, MembershipRole, StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -16,6 +18,11 @@ const email = ref('')
 const role = ref<MembershipRole>('station_team')
 const invited = ref<string | null>(null)
 const invite = useForm()
+const roleChange = ref<string | null>(null)
+const roleOptions: { value: MembershipRole; label: string }[] = [
+  { value: 'station_admin', label: 'Sender-Admin' },
+  { value: 'station_team', label: 'Sender-Team' },
+]
 
 async function load(): Promise<void> {
   try {
@@ -27,16 +34,24 @@ async function load(): Promise<void> {
 
 async function changeRole(member: Member, next: MembershipRole): Promise<void> {
   error.value = null
+  roleChange.value = member.user_id
   try {
     await api('PATCH', `/api/stations/${props.station.slug}/members/${member.user_id}`, { role: next })
   } catch (e) {
     error.value = errorMessage(e)
   }
   await load()
+  roleChange.value = null
 }
 
 async function remove(member: Member): Promise<void> {
-  if (!window.confirm(`${member.name} aus dem Team von ${props.station.name} entfernen? Das Konto bleibt bestehen.`)) return
+  const ok = await confirmAction({
+    title: 'Aus dem Team entfernen?',
+    lines: [`${member.name} sieht ${props.station.name} danach nicht mehr. Das Konto bleibt bestehen und lässt sich wieder einladen.`],
+    confirmLabel: 'Aus dem Team entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   error.value = null
   try {
     await api('DELETE', `/api/stations/${props.station.slug}/members/${member.user_id}`)
@@ -73,10 +88,14 @@ onMounted(load)
             <span class="bc-row-sub">{{ member.email }}<span class="bc-only-narrow"> · {{ member.role_label }} · {{ formatDateTime(member.last_login_at) }}</span></span>
           </td>
           <td class="bc-hide-narrow">
-            <select class="bc-select" :value="member.role" :aria-label="`Rolle von ${member.name}`" :disabled="member.user_id === session.user?.id && !session.user?.is_operator" @change="changeRole(member, ($event.target as HTMLSelectElement).value as MembershipRole)">
-              <option value="station_admin">Sender-Admin</option>
-              <option value="station_team">Sender-Team</option>
-            </select>
+            <ApplySelect
+              :model-value="member.role"
+              :options="roleOptions"
+              :label="`Rolle von ${member.name}`"
+              :disabled="member.user_id === session.user?.id && !session.user?.is_operator"
+              :busy="roleChange === member.user_id"
+              @apply="(value: MembershipRole) => changeRole(member, value)"
+            />
           </td>
           <td class="bc-hide-narrow">{{ formatDateTime(member.last_login_at) }}</td>
           <td>

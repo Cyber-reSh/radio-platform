@@ -5,6 +5,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api } from '@/api'
 import { formatDateTime } from '@/format'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
 import type { StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -12,6 +13,8 @@ const emit = defineEmits<{ changed: [] }>()
 const input = ref<HTMLInputElement | null>(null)
 const message = ref<string | null>(null)
 const { busy, error, run } = useForm()
+/** Was gerade läuft; der Hinweis unter den Knöpfen nennt es. */
+const activity = ref<'upload' | 'remove' | null>(null)
 
 async function upload(): Promise<void> {
   const file = input.value?.files?.[0]
@@ -19,7 +22,9 @@ async function upload(): Promise<void> {
   message.value = null
   const data = new FormData()
   data.append('file', file)
+  activity.value = 'upload'
   const result = await run(() => api<{ message: string }>('POST', `/api/stations/${props.station.slug}/fallback`, data, { timeoutMs: 300_000 }))
+  activity.value = null
   if (input.value) input.value.value = ''
   if (!result) return
   message.value = result.message
@@ -27,8 +32,16 @@ async function upload(): Promise<void> {
 }
 
 async function remove(): Promise<void> {
-  if (!window.confirm('Ersatzdatei entfernen? Fällt die Quelle aus, hören die Leute dann Stille.')) return
+  const ok = await confirmAction({
+    title: 'Ersatzdatei entfernen?',
+    lines: ['Fällt die Quelle danach aus, hören die Hörer Stille, bis das Sendeprogramm wieder verbunden ist.'],
+    confirmLabel: 'Ersatzdatei entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
+  activity.value = 'remove'
   const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/fallback`))
+  activity.value = null
   if (!result) return
   message.value = result.message
   emit('changed')
@@ -37,7 +50,7 @@ async function remove(): Promise<void> {
 
 <template>
   <section class="rp-stack" aria-labelledby="fallback-title">
-    <h3 id="fallback-title" style="margin: 0">Ersatzdatei</h3>
+    <h3 id="fallback-title" class="rp-section-title">Ersatzdatei</h3>
     <p class="rp-hint">Läuft, wenn das Sendeprogramm getrennt ist oder nur Stille sendet, etwa eine Schleife mit Senderkennung und Musik.</p>
     <ErrorAlert :message="error" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
@@ -55,6 +68,6 @@ async function remove(): Promise<void> {
         <Trash2 aria-hidden="true" /><span class="bc-sr">Ersatzdatei entfernen</span>
       </button>
     </div>
-    <p v-if="busy" class="rp-loading" role="status">Die Datei wird hochgeladen und umgewandelt …</p>
+    <p v-if="busy && activity" class="rp-loading" role="status">{{ activity === 'upload' ? 'Die Datei wird hochgeladen und umgewandelt …' : 'Die Ersatzdatei wird entfernt …' }}</p>
   </section>
 </template>

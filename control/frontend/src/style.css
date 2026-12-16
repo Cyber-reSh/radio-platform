@@ -81,6 +81,13 @@
 /* Dialoge: Karte auf dem Schleier der Werkbank. */
 .rp-dialog { width: min(92vw, 34rem); padding: 0; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius); background: var(--bc-overlay); color: var(--bc-text); box-shadow: var(--bc-shadow-pop); }
 .rp-dialog .bc-panel { margin: 0; border: 0; box-shadow: none; }
+.rp-dialog__body { display: grid; gap: 10px; }
+.rp-dialog__body p { margin: 0; text-wrap: pretty; }
+.rp-dialog__items { margin: 0; padding-left: 1.2em; }
+
+/* Auswahl mit Übernehmen-Knopf: Knöpfe stehen neben dem Feld und rutschen bei wenig Platz darunter. */
+.rp-apply-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-apply-select .bc-select { flex: 1 1 12rem; min-width: 0; }
 
 /* Sprunglink zum Inhalt. */
 .rp-skip { position: absolute; left: 8px; top: -100px; z-index: 100; padding: 8px 12px; border-radius: var(--bc-radius-sm); background: var(--bc-yellow); color: var(--bc-ink); font-weight: 700; }

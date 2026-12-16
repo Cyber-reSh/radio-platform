@@ -6,6 +6,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
 import { aliasAddress, dnsLabel, dnsState, statusFormatLabels } from '@/lib/hosts'
 import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream } from '@/types'
 
@@ -59,7 +60,13 @@ async function check(host: CustomHost): Promise<void> {
 }
 
 async function removeHost(host: CustomHost): Promise<void> {
-  if (!window.confirm(`${host.host} entfernen? Hörer über diese Domain erreichen den Sender danach nicht mehr.`)) return
+  const ok = await confirmAction({
+    title: `${host.host} entfernen?`,
+    lines: ['Hörer, die den Sender über diese Domain aufrufen, erreichen ihn danach nicht mehr. Apps und Verzeichnisse mit dieser Adresse brauchen dann eine andere.'],
+    confirmLabel: 'Domain entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await hostAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/hosts/${host.id}`))
   if (!result) return
   message.value = result.message
@@ -85,7 +92,13 @@ async function addAlias(): Promise<void> {
 }
 
 async function removeAlias(alias: HostAlias): Promise<void> {
-  if (!window.confirm(`Altadresse ${aliasAddress(alias)} entfernen?`)) return
+  const ok = await confirmAction({
+    title: 'Altadresse entfernen?',
+    lines: [`Player und Verzeichnisse, die noch ${aliasAddress(alias)} nutzen, bekommen danach keinen Stream mehr.`],
+    confirmLabel: 'Altadresse entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await aliasAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/aliases/${alias.id}`))
   if (!result) return
   message.value = result.message

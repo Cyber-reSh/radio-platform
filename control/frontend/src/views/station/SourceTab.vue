@@ -6,6 +6,8 @@ import SourceGuide from './SourceGuide.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
+import { restartLines, stationListeners } from '@/lib/impact'
 import type { Connection, StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -31,8 +33,25 @@ async function loadConnection(): Promise<void> {
   }
 }
 
+/** Ändert das Speichern etwas, das der Encoder übernehmen muss? */
+function changesEncoder(): boolean {
+  const s = props.station
+  const f = form.value
+
+  return f.source_mode !== s.source_mode
+    || f.source_protocol !== s.source_protocol
+    || (f.source_mode === 'pull' && f.pull_url !== (s.pull_url ?? ''))
+    || f.source_codec !== s.source_codec
+    || f.source_bitrate !== s.source_bitrate
+}
+
 async function save(): Promise<void> {
   saved.value = null
+  if (changesEncoder()) {
+    const { total } = await stationListeners(props.station.slug)
+    const ok = await confirmAction({ title: 'Quelle ändern?', lines: restartLines(props.station.name, total), confirmLabel: 'Quelle ändern' })
+    if (!ok) return
+  }
   const body = { ...form.value, pull_url: form.value.source_mode === 'pull' ? form.value.pull_url : null }
   const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
   if (result === undefined) return
@@ -42,7 +61,14 @@ async function save(): Promise<void> {
 }
 
 async function newPassword(): Promise<void> {
-  if (!window.confirm('Neues Passwort erzeugen? Das Sendeprogramm verbindet sich danach erst wieder, wenn du dort das neue Passwort einträgst.')) return
+  const { total } = await stationListeners(props.station.slug)
+  const ok = await confirmAction({
+    title: 'Neues Passwort erzeugen?',
+    lines: ['Das Sendeprogramm wird getrennt und verbindet sich erst wieder, wenn du dort das neue Passwort einträgst. Bis dahin läuft die Ersatzdatei oder Stille.', ...restartLines(props.station.name, total)],
+    confirmLabel: 'Neues Passwort erzeugen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await run(() => api<{ password: string; message: string }>('POST', `/api/stations/${props.station.slug}/source-password`))
   if (!result) return
   saved.value = result.message

@@ -5,14 +5,22 @@ import CopyField from '@/components/CopyField.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
+import ApplySelect from '@/components/ApplySelect.vue'
 import { api, errorMessage } from '@/api'
 import { codecLabel } from '@/format'
+import { confirmAction } from '@/lib/confirm'
+import { restartLines, stationListeners } from '@/lib/impact'
 import type { StationDetail, StationStream } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const streams = ref<StationStream[] | null>(null)
 const error = ref<string | null>(null)
 const open = ref<string | null>(null)
+const pending = ref<string | null>(null)
+const deliveryOptions: { value: StationStream['delivery_mode']; label: string }[] = [
+  { value: 'redirect', label: 'Weiterleitung zum nächsten Server' },
+  { value: 'proxy', label: 'Direkt über die Plattform-Adresse' },
+]
 
 async function load(): Promise<void> {
   try {
@@ -22,8 +30,33 @@ async function load(): Promise<void> {
   }
 }
 
+/** Satz zu den Hörern genau dieses Streams, die beim Abschalten getrennt bleiben. */
+function streamListenersLine(count: number | undefined): string | null {
+  if (count === undefined) return null
+  if (count === 0) return 'Diesen Stream hört gerade niemand.'
+
+  return count === 1 ? '1 Hörer hört gerade genau diesen Stream und bleibt getrennt.' : `${count} Hörer hören gerade genau diesen Stream und bleiben getrennt.`
+}
+
+async function toggle(stream: StationStream, enabled: boolean): Promise<void> {
+  const listeners = await stationListeners(props.station.slug)
+  const perStream = enabled ? null : streamListenersLine(listeners.streams[stream.template])
+  const ok = await confirmAction({
+    title: enabled ? `${stream.name} einschalten?` : `${stream.name} abschalten?`,
+    lines: [
+      ...(enabled ? [`Der Stream ist danach unter seinen Adressen erreichbar.`] : [`Die Adressen von ${stream.name} liefern danach keinen Ton mehr.`]),
+      ...(perStream ? [perStream] : []),
+      ...restartLines(props.station.name, listeners.total),
+    ],
+    confirmLabel: enabled ? 'Stream einschalten' : 'Stream abschalten',
+    tone: enabled ? 'default' : 'danger',
+  })
+  if (ok) await update(stream, { enabled })
+}
+
 async function update(stream: StationStream, change: Partial<Pick<StationStream, 'enabled' | 'delivery_mode'>>): Promise<void> {
   error.value = null
+  pending.value = stream.template
   try {
     await api('PATCH', `/api/stations/${props.station.slug}/streams/${stream.template}`, change)
     await load()
@@ -31,6 +64,7 @@ async function update(stream: StationStream, change: Partial<Pick<StationStream,
     error.value = errorMessage(e)
     await load()
   }
+  pending.value = null
 }
 
 onMounted(load)
@@ -57,14 +91,18 @@ onMounted(load)
               <span v-if="stream.passthrough" class="rp-muted"> · unverändert durchgereicht</span>
             </td>
             <td class="bc-hide-narrow">
-              <select v-if="manage" class="bc-select" :value="stream.delivery_mode" :aria-label="`Auslieferung von ${stream.name}`" @change="update(stream, { delivery_mode: ($event.target as HTMLSelectElement).value as StationStream['delivery_mode'] })">
-                <option value="redirect">Weiterleitung zum nächsten Server</option>
-                <option value="proxy">Direkt über die Plattform-Adresse</option>
-              </select>
+              <ApplySelect
+                v-if="manage"
+                :model-value="stream.delivery_mode"
+                :options="deliveryOptions"
+                :label="`Auslieferung von ${stream.name}`"
+                :busy="pending === stream.template"
+                @apply="(value: StationStream['delivery_mode']) => update(stream, { delivery_mode: value })"
+              />
               <span v-else>{{ stream.delivery_mode === 'redirect' ? 'Weiterleitung' : 'Direkt' }}</span>
             </td>
             <td>
-              <SwitchField v-if="manage" :model-value="stream.enabled" :label="`${stream.name} aktiv`" @update:model-value="(value: boolean) => update(stream, { enabled: value })" />
+              <SwitchField v-if="manage" :model-value="stream.enabled" :label="`${stream.name} aktiv`" :disabled="pending === stream.template" @update:model-value="(value: boolean) => toggle(stream, value)" />
               <StatusIcon v-else :state="stream.enabled ? 'ok' : 'off'" :label="stream.enabled ? 'aktiv' : 'aus'" />
             </td>
             <td class="bc-num">
