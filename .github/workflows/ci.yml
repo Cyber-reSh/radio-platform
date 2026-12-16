@@ -168,6 +168,16 @@ jobs:
         run: bash encoder/tests/integration.sh
         env:
           BUILD: '0'
+          IT_LOG_DIR: ${{ runner.temp }}/encoder-logs
+      # Scheitert eine Prüfung, liegen die vollständigen Protokolle der Encoder als Anhang am Lauf.
+      - name: Protokolle der Encoder sichern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encoder-logs
+          path: ${{ runner.temp }}/encoder-logs
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Gesamtlauf aller Dienste: control, Worker, encoder-agent mit Liquidsoap, Icecast und balancer.
   e2e:

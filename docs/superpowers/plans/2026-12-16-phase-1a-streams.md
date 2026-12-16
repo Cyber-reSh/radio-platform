@@ -28,8 +28,12 @@
   `on_metadata(synchronous=true, …)`, `send_icy_metadata=true`, der Inline-Encoder ohne `format=` und eine eigene
   Instanz der Ersatzquelle für den durchgeleiteten Zweig, weil der Encoder einen eigenen Takt führt.
 - 16.12.2026: Ein kaputtes Paket der Quelle beendete den ganzen Encoder (`Avutil.Error`). Der Takt jeder Quelle hat
-  jetzt einen Fehlerhandler (`clock.assign_new(on_error=…)`); die Streams springen kurz auf die Ersatzquelle und kehren
-  zur Sendung zurück. Der Gesamtlauf prüft das mit einer absichtlich gestörten Shoutcast-Quelle.
+  jetzt einen Fehlerhandler (`clock.assign_new(on_error=…)`). Liquidsoap 2.4 hängt dabei den Decoder vom Takt ab
+  (`wrap_errors` in `clock.ml`); danach leert er den 12-Sekunden-Puffer der Quelle jedes Mal sofort, und die Sendung
+  fällt im Zwölf-Sekunden-Takt auf die Ersatzquelle zurück, bis der Prozess neu startet. Ein neues Verbinden der
+  Quelle hilft nicht. Der Handler meldet den Fehler deshalb und beendet den Prozess mit Code 75; der encoder-agent
+  startet ihn neu. Der Lauf `encoder/tests/integration.sh` prüft Fehler, Neustart, Durchleitung und Aussetzer mit
+  einer absichtlich gestörten Shoutcast-Quelle, die sich wie ein Sendeprogramm neu verbindet.
 - 16.12.2026: Shoutcast-v1-Quellen melden sich ohne Mountpoint an; der Harbor lauscht für sie auf `/`.
 - 16.12.2026: Jede Weitergabe an fremde Server läuft über einen Puffer mit eigenem Takt. Ein Ziel, das nicht
   antwortet, hält so die Streams des Senders nicht mehr an.

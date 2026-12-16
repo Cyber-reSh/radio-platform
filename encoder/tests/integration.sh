@@ -3,7 +3,8 @@
 # control/tests/Encoder/ScriptRendererTest und Quellen per Icecast und Shoutcast v1.
 # Ausgabe: eine Zeile „OK …“ oder „FEHLER …“ je Prüfung. Exit 0 nur, wenn alle bestehen.
 #
-# Umgebung: ENCODER_IMAGE, ICECAST_IMAGE, TOOLS_IMAGE (Abbilder), BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen).
+# Umgebung: ENCODER_IMAGE, ICECAST_IMAGE, TOOLS_IMAGE (Abbilder), BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen),
+# IT_LOG_DIR (Ordner für die vollständigen Protokolle der Encoder, falls eine Prüfung scheitert).
 # Alles, was der Lauf anlegt (Container, Netz, Volumes), trägt das Label rp-it=<Lauf> und wird am Ende entfernt.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
@@ -27,7 +28,9 @@ cleanup() {
       docker logs --tail 40 "$RUN-$name" 2>&1 | sed 's/^/    /'
       echo "--- Wechsel und Fehler $name"
       docker logs "$RUN-$name" 2>&1 | grep -E '\[(takt|quelle|sendung|durchleitung)[^]]*\]|Fatal' | grep -v 'Content type' | tail -n 30 | sed 's/^/    /'
+      if [ -n "${IT_LOG_DIR:-}" ]; then mkdir -p "$IT_LOG_DIR" && docker logs "$RUN-$name" > "$IT_LOG_DIR/$name.log" 2>&1; fi
     done
+    [ -n "${IT_LOG_DIR:-}" ] && echo "Vollständige Protokolle: $IT_LOG_DIR"
   fi
   if [ "${KEEP:-0}" = 1 ]; then echo "Behalten: Netz und Container mit Label rp-it=$RUN"; return; fi
   docker ps -aq --filter "label=rp-it=$RUN" | xargs -r docker rm -f >/dev/null 2>&1
@@ -46,11 +49,19 @@ check() {
   if [ $rc -eq 0 ]; then printf '%s\n' "$out" | tail -n 1; else printf '%s\n' "$out"; FAILURES=$((FAILURES + 1)); fi
 }
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+# Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
+wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
+logs_contain() { docker logs ${3:+--since "$3"} "$RUN-$1" 2>&1 | grep -q "$2"; }
+restarts() { docker inspect -f '{{.RestartCount}}' "$RUN-$1" 2>/dev/null; }
+restarted_at_least() { [ "$(restarts "$1")" -ge "$2" ]; }
+# Aussetzer: Die Sendung fiel auf die Ersatzquelle zurück, obwohl die Quelle verbunden blieb.
+dropouts() { docker logs ${2:+--since "$2"} "$RUN-$1" 2>&1 | grep -c 'sendung:3\] Switch to ersatz with transition'; }
 
 encoder() {
   local slug="$1" fixture="$2"
   ENCODERS+=("$slug")
-  run -d --name "$RUN-$slug" --network-alias "encoder-$slug" \
+  # --restart steht für den encoder-agent, der Liquidsoap nach jedem Ende neu startet.
+  run -d --restart on-failure --name "$RUN-$slug" --network-alias "encoder-$slug" \
     -e CONTROL_EVENTS_URL=http://control:8080/api/internal/encoder/events -e CONTROL_TOKEN="$TOKEN" \
     -e ICECAST_HOST=icecast -e ICECAST_PORT=8000 -e ICECAST_SOURCE_PASSWORD="$ICECAST_PASSWORD" -e ENCODER_FALLBACK_DIR=/fallback \
     -v "$RUN-scripts:/scripts:ro" -v "$RUN-fallback:/fallback:ro" "$ENCODER_IMAGE" liquidsoap "/scripts/$fixture.liq" >/dev/null
@@ -130,6 +141,11 @@ check mount http://icecast:8000/test/mp3 mp3 - 112
 check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
 check mount http://icecast:8000/shout/aac-high aac LC 128
 check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+for name in test shout; do
+  count="$(dropouts "$name")"
+  [ "$count" -eq 0 ]
+  report $? "sendung $name ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+done
 check mount http://icecast:8000/relay/aac-high aac LC 128
 
 encoder pull pull
@@ -137,13 +153,21 @@ sleep 10
 check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
 check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
 
-# Kaputte Daten der Quelle: Der Encoder fängt den Fehler ab, läuft weiter und kehrt zur Sendung zurück.
+# Kaputte Daten der Quelle: Der Encoder meldet den Fehler und startet neu, die Quelle verbindet sich wieder, und die
+# Sendung läuft danach ohne Aussetzer weiter. Die Störung erreicht den Decoder erst nach dem Puffer der Quelle.
 tools touch /work/glitch-shout
-sleep 5
-docker logs "$RUN-shout" 2>&1 | grep -q "Fehler im Datenstrom"
-report $? "kaputtes paket der quelle abgefangen"
-sleep 15
+wait_for 45 logs_contain shout "Fehler im Datenstrom der Quelle"
+report $? "kaputtes paket der quelle erkannt"
+wait_for 30 restarted_at_least shout 1
+report $? "encoder shout startet nach dem fehler neu"
+restarted="$(docker inspect -f '{{.State.StartedAt}}' "$RUN-shout")"
+wait_for 45 logs_contain shout "sendung:3\] Switch to programm" "$restarted"
+report $? "sendung shout läuft nach dem neustart wieder"
 check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+sleep 10
+count="$(dropouts shout "$restarted")"
+[ "$count" -eq 0 ]
+report $? "sendung shout nach dem neustart ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 
 # Quelle fällt aus: Ersatzdatei auf allen Streams, auch auf dem durchgereichten.
 docker rm -f "$RUN-source-test" >/dev/null
@@ -153,9 +177,11 @@ check audible http://icecast:8000/test/aac-high 5
 check audible http://icecast:8000/test/mp3 5
 check mount http://icecast:8000/test/mp3 mp3 - 112
 
+# Neu starten durfte nur der Encoder mit der gestörten Quelle, und nur einmal.
 for name in "${ENCODERS[@]}"; do
-  [ "$(docker inspect -f '{{.State.Running}}' "$RUN-$name" 2>/dev/null)" = true ]
-  report $? "encoder $name läuft durchgehend"
+  expected=0; [ "$name" = shout ] && expected=1
+  [ "$(docker inspect -f '{{.State.Running}}' "$RUN-$name" 2>/dev/null)" = true ] && [ "$(restarts "$name")" -eq "$expected" ]
+  report $? "encoder $name läuft, Neustarts: $expected" "$(restarts "$name") Neustart(s)"
 done
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

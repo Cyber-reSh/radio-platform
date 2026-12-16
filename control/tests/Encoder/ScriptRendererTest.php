@@ -47,6 +47,17 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertStringContainsString('Shoutcast v1 auf Port 8111', $script);
     }
 
+    public function testStreamErrorRestartsTheEncoder(): void
+    {
+        // Nach einem abgefangenen Fehler hängt Liquidsoap den Decoder vom Takt ab; die Sendung käme nie sauber zurück.
+        // Der Handler beendet den Prozess deshalb mit EX_TEMPFAIL, der encoder-agent startet ihn neu.
+        $script = $this->render($this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST));
+
+        self::assertStringContainsString('clock.assign_new(id="shout-takt", on_error=stream_error, [live])', $script);
+        self::assertMatchesRegularExpression('/def stream_error\(err\) =\n  log\.severe\([^\n]+\)\n  shutdown\(code=75\)\nend/', $script);
+        self::assertStringNotContainsString('der Takt läuft weiter', $script);
+    }
+
     public function testPullScriptUsesInputHttp(): void
     {
         $script = $this->render($this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'));

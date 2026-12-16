@@ -78,10 +78,14 @@ live = input.harbor(
 )
 {% endif %}
 
-# Ein kaputtes Paket der Quelle beendet sonst den ganzen Encoder. Der eigene Takt fängt den Fehler ab: Die Streams
-# laufen weiter, kurz mit der Ersatzquelle, danach wieder mit der Sendung.
+# Ein kaputtes Paket der Quelle (etwa ein ID3-Kopf mitten im MP3) wirft im Decoder einen Fehler. Ohne eigenen Takt
+# endet Liquidsoap dann mit einem Absturz. Mit dem Takt fängt Liquidsoap den Fehler zwar ab, hängt den Decoder aber
+# vom Takt ab: Danach leert er den Puffer der Quelle jedes Mal sofort, und die Sendung kommt nie sauber zurück.
+# Deshalb meldet der Handler den Fehler und beendet den Prozess mit EX_TEMPFAIL (75). Der encoder-agent startet ihn
+# neu, das Sendeprogramm verbindet sich wieder, und bis dahin läuft die Ersatzquelle.
 def stream_error(err) =
-  log.severe(label="takt", "Fehler im Datenstrom, der Takt läuft weiter: " ^ error.kind(err) ^ ": " ^ error.message(err))
+  log.severe(label="takt", "Fehler im Datenstrom der Quelle (" ^ error.kind(err) ^ ": " ^ error.message(err) ^ "). Der Encoder startet neu, damit die Sendung sauber weiterläuft.")
+  shutdown(code=75)
 end
 clock.assign_new(id={{ (slug ~ '-takt')|liq }}, on_error=stream_error, [live])
 
