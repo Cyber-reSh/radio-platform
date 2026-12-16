@@ -1,0 +1,27 @@
+# Entwicklungsumgebung: Datenbank und Mailpit für control. PHP läuft lokal oder im Image von control.
+name: radio-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: radio
+      POSTGRES_PASSWORD: radio-dev
+      POSTGRES_DB: radio
+    ports:
+      - "${DEV_POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "radio"]
+      interval: 2s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${DEV_MAILPIT_UI_PORT:-58025}:8025"
+      - "${DEV_MAILPIT_SMTP_PORT:-51025}:1025"
+
+volumes:
+  pgdata:

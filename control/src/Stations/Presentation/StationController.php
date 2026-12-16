@@ -1,0 +1,191 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Stations\Presentation;
+
+use App\Accounts\Domain\User;
+use App\Shared\Application\ApiException;
+use App\Shared\Application\AuditRecorder;
+use App\Shared\Application\PlatformConfig;
+use App\Shared\Infrastructure\Crypto;
+use App\Shared\Presentation\JsonInput;
+use App\Stations\Application\StationAccess;
+use App\Stations\Application\StationFactory;
+use App\Stations\Domain\Station;
+use App\Stations\Domain\StationStream;
+use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
+
+final readonly class StationController
+{
+    public function __construct(
+        private EntityManagerInterface $em,
+        private StationAccess $access,
+        private StationFactory $factory,
+        private StationPresenter $presenter,
+        private AuditRecorder $audit,
+        private Crypto $crypto,
+        private PlatformConfig $platform,
+        private ClockInterface $clock,
+    ) {
+    }
+
+    #[Route('/api/stations', name: 'api_stations_list', methods: ['GET'])]
+    public function list(#[CurrentUser] User $user): JsonResponse
+    {
+        if ($user->isOperator()) {
+            /** @var list<Station> $stations */
+            $stations = $this->em->getRepository(Station::class)->findBy([], ['name' => 'ASC']);
+        } else {
+            $stations = array_map(static fn ($m) => $m->station(), $user->memberships());
+            usort($stations, static fn (Station $a, Station $b) => strcmp($a->name(), $b->name()));
+        }
+
+        return new JsonResponse(['stations' => array_map($this->presenter->summary(...), $stations)]);
+    }
+
+    #[Route('/api/stations', name: 'api_stations_create', methods: ['POST'])]
+    public function create(Request $request, #[CurrentUser] User $user): JsonResponse
+    {
+        $this->access->requireOperator();
+        $input = JsonInput::of($request);
+        $station = $this->factory->create(
+            $input->requiredString('slug', 'Kürzel', 40),
+            $input->requiredString('name', 'Name', 120),
+            $user,
+        );
+        $this->em->flush();
+
+        return new JsonResponse($this->presenter->detail($station), 201);
+    }
+
+    #[Route('/api/stations/{slug}', name: 'api_stations_show', methods: ['GET'])]
+    public function show(string $slug): JsonResponse
+    {
+        return new JsonResponse($this->presenter->detail($this->access->view($slug)));
+    }
+
+    #[Route('/api/stations/{slug}', name: 'api_stations_update', methods: ['PATCH'])]
+    public function update(string $slug, Request $request, #[CurrentUser] User $user): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $input = JsonInput::of($request);
+        $changes = [];
+
+        if ($input->has('name')) {
+            $station->rename($input->requiredString('name', 'Name', 120));
+            $changes[] = 'name';
+        }
+        if ($input->has('source_mode') || $input->has('source_protocol') || $input->has('pull_url')) {
+            $mode = $input->choice('source_mode', 'Art der Quelle', [Station::SOURCE_PUSH, Station::SOURCE_PULL], false) ?? $station->sourceMode();
+            $protocol = $input->choice('source_protocol', 'Protokoll', [Station::PROTOCOL_ICECAST, Station::PROTOCOL_SHOUTCAST], false) ?? $station->sourceProtocol();
+            $pullUrl = $input->has('pull_url') ? $input->string('pull_url', 'Adresse des Streams', false, 500) : $station->pullUrl();
+            if ($mode === Station::SOURCE_PULL) {
+                if ($pullUrl === null || !preg_match('~^https?://[^\s/]+~i', $pullUrl)) {
+                    throw ApiException::invalid('Für das Abholen braucht es die Adresse des bestehenden Streams, beginnend mit http:// oder https://.', ['pull_url' => 'Adresse mit http:// oder https://']);
+                }
+            }
+            $station->configureSource($mode, $protocol, $pullUrl);
+            $changes[] = 'source';
+        }
+        if ($input->has('source_codec') || $input->has('source_bitrate')) {
+            $codec = $input->choice('source_codec', 'Format der Quelle', Station::CODECS, false) ?? $station->sourceCodec();
+            $bitrate = $input->has('source_bitrate') ? $input->int('source_bitrate', 'Bitrate der Quelle', false, 16, 512) : $station->sourceBitrate();
+            $station->declareSourceFormat($codec, $bitrate);
+            $changes[] = 'source_format';
+        }
+        if ($input->has('alert_emails')) {
+            $emails = [];
+            foreach ($input->stringList('alert_emails', 'Kontakte für Alarme') as $email) {
+                $email = mb_strtolower($email);
+                if (filter_var($email, \FILTER_VALIDATE_EMAIL) === false) {
+                    throw ApiException::invalid(sprintf('„%s“ ist keine gültige E-Mail-Adresse.', $email), ['alert_emails' => sprintf('„%s“ ist ungültig.', $email)]);
+                }
+                $emails[] = $email;
+            }
+            if (\count($emails) > 10) {
+                throw ApiException::invalid('Höchstens 10 Kontakte für Alarme.', ['alert_emails' => 'Höchstens 10 Einträge.']);
+            }
+            $station->setAlertEmails(array_values(array_unique($emails)));
+            $changes[] = 'alert_emails';
+        }
+        if ($input->has('enabled')) {
+            $this->access->requireOperator();
+            $station->setEnabled($input->bool('enabled', 'Sender aktiv'));
+            $changes[] = 'enabled';
+        }
+
+        $station->touch($this->clock->now());
+        $this->audit->record($user, 'station.updated', 'station', $station->slug(), ['fields' => $changes]);
+        $this->em->flush();
+
+        return new JsonResponse($this->presenter->detail($station));
+    }
+
+    #[Route('/api/stations/{slug}/connection', name: 'api_stations_connection', methods: ['GET'])]
+    public function connection(string $slug): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+
+        return new JsonResponse([
+            'host' => $this->platform->ingestHost,
+            'port' => $station->harborPort(),
+            'shoutcast_port' => $station->harborPort() + 1,
+            'mount' => '/live',
+            'user' => 'source',
+            'password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
+            'protocol' => $station->sourceProtocol(),
+            'source_mode' => $station->sourceMode(),
+        ]);
+    }
+
+    #[Route('/api/stations/{slug}/source-password', name: 'api_stations_source_password', methods: ['POST'])]
+    public function regeneratePassword(string $slug, #[CurrentUser] User $user): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $password = Crypto::randomSecret();
+        $station->setSourcePasswordEncrypted($this->crypto->encrypt($password));
+        $station->touch($this->clock->now());
+        $this->audit->record($user, 'station.source_password_changed', 'station', $station->slug());
+        $this->em->flush();
+
+        return new JsonResponse(['password' => $password, 'message' => 'Das neue Passwort gilt ab sofort. Trag es im Sendeprogramm ein; die laufende Verbindung bleibt bis zum nächsten Neuverbinden bestehen.']);
+    }
+
+    #[Route('/api/stations/{slug}/streams', name: 'api_stations_streams', methods: ['GET'])]
+    public function streams(string $slug): JsonResponse
+    {
+        $station = $this->access->view($slug);
+        $streams = $station->streams();
+        usort($streams, static fn (StationStream $a, StationStream $b) => $a->template()->sort() <=> $b->template()->sort());
+
+        return new JsonResponse(['streams' => array_map($this->presenter->stream(...), $streams), 'channels' => $this->presenter->channels()]);
+    }
+
+    #[Route('/api/stations/{slug}/streams/{template}', name: 'api_stations_stream_update', methods: ['PATCH'])]
+    public function updateStream(string $slug, string $template, Request $request, #[CurrentUser] User $user): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $stream = $station->stream($template);
+        if ($stream === null) {
+            throw ApiException::notFound(sprintf('Den Stream „%s“ hat dieser Sender nicht.', $template));
+        }
+        $input = JsonInput::of($request);
+        if ($input->has('enabled')) {
+            $stream->setEnabled($input->bool('enabled', 'Stream aktiv'));
+        }
+        if ($input->has('delivery_mode')) {
+            $stream->setDeliveryMode((string) $input->choice('delivery_mode', 'Auslieferung', StationStream::DELIVERY_MODES));
+        }
+        $station->touch($this->clock->now());
+        $this->audit->record($user, 'station.stream_updated', 'station', $station->slug(), ['stream' => $template, 'enabled' => $stream->isEnabled(), 'delivery_mode' => $stream->deliveryMode()]);
+        $this->em->flush();
+
+        return new JsonResponse($this->presenter->stream($stream));
+    }
+}

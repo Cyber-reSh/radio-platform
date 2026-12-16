@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Stations\Domain;
+
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Mapping as ORM;
+use Symfony\Bridge\Doctrine\Types\UuidType;
+use Symfony\Component\Uid\Uuid;
+
+#[ORM\Entity]
+#[ORM\Table(name: 'stations')]
+#[ORM\UniqueConstraint(name: 'stations_slug_key', columns: ['slug'])]
+#[ORM\UniqueConstraint(name: 'stations_harbor_port_key', columns: ['harbor_port'])]
+class Station
+{
+    public const SOURCE_PUSH = 'push';
+    public const SOURCE_PULL = 'pull';
+    public const PROTOCOL_ICECAST = 'icecast';
+    public const PROTOCOL_SHOUTCAST = 'shoutcast';
+    public const CODECS = ['mp3', 'aac', 'other'];
+    public const SLUG_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/';
+
+    #[ORM\Id]
+    #[ORM\Column(type: UuidType::NAME)]
+    private Uuid $id;
+
+    #[ORM\Column(length: 20)]
+    private string $sourceMode = self::SOURCE_PUSH;
+
+    #[ORM\Column(length: 20)]
+    private string $sourceProtocol = self::PROTOCOL_ICECAST;
+
+    #[ORM\Column(length: 500, nullable: true)]
+    private ?string $pullUrl = null;
+
+    #[ORM\Column(type: Types::TEXT)]
+    private string $sourcePasswordEncrypted = '';
+
+    #[ORM\Column(length: 10)]
+    private string $sourceCodec = 'mp3';
+
+    #[ORM\Column(nullable: true)]
+    private ?int $sourceBitrate = 128;
+
+    /** @var list<string> */
+    #[ORM\Column(type: Types::JSON, options: ['jsonb' => true])]
+    private array $alertEmails = [];
+
+    #[ORM\Column]
+    private bool $sourceFormatMismatch = false;
+
+    #[ORM\Column(length: 100, nullable: true)]
+    private ?string $detectedFormat = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    private ?string $fallbackOriginalName = null;
+
+    #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $fallbackUpdatedAt = null;
+
+    #[ORM\Column]
+    private bool $enabled = true;
+
+    #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
+    private \DateTimeImmutable $createdAt;
+
+    #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
+    private \DateTimeImmutable $updatedAt;
+
+    /** @var Collection<int, StationStream> */
+    #[ORM\OneToMany(targetEntity: StationStream::class, mappedBy: 'station', cascade: ['persist', 'remove'], orphanRemoval: true)]
+    #[ORM\OrderBy(['id' => 'ASC'])]
+    private Collection $streams;
+
+    public function __construct(
+        #[ORM\Column(length: 40)]
+        private string $slug,
+        #[ORM\Column(length: 120)]
+        private string $name,
+        #[ORM\Column]
+        private int $harborPort,
+        \DateTimeImmutable $now,
+    ) {
+        if (!preg_match(self::SLUG_PATTERN, $slug)) {
+            throw new \InvalidArgumentException('Ungültiges Kürzel '.$slug);
+        }
+        $this->id = Uuid::v7();
+        $this->createdAt = $now;
+        $this->updatedAt = $now;
+        $this->streams = new ArrayCollection();
+    }
+
+    public function id(): Uuid
+    {
+        return $this->id;
+    }
+
+    public function slug(): string
+    {
+        return $this->slug;
+    }
+
+    public function name(): string
+    {
+        return $this->name;
+    }
+
+    public function rename(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function harborPort(): int
+    {
+        return $this->harborPort;
+    }
+
+    public function sourceMode(): string
+    {
+        return $this->sourceMode;
+    }
+
+    public function sourceProtocol(): string
+    {
+        return $this->sourceProtocol;
+    }
+
+    public function pullUrl(): ?string
+    {
+        return $this->pullUrl;
+    }
+
+    public function configureSource(string $mode, string $protocol, ?string $pullUrl): void
+    {
+        $this->sourceMode = $mode;
+        $this->sourceProtocol = $protocol;
+        $this->pullUrl = $mode === self::SOURCE_PULL ? $pullUrl : null;
+    }
+
+    public function sourcePasswordEncrypted(): string
+    {
+        return $this->sourcePasswordEncrypted;
+    }
+
+    public function setSourcePasswordEncrypted(string $encrypted): void
+    {
+        $this->sourcePasswordEncrypted = $encrypted;
+    }
+
+    public function sourceCodec(): string
+    {
+        return $this->sourceCodec;
+    }
+
+    public function sourceBitrate(): ?int
+    {
+        return $this->sourceBitrate;
+    }
+
+    public function declareSourceFormat(string $codec, ?int $bitrate): void
+    {
+        $this->sourceCodec = $codec;
+        $this->sourceBitrate = $bitrate;
+        $this->sourceFormatMismatch = false;
+    }
+
+    /** @return list<string> */
+    public function alertEmails(): array
+    {
+        return $this->alertEmails;
+    }
+
+    /** @param list<string> $emails */
+    public function setAlertEmails(array $emails): void
+    {
+        $this->alertEmails = array_values($emails);
+    }
+
+    public function sourceFormatMismatch(): bool
+    {
+        return $this->sourceFormatMismatch;
+    }
+
+    public function detectedFormat(): ?string
+    {
+        return $this->detectedFormat;
+    }
+
+    public function recordDetectedFormat(?string $detected, bool $mismatch): void
+    {
+        $this->detectedFormat = $detected;
+        $this->sourceFormatMismatch = $mismatch;
+    }
+
+    public function fallbackOriginalName(): ?string
+    {
+        return $this->fallbackOriginalName;
+    }
+
+    public function fallbackUpdatedAt(): ?\DateTimeImmutable
+    {
+        return $this->fallbackUpdatedAt;
+    }
+
+    public function recordFallback(?string $originalName, ?\DateTimeImmutable $at): void
+    {
+        $this->fallbackOriginalName = $originalName;
+        $this->fallbackUpdatedAt = $at;
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->enabled;
+    }
+
+    public function setEnabled(bool $enabled): void
+    {
+        $this->enabled = $enabled;
+    }
+
+    public function touch(\DateTimeImmutable $now): void
+    {
+        $this->updatedAt = $now;
+    }
+
+    public function updatedAt(): \DateTimeImmutable
+    {
+        return $this->updatedAt;
+    }
+
+    /** @return list<StationStream> */
+    public function streams(): array
+    {
+        return array_values($this->streams->toArray());
+    }
+
+    public function addStream(StationStream $stream): void
+    {
+        $this->streams->add($stream);
+    }
+
+    public function stream(string $templateSlug): ?StationStream
+    {
+        foreach ($this->streams as $stream) {
+            if ($stream->template()->slug() === $templateSlug) {
+                return $stream;
+            }
+        }
+
+        return null;
+    }
+}

@@ -1,0 +1,21 @@
+framework:
+    secret: '%env(APP_SECRET)%'
+    trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port']
+    session:
+        # Sitzungen liegen in PostgreSQL (Tabelle sessions), damit sie einen Neustart überstehen.
+        handler_id: '%env(DATABASE_URL)%'
+        cookie_secure: auto
+        cookie_samesite: lax
+        name: radio_session
+    http_method_override: false
+    handle_all_throwables: true
+    php_errors:
+        log: true
+
+when@test:
+    framework:
+        test: true
+        session:
+            handler_id: null
+            storage_factory_id: session.storage.factory.mock_file

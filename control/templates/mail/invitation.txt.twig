@@ -1,0 +1,10 @@
+Hallo,
+
+{{ invited_by }} lädt dich {% if station %}ins Team von {{ station }}{% else %}in den Betrieb der Radio-Plattform{% endif %} ein. Deine Rolle: {{ role }}.
+
+Mit diesem Link legst du dein Konto an:
+{{ url }}
+
+Der Link gilt {{ hours }} Stunden, bis {{ expires_at|date('d.m.Y, H:i', 'Europe/Berlin') }} Uhr. Danach kann dich {{ invited_by }} neu einladen.
+
+Wenn du mit dieser Einladung nichts anfangen kannst, lass sie einfach liegen.
