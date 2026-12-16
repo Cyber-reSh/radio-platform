@@ -23,6 +23,20 @@ jobs:
       - name: Versionsrechnung prüfen
         run: bash tests/next-version.sh
 
+  deploy:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: deploy.sh mit Attrappe prüfen
+        run: bash deploy/origin/tests/deploy.test.sh
+      - name: Compose-Datei mit der Vorlage prüfen
+        working-directory: deploy/origin
+        run: |
+          sed -e 's/<domain>/radio.example/g' -e 's/<[a-z0-9-]*>/x/g' -e "s|^DEPLOY_STATE_DIR=.*|DEPLOY_STATE_DIR=$RUNNER_TEMP/state|" .env.example > "$RUNNER_TEMP/.env"
+          DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
+          RADIO_VERSION=0.0.0 docker compose --project-directory . --env-file "$RUNNER_TEMP/.env" -f compose.yaml -f "$RUNNER_TEMP/ports.yaml" config --quiet
+
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
@@ -152,5 +166,63 @@ jobs:
           cache-to: type=gha,scope=encoder-tools,mode=max
       - name: Prüfung im Lauf
         run: bash encoder/tests/integration.sh
+        env:
+          BUILD: '0'
+
+  # Gesamtlauf aller Dienste: control, Worker, encoder-agent mit Liquidsoap, Icecast und balancer.
+  e2e:
+    needs: [encoder]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: control-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: control/docker/Dockerfile
+          tags: radio-platform-control:test
+          load: true
+          cache-from: type=gha,scope=control
+          cache-to: type=gha,scope=control,mode=max
+      - name: Encoder-Abbild mit Agent bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/Dockerfile
+          tags: radio-platform-encoder:test
+          load: true
+          cache-from: |
+            type=gha,scope=encoder-liquidsoap
+            type=gha,scope=encoder-runtime
+          cache-to: type=gha,scope=encoder-runtime,mode=max
+      - name: Icecast-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: icecast/Dockerfile
+          tags: radio-platform-icecast:test
+          load: true
+          cache-from: type=gha,scope=icecast
+      - name: balancer-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: balancer/Dockerfile
+          tags: radio-platform-balancer:test
+          load: true
+          cache-from: type=gha,scope=balancer
+          cache-to: type=gha,scope=balancer,mode=max
+      - name: Hilfsabbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/tests/tools.Dockerfile
+          tags: radio-platform-encoder-tools:test
+          load: true
+          cache-from: type=gha,scope=encoder-tools
+      - name: Gesamtlauf
+        run: bash tests/e2e/streams.sh
         env:
           BUILD: '0'

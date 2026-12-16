@@ -1,0 +1,191 @@
+# Origin-Server der Plattform: Traefik (HTTPS), control mit Worker, PostgreSQL, Icecast, Encoder und Verteiler.
+# Start und Updates nur über deploy.sh; das Skript setzt RADIO_VERSION und erzeugt compose.ports.yaml für die Altports.
+# Alle Werte kommen aus .env (Vorlage .env.example), die Zugangsdaten des DNS-Anbieters aus traefik.env.
+name: radio-platform
+
+x-control-env: &control-env
+  APP_ENV: prod
+  APP_SECRET: ${APP_SECRET:?APP_SECRET fehlt in .env}
+  DEFAULT_URI: https://${APP_HOST:-app.${PLATFORM_DOMAIN}}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-radio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt in .env}@postgres:5432/${POSTGRES_DB:-radio}?serverVersion=17&charset=utf8
+  MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
+  MAILER_DSN: ${MAILER_DSN:?MAILER_DSN fehlt in .env}
+  MAILER_FROM: ${MAILER_FROM:?MAILER_FROM fehlt in .env}
+  LOCK_DSN: flock
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY fehlt in .env}
+  PHP_TIMEZONE: ${PHP_TIMEZONE:-Europe/Berlin}
+  INTERNAL_TOKEN_ENCODER: ${INTERNAL_TOKEN_ENCODER:?INTERNAL_TOKEN_ENCODER fehlt in .env}
+  INTERNAL_TOKEN_BALANCER: ${INTERNAL_TOKEN_BALANCER:?INTERNAL_TOKEN_BALANCER fehlt in .env}
+  INTERNAL_TOKEN_TRAEFIK: ${INTERNAL_TOKEN_TRAEFIK:?INTERNAL_TOKEN_TRAEFIK fehlt in .env}
+  PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN fehlt in .env}
+  PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
+  APP_HOST: ${APP_HOST:-app.${PLATFORM_DOMAIN}}
+  INGEST_HOST: ${INGEST_HOST:-ingest.${PLATFORM_DOMAIN}}
+  ORIGIN_PUBLIC_URL: https://${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
+  ICECAST_INTERNAL_URL: http://icecast:8000
+  ENCODER_AGENT_URL: http://encoder:9100
+  ENCODER_PORT_RANGE: ${ENCODER_PORT_RANGE:-8100-8299}
+  LEGACY_LISTENER_PORTS: ${LEGACY_LISTENER_PORTS:-}
+  PLATFORM_PUBLIC_IPS: ${PLATFORM_PUBLIC_IPS:-}
+  TRAEFIK_BALANCER_SERVICE: balancer@file
+  TRAEFIK_CERT_RESOLVER: custom-domains
+  TRAEFIK_HTTP_ENTRYPOINTS: web
+  TRAEFIK_HTTPS_ENTRYPOINTS: websecure
+  WORKER_TIME_LIMIT: ${WORKER_TIME_LIMIT:-3600}
+  WORKER_MEMORY_LIMIT: ${WORKER_MEMORY_LIMIT:-256M}
+
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: ${DOCKER_LOG_MAX_SIZE:-20m}
+      max-file: ${DOCKER_LOG_MAX_FILES:-5}
+
+services:
+  traefik:
+    <<: *restart
+    image: ${TRAEFIK_IMAGE:-traefik:v3.6}
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
+      # Eigene Domains der Sender: control liefert nur Domains mit bestandener DNS-Prüfung.
+      - --providers.http.endpoint=http://control:8080/api/internal/traefik
+      - --providers.http.pollInterval=${TRAEFIK_HTTP_POLL_INTERVAL:-30s}
+      - --providers.http.headers.Authorization=Bearer ${INTERNAL_TOKEN_TRAEFIK}
+      - --certificatesresolvers.wildcard.acme.email=${ACME_EMAIL:?ACME_EMAIL fehlt in .env}
+      - --certificatesresolvers.wildcard.acme.storage=/acme/wildcard.json
+      - --certificatesresolvers.wildcard.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --certificatesresolvers.wildcard.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}
+      - --certificatesresolvers.wildcard.acme.dnschallenge.resolvers=${ACME_DNS_RESOLVERS:-1.1.1.1:53,9.9.9.9:53}
+      - --certificatesresolvers.custom-domains.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.custom-domains.acme.storage=/acme/custom-domains.json
+      - --certificatesresolvers.custom-domains.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --certificatesresolvers.custom-domains.acme.httpchallenge.entrypoint=web
+      - --ping=true
+      - --log.level=${TRAEFIK_LOG_LEVEL:-INFO}
+      - --accesslog=false
+    env_file:
+      - path: ./traefik.env
+        required: false
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN}
+      PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
+      APP_HOST: ${APP_HOST:-app.${PLATFORM_DOMAIN}}
+      ORIGIN_HOST: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
+      TRAEFIK_HSTS_SECONDS: ${TRAEFIK_HSTS_SECONDS:-31536000}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - acme:/acme
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 15s
+      timeout: 3s
+
+  postgres:
+    <<: *restart
+    image: ${POSTGRES_IMAGE:-postgres:17}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-radio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-radio}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-radio}"]
+      interval: 5s
+      retries: 30
+
+  migrate:
+    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
+    command: migrate
+    environment: *control-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: [migrate]
+
+  control:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION}
+    environment: *control-env
+    volumes:
+      - fallback:/fallback
+      - control-var:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION}
+    command: worker
+    environment: *control-env
+    # Der Worker hat keinen Webserver; die Prüfung des Abbilds (/healthz) gilt nur für control.
+    healthcheck:
+      disable: true
+    volumes:
+      - fallback:/fallback
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  icecast:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-icecast:${RADIO_VERSION}
+    environment:
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt in .env}
+      ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt in .env}
+      ICECAST_HOSTNAME: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
+      ICECAST_MAX_CLIENTS: ${ICECAST_MAX_CLIENTS:-5000}
+      ICECAST_LOCATION: ${ICECAST_LOCATION:-Deutschland}
+    volumes:
+      - icecast-logs:/var/log/icecast2
+
+  encoder:
+    <<: *restart
+    image: ${ENCODER_IMAGE:-ghcr.io/brightcolor/radio-platform-encoder}:${RADIO_VERSION}
+    environment:
+      CONTROL_URL: http://control:8080
+      CONTROL_TOKEN: ${INTERNAL_TOKEN_ENCODER}
+      AGENT_SYNC_INTERVAL: ${AGENT_SYNC_INTERVAL:-10s}
+      ICECAST_HOST: icecast
+      ICECAST_PORT: '8000'
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
+    # Harbor-Ports der Sender (je Sender zwei: Icecast-Port und Port+1 für Shoutcast v1).
+    ports:
+      - "${ENCODER_PORT_RANGE:-8100-8299}:${ENCODER_PORT_RANGE:-8100-8299}"
+    volumes:
+      - fallback:/fallback:ro
+      - encoder-data:/data
+    depends_on:
+      - control
+      - icecast
+
+  balancer:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-balancer:${RADIO_VERSION}
+    environment:
+      PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
+      CONTROL_URL: http://control:8080
+      CONTROL_TOKEN: ${INTERNAL_TOKEN_BALANCER}
+      ROUTING_REFRESH_INTERVAL: ${ROUTING_REFRESH_INTERVAL:-15s}
+      BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
+    volumes:
+      - balancer-data:/data
+    depends_on:
+      - control
+
+volumes:
+  pgdata:
+  acme:
+  fallback:
+  control-var:
+  encoder-data:
+  balancer-data:
+  icecast-logs:

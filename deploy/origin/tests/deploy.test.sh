@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Prüft deploy.sh mit einer Attrappe für docker: Reihenfolge Sicherung → Pull → Migration → Start → Gesundheit,
+# Abbruch ohne Änderung bei fehlgeschlagener Sicherung, Rückweg bei ungesunder Version, Altports, Bestätigung bei restore.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT="$HERE/../deploy.sh"
+FAILURES=0
+report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/bin" "$WORK/state"
+
+# Attrappe: schreibt jeden Aufruf in calls.log; Verhalten über MOCK_FAIL (Teilstring eines Aufrufs) und MOCK_UNHEALTHY.
+cat > "$WORK/bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+args="$*"
+version="${RADIO_VERSION:-}"
+echo "v=$version ${args#*-f * -f * }" >> "$MOCK_LOG"
+if [ -n "${MOCK_FAIL:-}" ] && [[ "$args" == *"$MOCK_FAIL"* ]]; then exit 1; fi
+case "$args" in
+  *" pg_dump "*) printf 'PGDMP-attrappe' ;;
+  *" pg_restore --list"*) cat > /dev/null ;;
+  *" pg_restore "*) cat > /dev/null ;;
+  *" ps --format "*)
+    for s in traefik postgres control icecast encoder balancer; do
+      if [ "${MOCK_UNHEALTHY:-}" = "$version" ] && [ "$s" = control ]; then echo "$s running unhealthy"; else echo "$s running healthy"; fi
+    done
+    echo "worker running " ;;
+esac
+exit 0
+MOCK
+chmod +x "$WORK/bin/docker"
+
+cat > "$WORK/.env" <<ENV
+PLATFORM_DOMAIN=radio.test
+DEPLOY_STATE_DIR=$WORK/state
+DEPLOY_HEALTH_TIMEOUT=10
+DEPLOY_HEALTH_POLL_SECONDS=5
+LEGACY_LISTENER_PORTS=8040, 8000
+ENCODER_PORT_RANGE=8100-8299
+BACKUP_KEEP=2
+ENV
+
+run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" bash "$SCRIPT" "$@"; }
+calls() { cut -d' ' -f2- "$WORK/calls.log" | sed -E 's/^(compose )?//' | awk '{print $1, $2, $3}'; }
+
+# Erste Installation: keine Sicherung, dann Pull, Migration, Start, Prüfung.
+: > "$WORK/calls.log"
+out="$(run deploy 0.1.0 2>&1)"; rc=$?
+report $rc "erste installation läuft durch" "$out"
+order="$(grep -oE 'pg_dump|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "pull,run --rm migrate,up -d,ps --format," ]
+report $? "reihenfolge ohne sicherung bei erster installation" "$order"
+[ "$(cat "$WORK/state/current-version")" = 0.1.0 ]
+report $? "aktuelle version 0.1.0 gemerkt"
+grep -q '"8040:8040"' "$WORK/ports.yaml" && grep -q '"8000:8000"' "$WORK/ports.yaml" \
+  && grep -q 'BALANCER_LISTEN: "0.0.0.0:8080,0.0.0.0:8040,0.0.0.0:8000"' "$WORK/ports.yaml"
+report $? "altports 8040 und 8000 freigegeben" "$(cat "$WORK/ports.yaml")"
+
+# Update: Sicherung zuerst, mit alter Version; Prüfung der Sicherung; dann neue Version.
+: > "$WORK/calls.log"
+out="$(run deploy 0.2.0 2>&1)"; rc=$?
+report $rc "update auf 0.2.0 läuft durch" "$out"
+order="$(grep -oE 'pg_dump|pg_restore --list|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "pg_dump,pg_restore --list,pull,run --rm migrate,up -d,ps --format," ]
+report $? "reihenfolge sicherung → prüfung → pull → migration → start → gesundheit" "$order"
+grep 'pg_dump' "$WORK/calls.log" | grep -q '^v=0.1.0 '
+report $? "sicherung läuft mit der alten version"
+ls "$WORK/state/backup/"radio-*-0.1.0.dump > /dev/null 2>&1
+report $? "sicherungsdatei mit version im namen"
+[ "$(cat "$WORK/state/previous-version")" = 0.1.0 ] && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
+report $? "vorige 0.1.0, aktuelle 0.2.0"
+
+# Fehlgeschlagene Sicherung: kein Pull, keine Migration, Version unverändert.
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL=pg_dump run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && ! grep -qE ' pull| migrate| up -d' "$WORK/calls.log" && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
+report $? "fehlgeschlagene sicherung bricht vor jeder änderung ab" "$out"
+printf '%s' "$out" | grep -q "Sicherung der Datenbank ist fehlgeschlagen"
+report $? "meldung nennt die sicherung" "$out"
+
+# Unlesbare Sicherung: Abbruch, Datei bleibt zur Ansicht.
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='pg_restore --list' run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && ! grep -q ' pull' "$WORK/calls.log" && ls "$WORK/state/backup/"*.broken > /dev/null 2>&1
+report $? "unlesbare sicherung bricht ab und bleibt liegen" "$out"
+
+# Migration scheitert: alte Version läuft weiter, kein Start der neuen.
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='run --rm migrate' run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && ! grep -q ' up -d' "$WORK/calls.log" && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
+report $? "fehlgeschlagene migration startet die neue version nicht" "$out"
+
+# Neue Version ungesund: automatisch zurück auf 0.2.0, Hinweis auf restore.
+: > "$WORK/calls.log"
+out="$(MOCK_UNHEALTHY=0.3.0 run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep 'up -d' "$WORK/calls.log" | tail -n 1 | grep -q '^v=0.2.0 ' && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
+report $? "ungesunde version führt zurück auf 0.2.0" "$out"
+printf '%s' "$out" | grep -q "deploy.sh restore .*radio-.*-0.2.0.dump --yes"
+report $? "meldung nennt die sicherung für restore" "$out"
+
+# Aufbewahrung: BACKUP_KEEP=2 lässt die zwei neuesten Sicherungen.
+[ "$(ls -1 "$WORK/state/backup/"radio-*.dump | wc -l | tr -d ' ')" -le 2 ]
+report $? "aufbewahrung nach BACKUP_KEEP"
+
+# Rollback von Hand: vorige Version starten, Stände tauschen.
+: > "$WORK/calls.log"
+out="$(run rollback 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$WORK/state/current-version")" = 0.1.0 ] && [ "$(cat "$WORK/state/previous-version")" = 0.2.0 ] \
+  && ! grep -qE 'pg_restore -U|migrate' "$WORK/calls.log"
+report $? "rollback startet 0.1.0 und lässt die datenbank" "$out"
+
+# restore ohne --yes ändert nichts.
+file="$(ls -1 "$WORK/state/backup/"radio-*.dump | head -n 1)"
+: > "$WORK/calls.log"
+out="$(run restore "$file" 2>&1)"; rc=$?
+[ $rc -eq 2 ] && [ ! -s "$WORK/calls.log" ]
+report $? "restore ohne --yes fragt nur nach" "$out"
+: > "$WORK/calls.log"
+out="$(run restore "$file" --yes 2>&1)"; rc=$?
+order="$(grep -oE 'pg_dump|stop control|pg_restore -U|up -d' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ $rc -eq 0 ] && [ "$order" = "pg_dump,stop control,pg_restore -U,up -d," ]
+report $? "restore sichert zuerst, hält an, stellt her, startet" "$order $out"
+
+# Falsche Eingaben mit verständlicher Meldung.
+out="$(run deploy latest 2>&1)"; printf '%s' "$out" | grep -q "MAJOR.MINOR.PATCH"
+report $? "version ohne nummer wird erklärt" "$out"
+sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=8150/' "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "Bereich der Sendeprogramme"
+report $? "altport im encoder-bereich wird abgelehnt" "$out"
+sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=443/' "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "schon belegt"
+report $? "altport 443 wird abgelehnt" "$out"
+sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
+run render > /dev/null 2>&1 && grep -qx 'services: {}' "$WORK/ports.yaml"
+report $? "ohne altports bleibt die ergänzung leer"
+
+if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

@@ -1,0 +1,242 @@
+# Phase 1b: Statistik und Mediadaten – Plan
+
+> **Für ausführende Agenten:** Pflicht-Skill: superpowers:subagent-driven-development (empfohlen) oder
+> superpowers:executing-plans, Aufgabe für Aufgabe. Schritte stehen als Checkliste (`- [ ]`).
+
+**Ziel:** Jede Hörsitzung wird erfasst, zu Kennzahlen verdichtet und als prüfbare Mediadaten für Sender und Werbekunden
+ausgegeben, als Seite, CSV und PDF.
+
+**Aufbau:** Icecast schreibt `access.log`, Vector schickt die Zeilen gepuffert an `control`, `control` legt sie roh ab
+und verarbeitet sie in der Warteschlange zu Verbindungen und Sitzungen. Stündliche und tägliche Verdichtungen tragen
+die Ansichten. Ein abgeschlossener Monat wird als Fassung eingefroren; Berichte und Freigaben zeigen nur Fassungen.
+
+**Technik:** Symfony 7.4, PostgreSQL 17 (Sitzungen nach Monat partitioniert), Vector 0.4x, DB-IP Lite (CC BY 4.0) als
+GeoIP-Quelle, Dompdf für das PDF, Diagramme als SVG aus PHP (Bericht) und als Vue-Bausteine (Ansicht).
+
+**Entwurf:** `docs/superpowers/specs/2026-12-16-radio-platform-design.md`, Abschnitte „Statistik und Mediadaten“,
+„Weboberfläche“, „Phasen“.
+
+## Global Constraints
+
+- Die Statistik bremst das Hören nie: Ingest antwortet sofort mit 202, alle Rechnung läuft im Worker.
+- IP-Adressen werden nach Region, ASN und Hörer-Schlüssel verworfen und nie gespeichert, auch nicht in Logs von `control`.
+- Hörer-Schlüssel: HMAC-SHA256 aus IP und User-Agent mit einem Schlüssel je Zeitraum (`stats.listener_key_period`,
+  Vorgabe Kalendermonat). Der Schlüssel wird mit dem Abschluss des Zeitraums gelöscht.
+- Einstellungen mit Vorgabe aus dem Entwurf: `stats.session_merge_gap` 30 s, `stats.min_session_duration` 60 s,
+  `stats.period_close_delay` 7 Tage, `stats.session_retention` 25 Monate, `logs.retention` 7 Tage,
+  `stats.bot_patterns`, `stats.excluded_asns`, `stats.excluded_networks`, `stats.platform_patterns`.
+- Zählregeln ändert nur der Betreiber; jede Änderung steht im Audit.
+- Jede Kennzahl im Bericht nennt ihre Definition (Mindestdauer, Filter, Regelstand der Fassung).
+- Valkey nur, wenn die Messung in Aufgabe 4 zeigt, dass PostgreSQL die Last nicht trägt.
+- Alle Regeln aus `CLAUDE.md` des Repositorys (englische Bezeichner, deutsche Oberfläche, nichts fest im Code,
+  verständliche Fehlermeldungen, Spam-Hinweis bei Mails, Tests gegen echtes PostgreSQL, Werkbank-Design).
+
+## Review Focus
+
+1. Eine Sitzung über Mitternacht und über die Monatsgrenze zählt anteilig in beiden Zeiträumen, ihre Hördauer insgesamt
+   genau einmal. Test in Aufgabe 5 und 7.
+2. Vector liefert nach einem Ausfall von `control` Zeilen doppelt: Dieselbe Zeile zählt einmal. Test in Aufgabe 3.
+3. Ein Hörer wechselt mitten in der Sitzung den Stream (AAC → MP3) oder verbindet nach einer Lücke unter der Schwelle
+   neu: eine Sitzung. Nach der Schwelle: zwei. Test in Aufgabe 5.
+4. Nach dem Abschluss treffen Daten für den geschlossenen Monat ein: Die Fassung bleibt gleich, die Ansicht zeigt den
+   Hinweis auf eine mögliche neue Fassung. Test in Aufgabe 7.
+5. Ein Werbekunde mit Freigabe für Sender A ruft per geratener ID Daten von Sender B ab: 404. Test in Aufgabe 9.
+
+---
+
+### Aufgabe 1: Icecast-Zugriffsprotokoll und Vector auf dem Origin
+
+**Dateien:**
+- Ändern: `icecast/icecast.xml.template` (`<accesslog>` mit Dauer, `<logarchive>` aus), `deploy/origin/compose.yaml`
+  (Dienst `vector`, Volume `icecast-logs` lesend, Volume `vector-buffer`)
+- Neu: `deploy/vector/vector.yaml` (Quelle `file` auf `access.log*`, Sink `http` nach `${CONTROL_INGEST_URL}` mit
+  `Authorization: Bearer ${INGEST_TOKEN}`, Puffer `disk` mit `VECTOR_BUFFER_MAX_BYTES`, Wiederholung unbegrenzt),
+  `deploy/vector/tests/vector.test.sh`
+- Ändern: `deploy/origin/.env.example` (`INGEST_TOKEN`, `CONTROL_INGEST_URL`, `VECTOR_BUFFER_MAX_BYTES` Vorgabe 2 GiB,
+  `LOG_RETENTION_DAYS` Vorgabe 7)
+
+**Schnittstellen:**
+- Erzeugt: JSON-Zeilen `{"node": "<NODE_NAME>", "file": "...", "offset": <int>, "line": "<Zeile>"}` als Array je Anfrage.
+  `node` + `file` + `offset` ist eindeutig und dient Aufgabe 3 als Schlüssel gegen Doppel.
+
+- [ ] Schritt 1: `vector validate` im Container mit Beispielkonfiguration läuft grün (Test-Skript).
+- [ ] Schritt 2: Test mit Attrappe als Ziel: zehn Zeilen in `access.log`, Ziel antwortet erst mit 503, dann 202; alle
+  zehn kommen an, jede genau einmal mit Offset.
+- [ ] Schritt 3: logrotate im Icecast-Container nach `LOG_RETENTION_DAYS`.
+- [ ] Schritt 4: Commit „Statistik: Zugriffsprotokoll und Vector“.
+
+### Aufgabe 2: Datenmodell Statistik
+
+**Dateien:**
+- Neu: `control/src/Stats/Domain/IngestBatch.php` (`ingest_batches`: `node`, `received_at`, `lines` JSONB, `processed_at`)
+- Neu: `control/src/Stats/Domain/Connection.php` (`stats_connections`: `node`, `file`, `offset` eindeutig, `station_id`,
+  `stream_id`, `started_at`, `ended_at`, `listener_key`, `country`, `region`, `city`, `asn`, `user_agent`, `referer`,
+  `channel`, `player`, `device`, `excluded_reason` NULL)
+- Neu: `control/src/Stats/Domain/ListeningSession.php` (`stats_sessions`, partitioniert nach `started_at` je Monat:
+  `station_id`, `listener_key`, `started_at`, `ended_at`, `duration_seconds`, Merkmale der ersten Verbindung,
+  `streams` als Liste, `counted` bool)
+- Neu: `control/src/Stats/Domain/ListenerKeyPeriod.php` (`stats_listener_keys`: `period` eindeutig, `secret` verschlüsselt
+  mit `Crypto`, `deleted_at`)
+- Neu: `control/src/Stats/Domain/HourlyAggregate.php` (`stats_hourly`: Schlüssel `station_id`, `stream_id`, `hour`,
+  `channel`, `country`, `region`; Werte `sessions`, `listening_seconds`, `peak_concurrent`, `avg_concurrent`)
+- Neu: `control/src/Stats/Domain/DailyUniques.php` (`stats_uniques`: `station_id`, `period_kind` day|week|month,
+  `period_start`, `listeners`)
+- Neu: Migration mit Partitionen für 26 Monate rückwärts und 2 vorwärts, Befehl `app:stats:partitions` legt künftige an.
+
+**Schnittstellen:**
+- Erzeugt: Entities mit den oben genannten Spalten; `ListeningSession::overlapSeconds(\DateTimeImmutable $from, \DateTimeImmutable $to): int`.
+
+- [ ] Schritt 1: Test `testSessionPartitionForNextMonthExists` (Befehl legt an, zweiter Lauf ändert nichts).
+- [ ] Schritt 2: Test `testOverlapSecondsSplitsAtBoundary` (23:50–00:20 → 600 und 1200 Sekunden).
+- [ ] Schritt 3: Umsetzen, `doctrine:schema:validate` grün (partitionierte Tabelle per `schema_filter` aus dem Abgleich).
+- [ ] Schritt 4: Commit.
+
+### Aufgabe 3: Ingest-Endpunkt
+
+**Dateien:**
+- Neu: `control/src/Stats/Presentation/IngestController.php` (`POST /api/ingest/access-log`, Bearer je Knoten,
+  Token in `INGEST_TOKENS` als Liste `node=token`)
+- Neu: `control/src/Stats/Infrastructure/ProcessIngestBatchMessage.php` und Handler
+- Test: `control/tests/Stats/IngestTest.php`
+
+**Schnittstellen:**
+- Erzeugt: `202 {"accepted": <n>}`; 401 ohne Token, 413 über `stats.ingest_max_lines` (Vorgabe 5000) mit Meldung
+  „Zu viele Zeilen in einer Anfrage. Setze batch.max_events in Vector auf höchstens 5000.“
+
+- [ ] Schritt 1: Tests `testBatchIsStoredAndQueued`, `testDuplicateOffsetsCountOnce`, `testUnknownNodeIsRejected`,
+  `testOversizedBatchIsExplained`.
+- [ ] Schritt 2: Umsetzen: Endpunkt schreibt nur `ingest_batches` und stellt die Nachricht ein.
+- [ ] Schritt 3: Commit.
+
+### Aufgabe 4: Verarbeitung der Zeilen zu Verbindungen
+
+**Dateien:**
+- Neu: `control/src/Stats/Application/AccessLogParser.php` (Icecast-Format: IP, Zeit, Anfrage, Status, Bytes,
+  Referer, User-Agent, Dauer), `GeoLookup.php` (Schnittstelle) mit `Infrastructure/DbIpGeoLookup.php` (mmdb über
+  `geoip2/geoip2`), `ListenerKey.php`, `Classifier.php` (Verbreitungsweg aus `src`, Referer, User-Agent nach
+  `stats.platform_patterns`; Player und Gerät aus User-Agent; Filter nach `stats.bot_patterns`, `stats.excluded_asns`,
+  `stats.excluded_networks`)
+- Neu: Befehl `app:geoip:update` (lädt DB-IP Lite City und ASN des aktuellen Monats nach `GEOIP_DIR`, prüft die Datei,
+  tauscht atomar), Eintrag im Scheduler monatlich
+- Test: `control/tests/Stats/AccessLogParserTest.php`, `ClassifierTest.php`, `ProcessIngestTest.php`
+
+**Schnittstellen:**
+- Erzeugt: `AccessLogParser::parse(string $line): ?ParsedAccess` (null bei Zeilen, die kein Hörer-Abruf sind, etwa
+  `/status-json.xsl` oder Status ≥ 400); `Classifier::classify(ParsedAccess, GeoResult): Classification`.
+
+- [ ] Schritt 1: Tests mit echten Zeilenformaten aus Icecast 2.4 (Fixture-Datei, Daten erfunden): Mount auf Sender und
+  Stream, Dauer, IPv6, fehlender Referer, `?src=radiode`, Bot „curl“, ASN eines Rechenzentrums ausgeschlossen.
+- [ ] Schritt 2: Test `testIpIsNeverStored`: nach der Verarbeitung steht die IP in keiner Spalte und in keinem Log.
+- [ ] Schritt 3: Umsetzen.
+- [ ] Schritt 4: Messung: 1 Mio. Zeilen gegen PostgreSQL im Test-Compose, Durchsatz je Worker festhalten. Reichen zwei
+  Worker nicht für das Zehnfache der erwarteten Spitze (Annahme: 5000 gleichzeitige Hörer, eine Zeile je Abbruch),
+  Plan anhalten und Valkey als Puffer vorschlagen.
+- [ ] Schritt 5: Commit.
+
+### Aufgabe 5: Sitzungen
+
+**Dateien:**
+- Neu: `control/src/Stats/Application/SessionBuilder.php`
+- Test: `control/tests/Stats/SessionBuilderTest.php`
+
+**Schnittstellen:**
+- Erzeugt: `SessionBuilder::merge(Connection $connection): ListeningSession` (fügt an eine Sitzung desselben Hörers und
+  Senders an, deren Ende höchstens `stats.session_merge_gap` zurückliegt, sonst neue Sitzung; setzt `counted` nach
+  `stats.min_session_duration`).
+
+- [ ] Schritt 1: Tests `testGapBelowThresholdMerges`, `testGapAboveThresholdSplits`, `testStreamChangeStaysOneSession`,
+  `testShortSessionIsNotCounted`, `testOutOfOrderConnectionsMergeTheSame` (Zeilen in vertauschter Reihenfolge), jeweils
+  auch mit `stats.session_merge_gap` = 120.
+- [ ] Schritt 2: Umsetzen mit Sperre je Hörer-Schlüssel (`SELECT … FOR UPDATE`), damit zwei Worker nicht zwei
+  Sitzungen anlegen. Test mit zwei Verbindungen in parallelen Transaktionen gegen PostgreSQL.
+- [ ] Schritt 3: Commit.
+
+### Aufgabe 6: Verdichtung und Kennzahlen
+
+**Dateien:**
+- Neu: `control/src/Stats/Application/Aggregator.php` (Stunden neu rechnen, die von neuen Sitzungen berührt sind;
+  gleichzeitige Hörer je Viertelstunde per Sweep über Beginn und Ende), `Uniques.php`, `KpiQuery.php`
+- Neu: `control/src/Stats/Presentation/StatsController.php` (`GET /api/stations/{slug}/stats?from=&to=&stream=&channel=&group=hour|day|weekday|region|channel|player|stream|show`,
+  `GET …/stats.csv` mit gleichen Parametern)
+- Test: `control/tests/Stats/AggregatorTest.php`, `KpiQueryTest.php`, `StatsControllerTest.php`
+
+**Schnittstellen:**
+- Erzeugt: Kennzahlen aus dem Entwurf: Sitzungen, Hörstunden, durchschnittliche Hördauer, einzelne Hörer (Tag, Woche,
+  Monat), Spitze und Durchschnitt gleichzeitiger Hörer je Viertelstunde, Verteilung nach Stunde und Wochentag,
+  Vergleich mit Vorzeitraum und Vorjahr.
+
+- [ ] Schritt 1: Tests mit erfundenen Sitzungen und von Hand gerechneten Werten (eine Tabelle im Test), auch über
+  Mitternacht und Monatsgrenze.
+- [ ] Schritt 2: Test `testTeamSeesOwnStationOnly`, `testCsvUsesSemicolonAndGermanDecimal`.
+- [ ] Schritt 3: Umsetzen.
+- [ ] Schritt 4: Commit.
+
+### Aufgabe 7: Sendeplan und Titel
+
+**Dateien:**
+- Neu: `control/src/Programme/Domain/Show.php` (`shows`: `station_id`, `name`, `description`),
+  `ShowSlot.php` (`show_slots`: Wochentag, Beginn, Ende, gültig von/bis), `ShowException.php` (einzelne Termine,
+  Ausfall oder Verschiebung)
+- Neu: `control/src/Programme/Presentation/ShowController.php`, Kennzahlen je Sendung in `KpiQuery` (`group=show`),
+  Hörer je Titel aus `track_plays` (`GET …/stats/tracks`)
+- Test: `control/tests/Programme/ShowScheduleTest.php`
+
+- [ ] Schritt 1: Tests `testSlotAcrossMidnight`, `testExceptionReplacesSlot`, `testListenersPerTrackUseOverlap`.
+- [ ] Schritt 2: Umsetzen.
+- [ ] Schritt 3: Commit.
+
+### Aufgabe 8: Abschluss von Zeiträumen und Fassungen
+
+**Dateien:**
+- Neu: `control/src/Stats/Domain/ReportVersion.php` (`stats_report_versions`: `station_id`, `period`, `version`,
+  `rules` JSONB mit Regelstand, `figures` JSONB, `created_at`, `created_by`, `superseded_by`)
+- Neu: `control/src/Stats/Application/PeriodCloser.php` (Scheduler täglich: schließt Monate, deren Ende
+  `stats.period_close_delay` zurückliegt; löscht danach den Hörer-Schlüssel des Monats)
+- Neu: `POST /api/operator/stats/{slug}/{period}/versions` (neue Fassung, nur Betrieb, Audit)
+- Test: `control/tests/Stats/PeriodCloserTest.php`
+
+- [ ] Schritt 1: Tests `testMonthClosesAfterDelay` (auch mit Frist 3 Tage), `testLateDataDoesNotChangeVersion`,
+  `testNewVersionIsMarkedAndOldStaysReadable`, `testListenerKeyIsDeletedOnClose`.
+- [ ] Schritt 2: Umsetzen.
+- [ ] Schritt 3: Commit.
+
+### Aufgabe 9: Mediadaten, PDF und Freigaben
+
+**Dateien:**
+- Neu: `control/src/Reports/Application/MediaReport.php` (baut den Bericht aus einer Fassung), `SvgChart.php`
+  (Linie, Balken, Wochenraster), `templates/reports/media.html.twig`, PDF über Dompdf
+- Neu: `control/src/Reports/Domain/ReportShare.php` (`report_shares`: Sender, Token-Hash, Ablauf, angelegt von,
+  zurückgezogen am) und Rolle `advertiser` mit Zugriff je Sender (`advertiser_access`)
+- Neu: `GET /api/stations/{slug}/reports/{period}`, `…/report.pdf`, `POST …/shares`, `GET /shared/{token}` (öffentlich,
+  nur Fassungen, 404 nach Ablauf mit Text „Diese Freigabe ist abgelaufen. Frag beim Sender nach einem neuen Link.“)
+- Ändern: `Station` um `logo` (Datei, geprüft auf PNG/SVG bis `reports.logo_max_bytes`) und `brand_color`
+- Test: `control/tests/Reports/MediaReportTest.php`, `ReportShareTest.php`
+
+- [ ] Schritt 1: Tests `testEveryFigureNamesItsDefinition`, `testShareExpires`, `testAdvertiserSeesOnlyGrantedStations`,
+  `testGuessedIdOfOtherStationIs404`, `testPdfHasLogoAndEveryPage` (PDF nach Bild, jede Seite angesehen).
+- [ ] Schritt 2: Umsetzen.
+- [ ] Schritt 3: Commit.
+
+### Aufgabe 10: Oberfläche Statistik und Mediadaten
+
+**Dateien:**
+- Neu: `control/frontend/src/views/station/StatsTab.vue` (Zeitraum, Filter, Kennzahlen, Verlauf, Wochenraster, Regionen,
+  Verbreitungswege, CSV), `ReportsTab.vue` (Fassungen, PDF, Freigaben), `views/ProgrammeView.vue` (Sendeplan),
+  Bausteine `components/charts/*.vue` nach Skill `dataviz` im Werkbank-Design
+- Neu: Seite für Werbekunden `views/AdvertiserView.vue` und öffentliche Seite `views/SharedReportView.vue`
+- Test: `control/frontend/tests/stats.spec.ts`, `reports.spec.ts`
+
+- [ ] Schritt 1: Tests für Filter, leere Zeiträume („Für diesen Zeitraum gibt es noch keine Hördaten.“), Hinweis auf
+  neue Fassung.
+- [ ] Schritt 2: Umsetzen, hell und dunkel, Tabellen auf dem Handy zweizeilig, Diagramme mit Textalternative.
+- [ ] Schritt 3: Bilder hell, dunkel und mobil neben der Musterseite der Werkbank, Kontrastlauf ohne Befund.
+- [ ] Schritt 4: Commit, Pull Request „Statistik und Mediadaten“ (`--label minor`), Auto-fix, mergen bei grüner CI.
+
+### Aufgabe 11: Gesamtlauf und Ausrollen
+
+- [ ] Schritt 1: `tests/e2e/streams.sh` um Hörer erweitern: drei Abrufe mit `?src=`, Abbruch, Vector liefert, Sitzungen
+  und Kennzahlen stimmen mit den erwarteten Werten.
+- [ ] Schritt 2: Ausrollen nach `deploy/origin/README.md` mit Sicherung vorher, Prüfung danach, Eintrag im
+  Serverprotokoll.
+- [ ] Schritt 3: Ab dem Tag, an dem Visador und wismar.fm auf die Plattform zeigen, einen vollen Monat messen; Phase 1b
+  ist fertig, wenn die erste Fassung beider Sender abgeschlossen ist.
