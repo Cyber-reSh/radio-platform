@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import HostText from '@/components/HostText.vue'
 import { computed, onMounted, ref } from 'vue'
 import { RefreshCw, Trash2 } from '@lucide/vue'
@@ -6,6 +8,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
 import { aliasAddress, dnsLabel, dnsState, statusFormatLabels } from '@/lib/hosts'
 import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream } from '@/types'
 
@@ -19,9 +22,11 @@ const emptyAlias = () => ({ host: '', port: '' as number | '', path: '', target_
 const aliasForm = ref(emptyAlias())
 const hostAction = useForm()
 const aliasAction = useForm()
+const messageTone = ref<'ok' | 'warn'>('ok')
 const canAddAlias = computed(() => !!data.value && (data.value.hosts.length > 0 || data.value.legacy_ports.length > 0))
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     const [h, s] = await Promise.all([
       api<HostsResponse>('GET', `/api/stations/${props.station.slug}/hosts`),
@@ -47,7 +52,10 @@ async function addHost(): Promise<void> {
   message.value = null
   const result = await hostAction.run(() => api<CustomHost>('POST', `/api/stations/${props.station.slug}/hosts`, hostForm.value))
   if (!result) return
-  message.value = result.dns_ok ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.` : `${result.host} ist eingetragen. ${result.dns_message ?? ''}`
+  messageTone.value = result.dns_ok ? 'ok' : 'warn'
+  message.value = result.dns_ok
+    ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.`
+    : `${result.host} ist eingetragen und wartet auf DNS. ${result.dns_message ?? ''} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
   hostForm.value = { host: '' }
   await load()
 }
@@ -59,9 +67,16 @@ async function check(host: CustomHost): Promise<void> {
 }
 
 async function removeHost(host: CustomHost): Promise<void> {
-  if (!window.confirm(`${host.host} entfernen? Hörer über diese Domain erreichen den Sender danach nicht mehr.`)) return
+  const ok = await confirmAction({
+    title: `${host.host} entfernen?`,
+    lines: ['Hörer, die den Sender über diese Domain aufrufen, erreichen ihn danach nicht mehr. Apps und Verzeichnisse mit dieser Adresse brauchen dann eine andere.'],
+    confirmLabel: 'Domain entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await hostAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/hosts/${host.id}`))
   if (!result) return
+  messageTone.value = 'ok'
   message.value = result.message
   await load()
 }
@@ -85,9 +100,16 @@ async function addAlias(): Promise<void> {
 }
 
 async function removeAlias(alias: HostAlias): Promise<void> {
-  if (!window.confirm(`Altadresse ${aliasAddress(alias)} entfernen?`)) return
+  const ok = await confirmAction({
+    title: 'Altadresse entfernen?',
+    lines: [`Player und Verzeichnisse, die noch ${aliasAddress(alias)} nutzen, bekommen danach keinen Stream mehr.`],
+    confirmLabel: 'Altadresse entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
   const result = await aliasAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/aliases/${alias.id}`))
   if (!result) return
+  messageTone.value = 'ok'
   message.value = result.message
   await load()
 }
@@ -98,8 +120,9 @@ onMounted(load)
 <template>
   <div class="bc-panel__body rp-stack">
     <ErrorAlert :message="loadError" />
-    <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
+    <div v-if="message" :class="['bc-alert', `bc-alert--${messageTone}`]" role="status" data-testid="hosts-message"><p>{{ message }}</p></div>
 
+    <p v-if="!data && !loadError" class="rp-loading" role="status">Lade die Adressen des Senders …</p>
     <template v-if="data">
       <section class="rp-stack" aria-labelledby="hosts-title">
         <h3 id="hosts-title" class="rp-section-title">Eigene Domains</h3>
@@ -136,7 +159,8 @@ onMounted(load)
         <form v-if="manage" class="rp-inline-form" @submit.prevent="addHost">
           <div>
             <label for="host-name">Neue Domain</label>
-            <input id="host-name" v-model="hostForm.host" class="bc-input rp-mono" required placeholder="listen.sender.de" :aria-invalid="!!hostAction.fields.value.host" />
+            <input id="host-name" v-model="hostForm.host" class="bc-input rp-mono" required placeholder="listen.sender.de" :aria-invalid="!!hostAction.fields.value.host" :aria-describedby="describedBy(hostAction.fields.value.host, 'host-name')" />
+            <FieldError for-id="host-name" :message="hostAction.fields.value.host" />
           </div>
           <button class="bc-button" type="submit" :disabled="hostAction.busy.value">Domain eintragen</button>
         </form>
@@ -177,21 +201,22 @@ onMounted(load)
           <div class="rp-grid-2">
             <div>
               <label for="alias-host">Domain</label>
-              <select id="alias-host" v-model="aliasForm.host" class="bc-select" :aria-invalid="!!aliasAction.fields.value.host">
+              <select id="alias-host" v-model="aliasForm.host" class="bc-select" :aria-invalid="!!aliasAction.fields.value.host" :aria-describedby="describedBy(aliasAction.fields.value.host, 'alias-host')">
                 <option value="">Jede Domain (nur mit Port)</option>
                 <option v-for="h in data.hosts" :key="h.id" :value="h.host">{{ h.host }}</option>
               </select>
             </div>
             <div>
               <label for="alias-port">Alter Port</label>
-              <select id="alias-port" v-model="aliasForm.port" class="bc-select" :aria-invalid="!!aliasAction.fields.value.port">
+              <select id="alias-port" v-model="aliasForm.port" class="bc-select" :aria-invalid="!!aliasAction.fields.value.port" :aria-describedby="describedBy(aliasAction.fields.value.port, 'alias-port')">
                 <option value="">Standard (80 und 443)</option>
                 <option v-for="p in data.legacy_ports" :key="p" :value="p">{{ p }}</option>
               </select>
             </div>
             <div>
               <label for="alias-path">Pfad</label>
-              <input id="alias-path" v-model="aliasForm.path" class="bc-input rp-mono" required placeholder="/sender.mp3" :aria-invalid="!!aliasAction.fields.value.path" aria-describedby="alias-path-hint" />
+              <input id="alias-path" v-model="aliasForm.path" class="bc-input rp-mono" required placeholder="/sender.mp3" :aria-invalid="!!aliasAction.fields.value.path" :aria-describedby="describedBy(aliasAction.fields.value.path, 'alias-path', 'alias-path-hint')" />
+              <FieldError for-id="alias-path" :message="aliasAction.fields.value.path" />
               <p id="alias-path-hint" class="rp-hint">Für alte Shoutcast-Adressen wie <span class="rp-mono">:8040/;</span> trägst du <span class="rp-mono">/</span> ein.</p>
             </div>
             <div>
@@ -203,7 +228,7 @@ onMounted(load)
             </div>
             <div v-if="aliasForm.target_kind === 'stream'">
               <label for="alias-stream">Stream</label>
-              <select id="alias-stream" v-model="aliasForm.stream" class="bc-select" :aria-invalid="!!aliasAction.fields.value.stream">
+              <select id="alias-stream" v-model="aliasForm.stream" class="bc-select" :aria-invalid="!!aliasAction.fields.value.stream" :aria-describedby="describedBy(aliasAction.fields.value.stream, 'alias-stream')">
                 <option v-for="s in streams" :key="s.template" :value="s.template">{{ s.name }}</option>
               </select>
             </div>

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Stations\Presentation;
 
 use App\Accounts\Domain\User;
+use App\Encoder\Domain\RelayOutput;
+use App\Live\Application\LivePoller;
 use App\Shared\Application\ApiException;
 use App\Shared\Application\AuditRecorder;
 use App\Shared\Presentation\JsonInput;
@@ -28,6 +30,7 @@ final readonly class StreamTemplateController
         private StationAccess $access,
         private AuditRecorder $audit,
         private ClockInterface $clock,
+        private LivePoller $poller,
     ) {
     }
 
@@ -84,6 +87,45 @@ final readonly class StreamTemplateController
         $this->em->flush();
 
         return new JsonResponse($template->toArray());
+    }
+
+    /**
+     * Sender, deren Encoder eine Änderung an der Vorlage neu startet, mit den Hörern, die gerade verbunden sind.
+     * Die Oberfläche nennt die Zahlen, bevor sie speichert.
+     */
+    #[Route('/api/stream-templates/{slug}/impact', name: 'api_templates_impact', methods: ['GET'])]
+    public function impact(string $slug): JsonResponse
+    {
+        $this->access->requireOperator();
+        $template = $this->em->getRepository(StreamTemplate::class)->findOneBy(['slug' => $slug]);
+        if ($template === null) {
+            throw ApiException::notFound(sprintf('Die Vorlage „%s“ gibt es nicht. Lade die Liste der Vorlagen neu.', $slug));
+        }
+
+        /** @var array<string, Station> $affected */
+        $affected = [];
+        /** @var list<StationStream> $streams */
+        $streams = $this->em->getRepository(StationStream::class)->findBy(['template' => $template, 'enabled' => true]);
+        /** @var list<RelayOutput> $relays */
+        $relays = $this->em->getRepository(RelayOutput::class)->findBy(['template' => $template, 'enabled' => true]);
+        foreach ([...$streams, ...$relays] as $output) {
+            $station = $output->station();
+            if ($station->isEnabled()) {
+                $affected[$station->slug()] = $station;
+            }
+        }
+        uasort($affected, static fn (Station $a, Station $b): int => strcmp($a->name(), $b->name()));
+
+        $stations = [];
+        $listeners = 0;
+        $unknown = 0;
+        foreach ($affected as $station) {
+            $count = $this->poller->snapshot($station->slug())?->listenersTotal;
+            $stations[] = ['slug' => $station->slug(), 'name' => $station->name(), 'listeners' => $count];
+            $count === null ? ++$unknown : $listeners += $count;
+        }
+
+        return new JsonResponse(['stations' => $stations, 'listeners' => $listeners, 'listeners_unknown' => $unknown], 200, ['Cache-Control' => 'no-store']);
     }
 
     private function apply(StreamTemplate $template, JsonInput $input): void

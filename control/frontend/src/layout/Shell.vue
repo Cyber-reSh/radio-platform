@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { AudioLines, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun } from '@lucide/vue'
+import { AudioLines, Bell, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun } from '@lucide/vue'
 import logo from '@/assets/bc/logo/bc-logo-light-noclaim.svg'
 import { api } from '@/api'
 import { session, setUser } from '@/session'
 import { currentTheme, setTheme, type Theme } from '@/theme'
 import { pageCrumbs } from '@/lib/crumbs'
+import { useOverview } from '@/lib/overview'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +15,14 @@ const theme = ref<Theme>(currentTheme())
 const railOpen = ref(false)
 const burger = ref<HTMLButtonElement | null>(null)
 const firstItem = ref<HTMLElement | null>(null)
+const overview = useOverview()
+const disturbed = computed(() => overview.data?.totals.disturbed ?? 0)
+const bellLabel = computed(() => {
+  if (!overview.data) return 'Leitstand: Stand wird geladen'
+  if (disturbed.value === 0) return 'Leitstand: keine Störung'
+
+  return `Leitstand: ${disturbed.value} Sender mit Störung`
+})
 
 const navigation = computed(() => {
   const items = [
@@ -119,6 +128,11 @@ function setFirstItem(element: unknown, index: number): void {
           </template>
         </nav>
         <span class="bc-topbar__spacer"></span>
+        <RouterLink class="bc-iconbtn" to="/" :title="bellLabel" data-testid="bell">
+          <Bell class="bc-icon" aria-hidden="true" />
+          <span v-if="disturbed > 0" class="bc-count" aria-hidden="true" data-testid="bell-count">{{ disturbed }}</span>
+          <span class="bc-sr">{{ bellLabel }}</span>
+        </RouterLink>
         <div class="bc-mode" role="group" aria-label="Darstellung">
           <button type="button" data-mode="light" :aria-pressed="theme === 'light'" @click="chooseTheme('light')">
             <Sun aria-hidden="true" /><span class="bc-sr">Hell</span>

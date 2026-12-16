@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import HomeView from '../src/views/HomeView.vue'
+import { alertText, overview, sortStations, stateLabel, subscribeOverview, summaryLine } from '../src/lib/overview'
+import { startPolling } from '../src/lib/polling'
+import { session } from '../src/session'
+import type { OverviewResponse, OverviewStation } from '../src/types'
+
+enableAutoUnmount(afterEach)
+
+function station(overrides: Partial<OverviewStation> = {}): OverviewStation {
+  return {
+    slug: 'visador',
+    name: 'Visador Radio',
+    enabled: true,
+    streams: 3,
+    state: 'ok',
+    problems: [],
+    stale: false,
+    listeners_total: 42,
+    peak_today: 50,
+    source_connected: true,
+    encoder_state: 'running',
+    current_title: 'Mötley Crüe - Dr. Feelgood',
+    updated_at: new Date().toISOString(),
+    last_alert: null,
+    ...overrides,
+  }
+}
+
+function response(stations: OverviewStation[], disturbed = 0): OverviewResponse {
+  return {
+    stations,
+    totals: { stations: stations.length, enabled: stations.filter((s) => s.enabled).length, disturbed, listeners: 42 },
+    refresh_seconds: 10,
+    stale_after_seconds: 30,
+  }
+}
+
+function respond(body: OverviewResponse) {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  return fetchMock
+}
+
+async function mountHome() {
+  session.user = { id: '1', name: 'Mia', email: 'mia@example.org', is_operator: true, memberships: [] }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: HomeView }, { path: '/stations/:slug', component: { template: '<p/>' } }, { path: '/stations', component: { template: '<p/>' } }] })
+  await router.push('/')
+  const wrapper = mount(HomeView, { global: { plugins: [router] } })
+  await flushPromises()
+
+  return wrapper
+}
+
+describe('Leitstand', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('sortiert Störungen vor Hinweisen, laufenden und ausgeschalteten Sendern', () => {
+    const sorted = sortStations([
+      station({ slug: 'a', name: 'Alpha', state: 'off' }),
+      station({ slug: 'b', name: 'Beta', state: 'ok' }),
+      station({ slug: 'c', name: 'Cäsar', state: 'error' }),
+      station({ slug: 'd', name: 'Delta', state: 'warn' }),
+      station({ slug: 'e', name: 'Echo', state: 'error' }),
+    ])
+    expect(sorted.map((s) => s.slug)).toEqual(['c', 'e', 'd', 'b', 'a'])
+  })
+
+  it('fasst den Stand in einem Satz zusammen', () => {
+    expect(summaryLine([])).toBe('Sobald ein Sender angelegt ist, siehst du hier, ob er läuft.')
+    expect(summaryLine([station({ state: 'off', enabled: false })])).toBe('Der Sender ist ausgeschaltet.')
+    expect(summaryLine([station()])).toBe('Der Sender läuft.')
+    expect(summaryLine([station(), station({ slug: 'x' }), station({ slug: 'y', state: 'off' })])).toBe('Alle 2 Sender laufen.')
+    expect(summaryLine([station({ state: 'error' }), station({ slug: 'x' }), station({ slug: 'y' })])).toBe('1 von 3 Sendern hat eine Störung.')
+    expect(summaryLine([station({ state: 'error' }), station({ slug: 'x', state: 'error' })])).toBe('2 von 2 Sendern haben eine Störung.')
+    expect(summaryLine([station({ state: 'warn' }), station({ slug: 'x' })])).toBe('Bei 1 von 2 Sendern gibt es einen Hinweis.')
+    expect(summaryLine([station({ state: 'error' })])).toBe('Der Sender hat eine Störung.')
+  })
+
+  it('beschriftet Zustand und letzten Alarm in Worten', () => {
+    expect(stateLabel(station())).toBe('läuft')
+    expect(stateLabel(station({ state: 'error', problems: ['Quelle getrennt', 'Encoder gestoppt'] }))).toBe('Quelle getrennt, Encoder gestoppt')
+    expect(stateLabel(station({ state: 'off', enabled: false }))).toBe('ausgeschaltet')
+    expect(alertText(null)).toBe('–')
+    expect(alertText({ kind: 'source_down', sent_at: '2026-12-16T07:12:00+01:00' })).toMatch(/^Alarm · 16\.12\., \d{2}:\d{2}$/)
+    expect(alertText({ kind: 'source_back', sent_at: '2026-12-16T07:20:00+01:00' })).toMatch(/^Entwarnung · /)
+  })
+
+  it('zeigt Hörer, Störungen und Sender mit Zustand, Störungen oben und getönt', async () => {
+    respond(response([station(), station({ slug: 'luebeck', name: 'Radio Lübeck', state: 'error', problems: ['Quelle getrennt'], listeners_total: 0 })], 1))
+    const wrapper = await mountHome()
+    expect(wrapper.get('[data-testid="kpi-listeners"]').text()).toBe('42')
+    expect(wrapper.get('[data-testid="kpi-disturbed"]').text()).toBe('1')
+    expect(wrapper.text()).toContain('Moin Mia. 1 von 2 Sendern hat eine Störung.')
+    const rows = wrapper.findAll('[data-testid="overview-table"] tbody tr')
+    expect(rows[0]!.text()).toContain('Radio Lübeck')
+    expect(rows[0]!.classes()).toContain('rp-row--bad')
+    expect(rows[0]!.find('.rp-status--error').text()).toContain('Quelle getrennt')
+    expect(rows[1]!.text()).toContain('Mötley Crüe - Dr. Feelgood')
+    expect(wrapper.get('[data-testid="overview-stand"]').text()).toContain('neu alle 10 Sekunden')
+  })
+
+  it('zeigt einen Fehler mit Ursache, wenn der Leitstand nicht lädt', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    const wrapper = await mountHome()
+    expect(wrapper.text()).toContain('Der Leitstand ist nicht aktuell')
+    expect(wrapper.find('[data-testid="overview-table"]').exists()).toBe(false)
+  })
+
+  it('fragt für mehrere Leser nur einmal ab und hört mit dem letzten auf', async () => {
+    vi.useFakeTimers()
+    const fetchMock = respond(response([station()]))
+    const first = subscribeOverview()
+    const second = subscribeOverview()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    first()
+    first()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    second()
+    expect(overview.data).toBeNull()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('plant nach stop() nichts mehr ein, auch wenn der Abruf gerade lief', async () => {
+    vi.useFakeTimers()
+    let release: (value: number) => void = () => {}
+    const load = vi.fn(() => new Promise<number>((resolve) => (release = resolve)))
+    const stop = startPolling(load)
+    expect(load).toHaveBeenCalledTimes(1)
+    stop()
+    release(5)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+})

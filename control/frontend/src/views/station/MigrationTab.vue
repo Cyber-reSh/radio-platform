@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import HostText from '@/components/HostText.vue'
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { computed, onMounted, ref } from 'vue'
 import { ExternalLink, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -7,27 +8,24 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
-import { dnsLabel, dnsState } from '@/lib/hosts'
-import type { HostsResponse, MigrationItem, MigrationResponse, StationDetail } from '@/types'
+import { confirmAction } from '@/lib/confirm'
+import type { MigrationItem, MigrationResponse, StationDetail } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const data = ref<MigrationResponse | null>(null)
-const hosts = ref<HostsResponse | null>(null)
 const loadError = ref<string | null>(null)
 const message = ref<string | null>(null)
 const empty = () => ({ label: '', url: '', kind: 'website', note: '' })
 const form = ref(empty())
 const { busy, error, fields, run } = useForm()
+const rowAction = useForm()
 const progress = computed(() => (data.value ? `${data.value.summary.switched} von ${data.value.summary.total} umgestellt` : ''))
+const percent = computed(() => (data.value && data.value.summary.total ? Math.round((data.value.summary.switched / data.value.summary.total) * 100) : 0))
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
-    const [m, h] = await Promise.all([
-      api<MigrationResponse>('GET', `/api/stations/${props.station.slug}/migration-items`),
-      api<HostsResponse>('GET', `/api/stations/${props.station.slug}/hosts`),
-    ])
-    data.value = m
-    hosts.value = h
+    data.value = await api<MigrationResponse>('GET', `/api/stations/${props.station.slug}/migration-items`)
   } catch (e) {
     loadError.value = errorMessage(e)
   }
@@ -44,14 +42,15 @@ async function create(): Promise<void> {
 }
 
 async function toggle(item: MigrationItem, switched: boolean): Promise<void> {
-  const result = await run(() => api<MigrationItem>('PATCH', `/api/stations/${props.station.slug}/migration-items/${item.id}`, { switched }))
+  const result = await rowAction.run(() => api<MigrationItem>('PATCH', `/api/stations/${props.station.slug}/migration-items/${item.id}`, { switched }))
   if (!result) return
   await load()
 }
 
 async function remove(item: MigrationItem): Promise<void> {
-  if (!window.confirm(`„${item.label}“ aus der Umzugsliste entfernen?`)) return
-  const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/migration-items/${item.id}`))
+  const ok = await confirmAction({ title: 'Aus der Umzugsliste entfernen?', lines: [`„${item.label}“ verschwindet aus der Liste und zählt im Fortschritt nicht mehr mit.`], confirmLabel: 'Entfernen', tone: 'danger' })
+  if (!ok) return
+  const result = await rowAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/migration-items/${item.id}`))
   if (!result) return
   message.value = result.message
   await load()
@@ -61,23 +60,24 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="bc-panel__body rp-stack">
+  <section class="bc-panel__body rp-stack" aria-labelledby="migration-title">
+    <h3 id="migration-title" class="rp-section-title">Umzug</h3>
     <p class="rp-hint">
       Hier steht jede Stelle, an der die alten Stream-Adressen des Senders eingetragen sind: Website, Apps, Verzeichnisse wie radio.de und TuneIn.
       Hake eine Stelle ab, sobald sie auf die neuen Adressen zeigt.
     </p>
-    <ErrorAlert :message="loadError ?? error" />
+    <ErrorAlert :message="loadError" />
+    <ErrorAlert title="Stelle nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
+    <p v-if="!data && !loadError" class="rp-loading" role="status">Lade die Umzugsliste …</p>
     <template v-if="data">
-      <p v-if="data.summary.total" class="rp-progress" data-testid="migration-progress">{{ progress }}</p>
-
-      <dl v-if="hosts && hosts.hosts.length" class="rp-facts" aria-label="Eigene Domains">
-        <template v-for="host in hosts.hosts" :key="host.id">
-          <dt><HostText :text="host.host" /></dt>
-          <dd><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" show-label /><p v-if="host.dns_message" class="rp-hint rp-facts__note">{{ host.dns_message }}</p></dd>
-        </template>
-      </dl>
+      <div v-if="data.summary.total" class="rp-migration-progress">
+        <p class="rp-migration-progress__label" data-testid="migration-progress">{{ progress }}</p>
+        <div class="bc-progress" :class="{ 'bc-progress--warn': percent < 100 }" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100" :aria-label="progress">
+          <span :style="{ width: `${percent}%` }">{{ percent }} %</span>
+        </div>
+      </div>
 
       <table v-if="data.items.length" class="bc-table">
         <thead>
@@ -94,9 +94,9 @@ onMounted(load)
               <span class="bc-row-sub"><span class="bc-only-narrow">{{ item.kind_label }}</span><template v-if="item.note"><span class="bc-only-narrow"> · </span>{{ item.note }}</template></span>
             </td>
             <td class="bc-hide-narrow">{{ item.kind_label }}</td>
-            <td><SwitchField :model-value="item.switched" :label="`${item.label} umgestellt`" :disabled="!manage || busy" @update:model-value="(value: boolean) => toggle(item, value)" /></td>
+            <td><SwitchField :model-value="item.switched" :label="`${item.label} umgestellt`" :disabled="!manage || rowAction.busy.value" @update:model-value="(value: boolean) => toggle(item, value)" /></td>
             <td class="rp-row-actions">
-              <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`${item.label} entfernen`" :disabled="busy" @click="remove(item)">
+              <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`${item.label} entfernen`" :disabled="rowAction.busy.value" @click="remove(item)">
                 <Trash2 aria-hidden="true" /><span class="bc-sr">{{ item.label }} entfernen</span>
               </button>
             </td>
@@ -106,11 +106,13 @@ onMounted(load)
       <p v-else class="rp-hint">Die Umzugsliste ist noch leer.</p>
 
       <form v-if="manage" class="rp-stack" @submit.prevent="create">
-        <h3 class="rp-section-title">Neue Stelle</h3>
+        <h4 class="rp-subtitle">Neue Stelle</h4>
+        <ErrorAlert title="Stelle nicht aufgenommen" :message="error" />
         <div class="rp-grid-2">
           <div>
             <label for="migration-label">Bezeichnung</label>
-            <input id="migration-label" v-model="form.label" class="bc-input" required maxlength="120" placeholder="z. B. radio.de" :aria-invalid="!!fields.label" />
+            <input id="migration-label" v-model="form.label" class="bc-input" required maxlength="120" placeholder="z. B. radio.de" :aria-invalid="!!fields.label" :aria-describedby="describedBy(fields.label, 'migration-label')" />
+            <FieldError for-id="migration-label" :message="fields.label" />
           </div>
           <div>
             <label for="migration-kind">Art</label>
@@ -120,7 +122,8 @@ onMounted(load)
           </div>
           <div>
             <label for="migration-url">Adresse (optional)</label>
-            <input id="migration-url" v-model="form.url" class="bc-input rp-mono" type="url" maxlength="500" placeholder="https://" :aria-invalid="!!fields.url" />
+            <input id="migration-url" v-model="form.url" class="bc-input rp-mono" type="url" maxlength="500" placeholder="https://" :aria-invalid="!!fields.url" :aria-describedby="describedBy(fields.url, 'migration-url')" />
+            <FieldError for-id="migration-url" :message="fields.url" />
           </div>
           <div>
             <label for="migration-note">Notiz (optional)</label>
@@ -130,5 +133,5 @@ onMounted(load)
         <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">In die Liste aufnehmen</button></div>
       </form>
     </template>
-  </div>
+  </section>
 </template>

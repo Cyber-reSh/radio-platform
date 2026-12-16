@@ -16,7 +16,10 @@ final readonly class LiveController
     {
     }
 
-    /** Live-Stand eines Senders. `refresh_seconds` sagt der Oberfläche, wie oft sich ein neuer Abruf lohnt. */
+    /**
+     * Live-Stand eines Senders. `refresh_seconds` sagt der Oberfläche, wie oft sich ein neuer Abruf lohnt,
+     * `stale_after_seconds`, ab welchem Alter sie den Stand als veraltet zeigt.
+     */
     #[Route('/api/stations/{slug}/live', name: 'api_stations_live', methods: ['GET'])]
     public function __invoke(string $slug): JsonResponse
     {
@@ -34,6 +37,7 @@ final readonly class LiveController
             'live' => $snapshot?->toArray(),
             'streams' => $streams,
             'refresh_seconds' => $this->settings->int('live.poll_interval_seconds'),
+            'stale_after_seconds' => $this->settings->int('live.stale_after_seconds'),
         ], 200, ['Cache-Control' => 'no-store']);
     }
 }

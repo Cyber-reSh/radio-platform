@@ -48,6 +48,8 @@ final class Definitions
                 'So lange wartet der Encoder auf die Steuerung, wenn er Verbindungen und Titel meldet. Der Stream wartet nie darauf.', 1, 60, 'Sekunden'),
             new SettingDefinition('live.poll_interval_seconds', 'Abfrage der Live-Daten', SettingDefinition::TYPE_INT, 10,
                 'In diesem Abstand werden Hörerzahlen und Zustand der Encoder abgefragt.', 2, 300, 'Sekunden'),
+            new SettingDefinition('live.stale_after_seconds', 'Live-Daten veraltet nach', SettingDefinition::TYPE_INT, 30,
+                'Ist der letzte Stand der Live-Daten älter, zeigen Leitstand und Reiter Live ihn als veraltet an.', 5, 3600, 'Sekunden'),
             new SettingDefinition('status.played_history_size', 'Länge der Titelliste', SettingDefinition::TYPE_INT, 10,
                 'So viele zuletzt gespielte Titel zeigt played.html.', 1, 50, 'Titel'),
             new SettingDefinition('status.max_listeners', 'Höchstzahl in 7.html', SettingDefinition::TYPE_INT, 5000,

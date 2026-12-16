@@ -52,6 +52,7 @@ function details(entry: AuditEntry): string {
 
 async function load(): Promise<void> {
   page.value = Math.max(1, Number(route.query.page ?? 1) || 1)
+  error.value = null
   try {
     const result = await api<{ events: AuditEntry[]; has_more: boolean }>('GET', `/api/audit?page=${page.value}`)
     events.value = result.events
@@ -68,7 +69,8 @@ watch(() => route.query.page, load, { immediate: true })
   <PageTitle title="Protokoll" lead="Wer hat wann was geändert. Neueste Einträge zuerst." />
   <ErrorAlert :message="error" />
   <section class="bc-panel">
-    <p v-if="events && events.length === 0" class="rp-empty">Noch keine Einträge.</p>
+    <p v-if="!events && !error" class="rp-loading bc-panel__body" role="status">Lade das Protokoll …</p>
+    <p v-else-if="events && events.length === 0" class="rp-empty">{{ page > 1 ? 'Auf dieser Seite stehen keine Einträge mehr.' : 'Noch keine Einträge. Jede Änderung an Sendern, Vorlagen, Einstellungen und Konten erscheint hier.' }}</p>
     <div v-else-if="events" class="bc-table-wrap">
       <table class="bc-table">
         <thead><tr><th>Vorgang</th><th class="bc-hide-narrow">Wer</th><th class="bc-hide-narrow">Wann</th><th class="bc-hide-narrow">Einzelheiten</th></tr></thead>

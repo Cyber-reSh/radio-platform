@@ -38,15 +38,7 @@ final readonly class StationController
     #[Route('/api/stations', name: 'api_stations_list', methods: ['GET'])]
     public function list(#[CurrentUser] User $user): JsonResponse
     {
-        if ($user->isOperator()) {
-            /** @var list<Station> $stations */
-            $stations = $this->em->getRepository(Station::class)->findBy([], ['name' => 'ASC']);
-        } else {
-            $stations = array_map(static fn ($m) => $m->station(), $user->memberships());
-            usort($stations, static fn (Station $a, Station $b) => strcmp($a->name(), $b->name()));
-        }
-
-        return new JsonResponse(['stations' => array_map($this->presenter->summary(...), $stations)]);
+        return new JsonResponse(['stations' => array_map($this->presenter->summary(...), $this->access->visibleStations($user))]);
     }
 
     #[Route('/api/stations', name: 'api_stations_create', methods: ['POST'])]

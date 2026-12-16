@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { Pencil } from '@lucide/vue'
 import PageTitle from '@/components/PageTitle.vue'
@@ -7,7 +9,8 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
-import type { StreamTemplate } from '@/types'
+import { confirmAction, listenersSentence, reconnectSentence } from '@/lib/confirm'
+import type { OverviewResponse, StreamTemplate } from '@/types'
 
 interface Draft {
   slug: string
@@ -29,6 +32,12 @@ const editing = ref<string | null>(null)
 const draft = ref<Draft | null>(null)
 const saved = ref<string | null>(null)
 const { busy, error, fields, run } = useForm()
+const original = ref<StreamTemplate | null>(null)
+
+interface TemplateImpact { stations: { slug: string; name: string; listeners: number | null }[]; listeners: number; listeners_unknown: number }
+
+/** Felder, die im Skript des Encoders stehen; ändert sich eines, starten die betroffenen Encoder neu. */
+const ENCODER_FIELDS = ['codec', 'aac_profile', 'bitrate', 'samplerate', 'channels', 'passthrough_when_source_matches', 'sort'] as const
 
 function blank(): Draft {
   return { slug: '', name: '', codec: 'aac', aac_profile: 'lc', bitrate: 96, samplerate: 44100, channels: 2, passthrough_when_source_matches: false, sort: 100, add_to_new_stations: true, add_to_existing_stations: false }
@@ -36,6 +45,7 @@ function blank(): Draft {
 
 function edit(template: StreamTemplate | null): void {
   saved.value = null
+  original.value = template
   editing.value = template?.slug ?? null
   draft.value = template
     ? { ...template, aac_profile: template.aac_profile ?? 'lc', add_to_existing_stations: false }
@@ -43,6 +53,7 @@ function edit(template: StreamTemplate | null): void {
 }
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     templates.value = (await api<{ templates: StreamTemplate[] }>('GET', '/api/stream-templates')).templates
   } catch (e) {
@@ -50,8 +61,53 @@ async function load(): Promise<void> {
   }
 }
 
+/** Welche Sender starten mit dem Speichern neu? Null heißt: keiner, die Rückfrage entfällt. */
+async function impact(d: Draft): Promise<TemplateImpact | null> {
+  if (editing.value && original.value) {
+    const before = { ...original.value, aac_profile: original.value.aac_profile ?? 'lc' }
+    if (!ENCODER_FIELDS.some((key) => (key === 'aac_profile' ? d.codec === 'aac' && d.aac_profile !== before.aac_profile : d[key] !== before[key]))) return null
+
+    return api<TemplateImpact>('GET', `/api/stream-templates/${editing.value}/impact`)
+  }
+  if (!d.add_to_existing_stations) return null
+  const overview = await api<OverviewResponse>('GET', '/api/overview')
+  const stations = overview.stations.filter((s) => s.enabled).map((s) => ({ slug: s.slug, name: s.name, listeners: s.listeners_total }))
+
+  return {
+    stations,
+    listeners: stations.reduce((sum, s) => sum + (s.listeners ?? 0), 0),
+    listeners_unknown: stations.filter((s) => s.listeners === null).length,
+  }
+}
+
+async function confirmImpact(d: Draft): Promise<boolean> {
+  let result: TemplateImpact | null
+  try {
+    result = await impact(d)
+  } catch (e) {
+    error.value = `Vor dem Speichern ließ sich nicht ermitteln, welche Sender neu starten: ${errorMessage(e)}`
+    return false
+  }
+  if (!result || result.stations.length === 0) return true
+  const count = result.stations.length
+  const known = result.listeners_unknown === count ? null : result.listeners
+  const reconnect = reconnectSentence(known)
+
+  return confirmAction({
+    title: editing.value ? 'Vorlage ändern?' : 'Vorlage bei allen Sendern ergänzen?',
+    lines: [
+      `${count === 1 ? 'Der Encoder dieses Senders startet' : `Die Encoder dieser ${count} Sender starten`} mit den neuen Werten neu.`,
+      `${listenersSentence(known, known === null ? 0 : result.listeners_unknown)}${reconnect ? ` ${reconnect}` : ''}`,
+    ],
+    items: result.stations.map((s) => (s.listeners === null ? `${s.name} (Hörer unbekannt)` : `${s.name} (${s.listeners} Hörer)`)),
+    confirmLabel: editing.value ? 'Vorlage ändern' : 'Vorlage anlegen',
+  })
+}
+
 async function save(): Promise<void> {
   if (!draft.value) return
+  error.value = null
+  if (!(await confirmImpact(draft.value))) return
   const body = { ...draft.value, aac_profile: draft.value.codec === 'aac' ? draft.value.aac_profile : null }
   const result = await run(() =>
     editing.value ? api('PATCH', `/api/stream-templates/${editing.value}`, body) : api('POST', '/api/stream-templates', body),
@@ -80,38 +136,45 @@ onMounted(load)
         <ErrorAlert title="Nicht gespeichert" :message="error" />
         <div class="bc-formgrid">
           <label for="tpl-name">Name</label>
-          <input id="tpl-name" v-model="draft.name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" />
+          <input id="tpl-name" v-model="draft.name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'tpl-name')" />
+          <FieldError for-id="tpl-name" :message="fields.name" />
           <label for="tpl-slug">Kürzel</label>
           <div>
-            <input id="tpl-slug" v-model="draft.slug" class="bc-input rp-mono" required maxlength="40" :disabled="!!editing" :aria-invalid="!!fields.slug" />
-            <p class="rp-hint">Teil der Stream-Adresse, zum Beispiel /visador/{{ draft.slug || 'aac-high' }}. Später nicht mehr änderbar.</p>
+            <input id="tpl-slug" v-model="draft.slug" class="bc-input rp-mono" required maxlength="40" :disabled="!!editing" :aria-invalid="!!fields.slug" :aria-describedby="describedBy(fields.slug, 'tpl-slug', 'tpl-slug-hint')" />
+            <FieldError for-id="tpl-slug" :message="fields.slug" />
+            <p id="tpl-slug-hint" class="rp-hint">Teil der Stream-Adresse, zum Beispiel /visador/{{ draft.slug || 'aac-high' }}. Später nicht mehr änderbar.</p>
           </div>
           <label for="tpl-codec">Codec</label>
           <select id="tpl-codec" v-model="draft.codec" class="bc-select"><option value="aac">AAC</option><option value="mp3">MP3</option></select>
           <template v-if="draft.codec === 'aac'">
             <label for="tpl-profile">AAC-Profil</label>
             <div>
-              <select id="tpl-profile" v-model="draft.aac_profile" class="bc-select">
+              <select id="tpl-profile" v-model="draft.aac_profile" class="bc-select" :aria-invalid="!!fields.aac_profile" :aria-describedby="describedBy(fields.aac_profile, 'tpl-profile')">
                 <option value="lc">AAC-LC: ab 96 kbps, beste Verträglichkeit</option>
                 <option value="he">HE-AAC: 48 bis 96 kbps</option>
                 <option value="he_v2">HE-AAC v2: bis 64 kbps, nur Stereo</option>
               </select>
+              <FieldError for-id="tpl-profile" :message="fields.aac_profile" />
             </div>
           </template>
           <label for="tpl-bitrate">Bitrate</label>
-          <div class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" /><span>kbps</span></div>
+          <div class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" :aria-describedby="describedBy(fields.bitrate, 'tpl-bitrate')" /><span>kbps</span></div>
+          <FieldError for-id="tpl-bitrate" :message="fields.bitrate" />
           <label for="tpl-samplerate">Abtastrate</label>
-          <select id="tpl-samplerate" v-model.number="draft.samplerate" class="bc-select">
+          <select id="tpl-samplerate" v-model.number="draft.samplerate" class="bc-select" :aria-invalid="!!fields.samplerate" :aria-describedby="describedBy(fields.samplerate, 'tpl-samplerate')">
             <option :value="22050">22,05 kHz</option><option :value="32000">32 kHz</option><option :value="44100">44,1 kHz</option><option :value="48000">48 kHz</option>
           </select>
+          <FieldError for-id="tpl-samplerate" :message="fields.samplerate" />
           <label for="tpl-channels">Kanäle</label>
-          <select id="tpl-channels" v-model.number="draft.channels" class="bc-select"><option :value="2">Stereo</option><option :value="1">Mono</option></select>
+          <select id="tpl-channels" v-model.number="draft.channels" class="bc-select" :aria-invalid="!!fields.channels" :aria-describedby="describedBy(fields.channels, 'tpl-channels')"><option :value="2">Stereo</option><option :value="1">Mono</option></select>
+          <FieldError for-id="tpl-channels" :message="fields.channels" />
           <label for="tpl-sort">Reihenfolge</label>
           <input id="tpl-sort" v-model.number="draft.sort" class="bc-input" type="number" min="0" max="1000" />
           <span class="bc-formgrid__label">Unverändert durchreichen</span>
           <div>
-            <SwitchField v-model="draft.passthrough_when_source_matches" label="Unverändert durchreichen" />
-            <p class="rp-hint">Hat die Quelle dasselbe Format, geht sie ohne neue Codierung hinaus. Das spart Rechenzeit und Qualität.</p>
+            <SwitchField v-model="draft.passthrough_when_source_matches" label="Unverändert durchreichen" :aria-describedby="describedBy(fields.passthrough_when_source_matches, 'tpl-passthrough', 'tpl-passthrough-hint')" />
+            <FieldError for-id="tpl-passthrough" :message="fields.passthrough_when_source_matches" />
+            <p id="tpl-passthrough-hint" class="rp-hint">Hat die Quelle dasselbe Format, geht sie ohne neue Codierung hinaus. Das spart Rechenzeit und Qualität.</p>
           </div>
           <span class="bc-formgrid__label">Für neue Sender</span>
           <SwitchField v-model="draft.add_to_new_stations" label="Für neue Sender" />
@@ -133,7 +196,9 @@ onMounted(load)
       <h2 class="bc-panel__title">Vorlagen</h2>
       <button v-if="!draft" class="bc-button" type="button" @click="edit(null)">Neue Vorlage</button>
     </div>
-    <div v-if="templates" class="bc-table-wrap">
+    <p v-if="!templates && !loadError" class="rp-loading bc-panel__body" role="status">Lade die Vorlagen …</p>
+    <p v-else-if="templates && templates.length === 0" class="rp-empty">Noch keine Vorlage. Mit „Neue Vorlage“ legst du die erste an; jeder Sender bekommt daraus seine Streams.</p>
+    <div v-else-if="templates" class="bc-table-wrap">
       <table class="bc-table">
         <thead><tr><th>Vorlage</th><th class="bc-hide-narrow">Format</th><th class="bc-hide-narrow">Neue Sender</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
         <tbody>
@@ -146,7 +211,7 @@ onMounted(load)
             <td class="bc-hide-narrow"><StatusIcon :state="template.add_to_new_stations ? 'ok' : 'off'" :label="template.add_to_new_stations ? 'ja' : 'nein'" show-label /></td>
             <td>
               <div class="bc-row-actions">
-                <button class="bc-button bc-button--icon" type="button" :title="`${template.name} bearbeiten`" @click="edit(template)">
+                <button class="bc-button bc-button--icon" type="button" :title="`${template.name} bearbeiten`" :data-testid="`template-edit-${template.slug}`" @click="edit(template)">
                   <Pencil aria-hidden="true" /><span class="bc-sr">{{ template.name }} bearbeiten</span>
                 </button>
               </div>

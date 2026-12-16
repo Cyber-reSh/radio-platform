@@ -1,0 +1,12 @@
+/** Überschriften der Einstellungsgruppen; der Schlüssel ist der Teil vor dem ersten Punkt (Wächter-Test in settings-groups.spec.ts). */
+export const SETTING_GROUPS: Record<string, string> = {
+  platform: 'Plattform',
+  auth: 'Anmeldung und Konten',
+  setup: 'Ersteinrichtung',
+  encoder: 'Encoder und Quellen',
+  live: 'Live-Daten',
+  status: 'Statusadressen',
+  alerts: 'Alarme',
+  distribution: 'Verbreitungswege',
+  delivery: 'Adressen und Domains',
+}

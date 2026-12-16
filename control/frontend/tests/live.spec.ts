@@ -26,6 +26,7 @@ function live(overrides: Partial<NonNullable<LiveResponse['live']>> = {}): LiveR
     },
     streams: [{ template: 'mp3', name: 'MP3 128', listeners: 7 }, { template: 'aac-high', name: 'AAC 128', listeners: 3 }],
     refresh_seconds: 10,
+    stale_after_seconds: 30,
   }
 }
 
@@ -64,6 +65,30 @@ describe('LiveTab', () => {
     expect(source.classes()).toContain('rp-status--error')
     expect(wrapper.get('[data-testid="live-encoder"]').classes()).toContain('rp-status--warn')
     wrapper.unmount()
+  })
+
+  it('nimmt die Schwelle für veraltete Daten aus der Einstellung', async () => {
+    respond({ ...live({ updated_at: new Date(Date.now() - 60_000).toISOString() }), stale_after_seconds: 120 })
+    const relaxed = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(relaxed.find('[data-testid="live-stale"]').exists()).toBe(false)
+    relaxed.unmount()
+
+    respond({ ...live({ updated_at: new Date(Date.now() - 60_000).toISOString() }), stale_after_seconds: 30 })
+    const strict = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(strict.find('[data-testid="live-stale"]').exists()).toBe(true)
+    strict.unmount()
+  })
+
+  it('fragt nach dem Verlassen des Reiters nicht weiter ab', async () => {
+    vi.useFakeTimers()
+    respond(live())
+    const wrapper = mount(LiveTab, { props: { station, manage: true } })
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
   })
 
   it('warnt bei veralteten Daten', async () => {

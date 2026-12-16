@@ -3,6 +3,7 @@ import { setUnauthorizedHandler } from './api'
 import { loadSession, session } from './session'
 import Shell from './layout/Shell.vue'
 import { pageCrumbs } from './lib/crumbs'
+import { legacyStationTabPath, LEGACY_STATION_TABS } from './lib/stationTabs'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -25,6 +26,10 @@ export const routes: RouteRecordRaw[] = [
     children: [
       { path: '', component: () => import('./views/HomeView.vue'), meta: { title: 'Übersicht' } },
       { path: 'stations', component: () => import('./views/StationsView.vue'), meta: { title: 'Sender' } },
+      {
+        path: `stations/:slug/:tab(${Object.keys(LEGACY_STATION_TABS).join('|')})`,
+        redirect: (to) => legacyStationTabPath(String(to.params.slug), String(to.params.tab)) ?? '/stations',
+      },
       { path: 'stations/:slug/:tab?', component: () => import('./views/StationView.vue'), meta: { title: 'Sender' } },
       { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Vorlagen', operator: true } },
       { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
@@ -37,7 +42,8 @@ export const routes: RouteRecordRaw[] = [
 export const router = createRouter({ history: createWebHistory(), routes })
 
 router.beforeEach(async (to, from) => {
-  if (to.path !== from.path) pageCrumbs.value = null
+  // Die Seite setzt ihren Pfad selbst; ein Wechsel innerhalb derselben Seite (etwa der Reiter eines Senders) behält ihn.
+  if (to.matched.at(-1) !== from.matched.at(-1)) pageCrumbs.value = null
   await loadSession()
   if (to.meta.public) return true
   if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }

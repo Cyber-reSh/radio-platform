@@ -53,11 +53,34 @@ describe('Domains', () => {
     expect(text).toContain('CNAME auf stream.radio.example')
     expect(text).toContain('zeigt auf 198.51.100.7')
     expect(wrapper.findAll('.rp-status--ok').length).toBe(1)
-    expect(wrapper.findAll('.rp-status--error').length).toBe(1)
+    // Fehlendes DNS ist nach dem Eintragen der Normalfall: gelb, „wartet auf DNS“ (#12)
+    expect(wrapper.findAll('.rp-status--warn').length).toBe(1)
+    expect(wrapper.findAll('.rp-status--error').length).toBe(0)
+    expect(wrapper.get('.rp-status--warn').attributes('title')).toBe('Wartet auf DNS')
     expect(text).toContain('listen.visador.example:8040/visador.mp3')
     expect(text).toContain('Stream MP3 128')
     expect(text).toContain('*:8040/7.html')
     expect(text).toContain('Shoutcast-Status (7.html)')
+  })
+
+  it('meldet eine neue Domain ohne DNS als Hinweis in Gelb und mit DNS als Erfolg (#12)', async () => {
+    const pending = { id: 'h9', host: 'radio.visador.example', dns_ok: false, dns_message: 'Für radio.visador.example gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf stream.radio.example an.', dns_checked_at: null }
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': pending })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    await wrapper.get('#host-name').setValue('radio.visador.example')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const message = wrapper.get('[data-testid="hosts-message"]')
+    expect(message.classes()).toContain('bc-alert--warn')
+    expect(message.text()).toContain('wartet auf DNS')
+    expect(message.text()).toContain('CNAME auf stream.radio.example')
+
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': { ...pending, dns_ok: true } })
+    await wrapper.get('#host-name').setValue('radio.visador.example')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="hosts-message"]').classes()).toContain('bc-alert--ok')
   })
 
   it('schickt eine Altadresse ohne Domain mit Port und Pfad', async () => {
@@ -97,13 +120,31 @@ describe('Umbruch von Adressen', () => {
 describe('Umzug', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('zeigt Fortschritt, Zustände und DNS der eigenen Domains', async () => {
-    respond({ '/api/stations/visador/migration-items': migration, '/api/stations/visador/hosts': hosts })
+  it('zeigt Fortschritt als Balken und den Zustand jeder Stelle', async () => {
+    respond({ '/api/stations/visador/migration-items': migration })
     const wrapper = mount(MigrationTab, { props: { station, manage: true } })
     await flushPromises()
     expect(wrapper.get('[data-testid="migration-progress"]').text()).toBe('1 von 2 umgestellt')
+    const bar = wrapper.get('[role="progressbar"]')
+    expect(bar.attributes('aria-valuenow')).toBe('50')
+    expect(bar.attributes('aria-label')).toBe('1 von 2 umgestellt')
+    expect(bar.classes()).toContain('bc-progress--warn')
     expect(wrapper.findAll('tbody .rp-status--warn').length).toBe(1)
     expect(wrapper.findAll('tbody .rp-status--ok').length).toBe(1)
-    expect(wrapper.text()).toContain('DNS zeigt noch nicht auf die Plattform')
+    // Die DNS-Prüfung der eigenen Domains steht im selben Reiter direkt darüber und fragt der Umzug nicht noch einmal ab.
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('meldet einen Fehler beim Abhaken an der Liste, das Formular für neue Stellen bleibt ohne Meldung (#13)', async () => {
+    respond({ '/api/stations/visador/migration-items': migration })
+    const wrapper = mount(MigrationTab, { props: { station, manage: true } })
+    await flushPromises()
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'not_found', message: 'Diese Stelle gibt es nicht mehr. Lade die Seite neu.' } }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
+    await flushPromises()
+    const alerts = wrapper.findAll('.bc-alert')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]!.text()).toContain('Stelle nicht geändert')
+    expect(wrapper.get('form').find('.bc-alert').exists()).toBe(false)
   })
 })

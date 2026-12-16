@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Live;
+
+use App\Accounts\Domain\Membership;
+use App\Alerts\Domain\AlertSent;
+use App\Live\Application\LiveSnapshot;
+use App\Live\Application\StationHealth;
+use App\Settings\Application\SettingsRegistry;
+use Symfony\Component\Clock\MockClock;
+
+final class OverviewTest extends LiveTestCase
+{
+    private const AGENT_RUNNING = '[{"station":"visador","hash":"x","state":"running","restarts":0,"last_exit":null}]';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Der Leitstand rechnet mit der echten Uhr; die Abfrage soll also gerade eben gelaufen sein.
+        $this->clock = new MockClock();
+    }
+
+    public function testNeedsLogin(): void
+    {
+        $this->json('GET', '/api/overview');
+        $this->assertStatus(401);
+    }
+
+    public function testRunningStationIsOkAndCountsListeners(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station);
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        $this->login($this->createUser());
+
+        $body = $this->json('GET', '/api/overview');
+        $this->assertStatus(200);
+        $entry = $body['stations'][0];
+        self::assertSame('visador', $entry['slug']);
+        self::assertSame('ok', $entry['state']);
+        self::assertSame([], $entry['problems']);
+        self::assertFalse($entry['stale']);
+        self::assertSame(10, $entry['listeners_total']);
+        self::assertTrue($entry['source_connected']);
+        self::assertNull($entry['last_alert']);
+        self::assertSame(['stations' => 1, 'enabled' => 1, 'disturbed' => 0, 'listeners' => 10], $body['totals']);
+        self::assertSame(10, $body['refresh_seconds']);
+        self::assertSame(30, $body['stale_after_seconds']);
+    }
+
+    public function testDisconnectedSourceAndStoppedEncoderAreADisturbanceWithLastAlert(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station, false);
+        $this->poller([$this->icecastFixture()], ['[]'])->poll();
+        $this->em()->persist(new AlertSent($station, AlertSent::SOURCE_DOWN, new \DateTimeImmutable('2026-12-16 07:12:00+01:00'), ['alarm@example.org']));
+        $this->em()->flush();
+        $this->login($this->createUser());
+
+        $body = $this->json('GET', '/api/overview');
+        $entry = $body['stations'][0];
+        self::assertSame('error', $entry['state']);
+        self::assertSame(['Quelle getrennt', 'Encoder gestoppt'], $entry['problems']);
+        self::assertSame(['kind' => 'source_down', 'sent_at' => '2026-12-16T07:12:00+01:00'], $entry['last_alert']);
+        self::assertSame(1, $body['totals']['disturbed']);
+    }
+
+    public function testStaleSnapshotFollowsTheSetting(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station);
+        $this->clock->modify('-120 seconds');
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        $this->login($this->createUser());
+
+        $entry = $this->json('GET', '/api/overview')['stations'][0];
+        self::assertSame('warn', $entry['state']);
+        self::assertSame(['Live-Daten veraltet'], $entry['problems']);
+        self::assertTrue($entry['stale']);
+
+        $this->settings()->set('live.stale_after_seconds', 300, null);
+        $body = $this->json('GET', '/api/overview');
+        self::assertSame('ok', $body['stations'][0]['state']);
+        self::assertSame(300, $body['stale_after_seconds']);
+    }
+
+    public function testDisabledStationIsOffAndNotCounted(): void
+    {
+        $station = $this->createStation('visador');
+        $station->setEnabled(false);
+        $this->em()->flush();
+        $this->poller([$this->icecastFixture()], ['[]'])->poll();
+        $this->login($this->createUser());
+
+        $body = $this->json('GET', '/api/overview');
+        self::assertSame('off', $body['stations'][0]['state']);
+        self::assertSame(['stations' => 1, 'enabled' => 0, 'disturbed' => 0, 'listeners' => 0], $body['totals']);
+    }
+
+    public function testStationWithoutSnapshotWaitsForLiveData(): void
+    {
+        $this->createStation('visador');
+        $this->login($this->createUser());
+
+        $entry = $this->json('GET', '/api/overview')['stations'][0];
+        self::assertSame('warn', $entry['state']);
+        self::assertSame(['Noch keine Live-Daten'], $entry['problems']);
+        self::assertNull($entry['listeners_total']);
+    }
+
+    public function testMemberSeesOnlyOwnStations(): void
+    {
+        $own = $this->createStation('visador', 'Visador Radio');
+        $this->createStation('luebeck', 'Radio Lübeck');
+        $member = $this->createUser('team@example.org', false);
+        $this->addMember($member, $own, Membership::ROLE_STATION_ADMIN);
+        $this->login($member);
+
+        $body = $this->json('GET', '/api/overview');
+        self::assertSame(['visador'], array_column($body['stations'], 'slug'));
+        self::assertSame(1, $body['totals']['stations']);
+    }
+
+    public function testHealthReportsRestartUnknownEncoderAndFormatMismatchAsHints(): void
+    {
+        $station = $this->createStation('visador');
+        $now = new \DateTimeImmutable('2026-12-16 10:00:00');
+        $snapshot = static fn (string $encoder, bool $mismatch): LiveSnapshot => new LiveSnapshot([], 0, 0, '2026-12-16', true, null, null, $mismatch, $encoder, 0, $now);
+
+        self::assertSame(['state' => 'warn', 'problems' => ['Encoder startet neu'], 'stale' => false], $this->health()->assess($station, $snapshot('restarting', false), $now));
+        self::assertSame(['state' => 'warn', 'problems' => ['Zustand des Encoders unbekannt', 'Quelle sendet ein anderes Format'], 'stale' => false], $this->health()->assess($station, $snapshot('unknown', true), $now));
+
+        $never = new LiveSnapshot([], 0, 0, '2026-12-16', true, null, null, false, 'running', 0, null);
+        self::assertSame(['state' => 'warn', 'problems' => ['Icecast hat noch nicht geantwortet'], 'stale' => true], $this->health()->assess($station, $never, $now));
+    }
+
+    private function health(): StationHealth
+    {
+        /** @var StationHealth $health */
+        $health = $this->service(StationHealth::class);
+
+        return $health;
+    }
+
+    private function settings(): SettingsRegistry
+    {
+        /** @var SettingsRegistry $settings */
+        $settings = $this->service(SettingsRegistry::class);
+
+        return $settings;
+    }
+}

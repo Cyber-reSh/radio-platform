@@ -41,10 +41,29 @@
 .rp-status--off { color: var(--bc-text-quiet); }
 .rp-status__text { color: var(--bc-text); }
 
+/* Leitstand: Sender mit Störung stehen getönt mit pinker Kante; die Kachel der Störungen ist getönt und pink gerahmt. */
+.bc-table tbody tr.rp-row--bad td { background: var(--bc-bad-tint); }
+.bc-table tbody tr.rp-row--bad td:first-child { box-shadow: inset 3px 0 0 var(--bc-pink); }
+.bc-kpi.rp-kpi--bad { background: var(--bc-bad-tint); border-color: var(--bc-pink); }
+.bc .bc-kpi.rp-kpi--bad .bc-kpi__value { color: var(--bc-bad-text); }
+.rp-overview-stand { margin: 0; padding: 12px 16px; border-top: 1px solid var(--bc-rule-soft); }
+
 /* Formulare außerhalb des Rasters (Anmeldung, kleine Karten). */
 .rp-stack { display: grid; gap: 16px; }
 .rp-stack label, .rp-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--bc-text-loud); }
-.rp-hint { margin: 6px 0 0; color: var(--bc-text-quiet); font-size: 13px; }
+.rp-hint { margin: 6px 0 0; color: var(--bc-text-quiet); font-size: 13px; text-wrap: pretty; }
+.rp-duration { margin-top: 4px; }
+
+/* Formularraster: Beschriftung steht auf Höhe der Eingabe, auch wenn darunter Hinweis oder Fehler folgen. */
+.bc .bc-formgrid { align-items: start; }
+.bc .bc-formgrid > label,
+.bc .bc-formgrid > .bc-formgrid__label { display: flex; align-items: center; min-height: 38px; }
+.bc .bc-formgrid > .bc-switch,
+.bc .bc-formgrid > div > .bc-switch:first-child { min-height: 38px; }
+
+/* Platzhalter in Textschrift: In Mono sähen sie aus wie ein schon eingetragener Wert. */
+.bc .rp-mono::placeholder { font-family: var(--bc-font-text); }
+.rp-copy__masked { letter-spacing: .08em; }
 .rp-links { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; }
 .rp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rp-actions--end { justify-content: flex-end; }
@@ -75,6 +94,17 @@
 /* Dialoge: Karte auf dem Schleier der Werkbank. */
 .rp-dialog { width: min(92vw, 34rem); padding: 0; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius); background: var(--bc-overlay); color: var(--bc-text); box-shadow: var(--bc-shadow-pop); }
 .rp-dialog .bc-panel { margin: 0; border: 0; box-shadow: none; }
+.rp-dialog__body { display: grid; gap: 10px; }
+.rp-dialog__body p { margin: 0; text-wrap: pretty; }
+.rp-dialog__items { margin: 0; padding-left: 1.2em; }
+
+/* Auswahl mit Übernehmen-Knopf: Knöpfe stehen neben dem Feld und rutschen bei wenig Platz darunter. */
+/* Feldfehler: im Formularraster in der Feldspalte, in gestapelten Feldern direkt unter dem Feld. */
+.bc :not(.bc-formgrid) > .bc-field-error { grid-column: auto; margin: 6px 0 0; }
+.bc-select[aria-invalid="true"],
+.bc-textarea[aria-invalid="true"] { border-color: var(--bc-pink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bc-pink) 18%, transparent); }
+.rp-apply-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-apply-select .bc-select { flex: 1 1 12rem; min-width: 0; }
 
 /* Sprunglink zum Inhalt. */
 .rp-skip { position: absolute; left: 8px; top: -100px; z-index: 100; padding: 8px 12px; border-radius: var(--bc-radius-sm); background: var(--bc-yellow); color: var(--bc-ink); font-weight: 700; }
@@ -127,9 +157,29 @@
 .rp-row-actions { white-space: nowrap; text-align: right; }
 .rp-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .rp-inline-form > div { flex: 1 1 18rem; }
-.rp-progress { font-weight: 700; color: var(--bc-text-loud); }
+.rp-migration-progress { display: grid; gap: 6px; max-width: 34rem; }
+.rp-migration-progress__label { margin: 0; font-weight: 700; color: var(--bc-text-loud); }
 .rp-inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-left: 4px; }
 /* Domains und Adressen in Tabellen: Umbruch nur an den Stellen, die HostText vorgibt. */
 .rp-host { overflow-wrap: normal; word-break: normal; }
 @media (min-width: 640px) { .rp-col-wide { width: 40%; } }
-.rp-facts__note { margin: 4px 0 0; }
+
+/* Senderseite: mehrere Abschnitte in einem Reiter stehen untereinander, getrennt durch eine Linie. */
+.rp-tab-part + .rp-tab-part { border-top: 1px solid var(--bc-rule); }
+/* Auf schmalen Bildschirmen scrollt die Reiterleiste waagerecht in einer Zeile. */
+@media (max-width: 640px) {
+  /* Die Ränder laufen weich aus: So sieht man, dass links oder rechts noch Reiter folgen. */
+  .rp-station-tabs {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    mask-image: linear-gradient(to right, transparent, var(--bc-ink) 20px, var(--bc-ink) calc(100% - 20px), transparent);
+  }
+  .rp-station-tabs::-webkit-scrollbar { display: none; }
+  .rp-station-tabs li { flex: none; }
+  .rp-station-tabs a { white-space: nowrap; }
+}
+
+/* Unter 900 px steht die Beschriftung über dem Feld und braucht keine Feldhöhe. */
+@media (max-width: 900px) {
+  .bc .bc-formgrid > label,
+  .bc .bc-formgrid > .bc-formgrid__label { min-height: 0; }
+}

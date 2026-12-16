@@ -1,22 +1,28 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { confirmAction } from '@/lib/confirm'
+import { restartLines, stationListeners } from '@/lib/impact'
 import type { RelayOutput, StationDetail, StationStream } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
-const relays = ref<RelayOutput[]>([])
+const relays = ref<RelayOutput[] | null>(null)
 const streams = ref<StationStream[]>([])
 const loadError = ref<string | null>(null)
 const message = ref<string | null>(null)
 const empty = () => ({ stream: '', protocol: 'icecast' as 'icecast' | 'shoutcast', host: '', port: 8000, mount: '/live', username: 'source', password: '', label: '' })
 const form = ref(empty())
 const { busy, error, fields, run } = useForm()
+const rowAction = useForm()
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     const [r, s] = await Promise.all([
       api<{ relays: RelayOutput[] }>('GET', `/api/stations/${props.station.slug}/relays`),
@@ -45,13 +51,31 @@ async function create(): Promise<void> {
 }
 
 async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
-  const result = await run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
+  const { total } = await stationListeners(props.station.slug)
+  const ok = await confirmAction({
+    title: enabled ? 'Weitergabe einschalten?' : 'Weitergabe abschalten?',
+    lines: [
+      enabled ? `${relay.host}:${relay.port} bekommt den Stream ${streamName(relay.stream)} wieder.` : `${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`,
+      ...restartLines(props.station.name, total),
+    ],
+    confirmLabel: enabled ? 'Einschalten' : 'Abschalten',
+    tone: enabled ? 'default' : 'danger',
+  })
+  if (!ok) return
+  const result = await rowAction.run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
   if (result) Object.assign(relay, result)
 }
 
 async function remove(relay: RelayOutput): Promise<void> {
-  if (!window.confirm(`Weitergabe an ${relay.host}:${relay.port} entfernen?`)) return
-  const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
+  const { total } = await stationListeners(props.station.slug)
+  const ok = await confirmAction({
+    title: 'Weitergabe entfernen?',
+    lines: [`${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`, ...(relay.enabled ? restartLines(props.station.name, total) : [])],
+    confirmLabel: 'Weitergabe entfernen',
+    tone: 'danger',
+  })
+  if (!ok) return
+  const result = await rowAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
   if (!result) return
   message.value = result.message
   await load()
@@ -61,12 +85,15 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="bc-panel__body rp-stack">
+  <section class="bc-panel__body rp-stack" aria-labelledby="relays-title">
+    <h3 id="relays-title" class="rp-section-title">Weitergabe</h3>
     <p class="rp-hint">Die Plattform kann einen Stream zusätzlich an fremde Server schicken, etwa an einen bestehenden Shoutcast-Server eines Partners.</p>
-    <ErrorAlert :message="loadError ?? error" />
+    <ErrorAlert :message="loadError" />
+    <ErrorAlert title="Weitergabe nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
-    <table v-if="relays.length" class="bc-table">
+    <p v-if="!relays && !loadError" class="rp-loading" role="status">Lade die Weitergaben …</p>
+    <table v-else-if="relays?.length" class="bc-table">
       <thead>
         <tr><th>Ziel</th><th class="bc-hide-narrow">Stream</th><th class="bc-hide-narrow">Protokoll</th><th>Aktiv</th><th><span class="bc-sr">Aktionen</span></th></tr>
       </thead>
@@ -78,23 +105,24 @@ onMounted(load)
           </td>
           <td class="bc-hide-narrow">{{ streamName(relay.stream) }}</td>
           <td class="bc-hide-narrow">{{ relay.protocol === 'shoutcast' ? 'Shoutcast' : 'Icecast' }}</td>
-          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || busy" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
+          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || rowAction.busy.value" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
           <td>
-            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="busy" @click="remove(relay)">
+            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="rowAction.busy.value" @click="remove(relay)">
               <Trash2 aria-hidden="true" /><span class="bc-sr">Weitergabe an {{ relay.host }} entfernen</span>
             </button>
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-else-if="!loadError" class="rp-hint">Noch keine Weitergabe eingerichtet.</p>
+    <p v-else-if="relays" class="rp-hint">Noch keine Weitergabe eingerichtet.{{ manage ? ' Unten richtest du die erste ein.' : '' }}</p>
 
     <form v-if="manage" class="rp-stack" @submit.prevent="create">
-      <h3 style="margin: 0">Neue Weitergabe</h3>
+      <h4 class="rp-subtitle">Neue Weitergabe</h4>
+      <ErrorAlert title="Weitergabe nicht angelegt" :message="error" />
       <div class="rp-grid-2">
         <div>
           <label for="relay-stream">Stream</label>
-          <select id="relay-stream" v-model="form.stream" class="bc-select" :aria-invalid="!!fields.stream">
+          <select id="relay-stream" v-model="form.stream" class="bc-select" :aria-invalid="!!fields.stream" :aria-describedby="describedBy(fields.stream, 'relay-stream')">
             <option v-for="s in streams" :key="s.template" :value="s.template">{{ s.name }}</option>
           </select>
         </div>
@@ -107,16 +135,19 @@ onMounted(load)
         </div>
         <div>
           <label for="relay-host">Server</label>
-          <input id="relay-host" v-model="form.host" class="bc-input rp-mono" required placeholder="stream.example.org" :aria-invalid="!!fields.host" />
+          <input id="relay-host" v-model="form.host" class="bc-input rp-mono" required placeholder="stream.example.org" :aria-invalid="!!fields.host" :aria-describedby="describedBy(fields.host, 'relay-host')" />
+          <FieldError for-id="relay-host" :message="fields.host" />
         </div>
         <div>
           <label for="relay-port">Port</label>
-          <input id="relay-port" v-model.number="form.port" class="bc-input" type="number" min="1" max="65535" required :aria-invalid="!!fields.port" />
+          <input id="relay-port" v-model.number="form.port" class="bc-input" type="number" min="1" max="65535" required :aria-invalid="!!fields.port" :aria-describedby="describedBy(fields.port, 'relay-port')" />
+          <FieldError for-id="relay-port" :message="fields.port" />
         </div>
         <template v-if="form.protocol === 'icecast'">
           <div>
             <label for="relay-mount">Mount</label>
-            <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" />
+            <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" :aria-describedby="describedBy(fields.mount, 'relay-mount')" />
+            <FieldError for-id="relay-mount" :message="fields.mount" />
           </div>
           <div>
             <label for="relay-user">Benutzer</label>
@@ -125,7 +156,8 @@ onMounted(load)
         </template>
         <div>
           <label for="relay-password">Passwort des Zielservers</label>
-          <input id="relay-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" />
+          <input id="relay-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" :aria-describedby="describedBy(fields.password, 'relay-password')" />
+          <FieldError for-id="relay-password" :message="fields.password" />
         </div>
         <div>
           <label for="relay-label">Bezeichnung (optional)</label>
@@ -134,5 +166,5 @@ onMounted(load)
       </div>
       <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Weitergabe anlegen</button></div>
     </form>
-  </div>
+  </section>
 </template>

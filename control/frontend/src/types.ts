@@ -134,6 +134,31 @@ export interface LiveResponse {
   live: LiveSnapshot | null
   streams: { template: string; name: string; listeners: number }[]
   refresh_seconds: number
+  stale_after_seconds: number
+}
+
+export interface OverviewStation {
+  slug: string
+  name: string
+  enabled: boolean
+  streams: number
+  state: State
+  problems: string[]
+  stale: boolean
+  listeners_total: number | null
+  peak_today: number | null
+  source_connected: boolean | null
+  encoder_state: EncoderState | null
+  current_title: string | null
+  updated_at: string | null
+  last_alert: { kind: 'source_down' | 'source_back'; sent_at: string } | null
+}
+
+export interface OverviewResponse {
+  stations: OverviewStation[]
+  totals: { stations: number; enabled: number; disturbed: number; listeners: number }
+  refresh_seconds: number
+  stale_after_seconds: number
 }
 
 export interface RelayOutput {

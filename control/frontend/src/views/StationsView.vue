@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PageTitle from '@/components/PageTitle.vue'
@@ -57,10 +59,12 @@ onMounted(load)
         <ErrorAlert title="Sender nicht angelegt" :message="error" />
         <div class="bc-formgrid">
           <label for="station-name">Name</label>
-          <input id="station-name" v-model="name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" @blur="suggestSlug" />
+          <input id="station-name" v-model="name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'station-name')" @blur="suggestSlug" />
+          <FieldError for-id="station-name" :message="fields.name" />
           <label for="station-slug">Kurzname</label>
           <div>
-            <input id="station-slug" v-model="slug" class="bc-input rp-mono" required maxlength="40" :aria-invalid="!!fields.slug" aria-describedby="station-slug-hint" />
+            <input id="station-slug" v-model="slug" class="bc-input rp-mono" required maxlength="40" :aria-invalid="!!fields.slug" :aria-describedby="describedBy(fields.slug, 'station-slug', 'station-slug-hint')" />
+            <FieldError for-id="station-slug" :message="fields.slug" />
             <p id="station-slug-hint" class="rp-hint">Steht in jeder Stream-Adresse, zum Beispiel /{{ slug || 'visador' }}/aac-high. Kleinbuchstaben, Ziffern und Bindestriche.</p>
           </div>
         </div>
@@ -78,7 +82,9 @@ onMounted(load)
       <button v-if="session.user?.is_operator && !showCreate" class="bc-button" type="button" @click="showCreate = true">Neuer Sender</button>
     </div>
     <p v-if="!stations && !loadError" class="rp-loading bc-panel__body">Lade Sender …</p>
-    <p v-else-if="stations && stations.length === 0" class="rp-empty">Noch kein Sender angelegt.</p>
+    <p v-else-if="stations && stations.length === 0" class="rp-empty">
+      {{ session.user?.is_operator ? 'Noch kein Sender angelegt. Mit „Neuer Sender“ legst du den ersten an.' : 'Dir ist noch kein Sender zugeordnet. Der Betreiber schaltet dich frei, sobald dein Sender läuft.' }}
+    </p>
     <div v-else-if="stations" class="bc-table-wrap">
       <table class="bc-table">
         <thead><tr><th>Sender</th><th class="bc-hide-narrow">Quelle</th><th class="bc-hide-narrow">Zustand</th><th class="bc-num bc-hide-narrow">Streams</th></tr></thead>
