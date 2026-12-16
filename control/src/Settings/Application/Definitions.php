@@ -98,6 +98,8 @@ final class Definitions
                 ['web=Web-Player', 'app=App', 'radiode=radio.de', 'tunein=TuneIn', 'alexa=Alexa', 'other=Sonstige'],
                 'Für jeden Weg bekommt jeder Stream eine eigene Adresse mit ?src=, damit die Statistik die Wege trennt.', 1, 30, 'Einträge',
                 itemPattern: '~^[a-z0-9]{2,20}=.{1,40}$~u', itemHint: 'Jeder Eintrag hat die Form schlüssel=Name, zum Beispiel web=Web-Player.'),
+            new SettingDefinition('stats.partitions_ahead_months', 'Sitzungsablage im Voraus', SettingDefinition::TYPE_INT, 2,
+                'Für so viele kommende Monate legt die Plattform die Ablage der Hörsitzungen im Voraus an.', 1, 24, 'Monate'),
         ];
 
         $byKey = [];

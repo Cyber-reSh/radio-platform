@@ -13,7 +13,8 @@ case "${1:-web}" in
       --time-limit="${WORKER_TIME_LIMIT:-3600}" --memory-limit="${WORKER_MEMORY_LIMIT:-256M}" --no-interaction
     ;;
   migrate)
-    exec php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+    php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+    exec php bin/console app:stats:partitions
     ;;
   setup-code)
     exec php bin/console app:setup-code

@@ -8,6 +8,7 @@ use App\Delivery\Infrastructure\RecheckDnsMessage;
 use App\Live\Infrastructure\PollLiveMessage;
 use App\Settings\Application\SettingsRegistry;
 use App\Sound\Infrastructure\CheckSoundPlansMessage;
+use App\Stats\Infrastructure\EnsurePartitionsMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule as SymfonySchedule;
@@ -38,6 +39,7 @@ class Schedule implements ScheduleProviderInterface
             ->processOnlyLastMissedRun(true)
             ->add(RecurringMessage::every(\sprintf('%d seconds', $liveTick), new PollLiveMessage()))
             ->add(RecurringMessage::every(\sprintf('%d seconds', $dnsTick), new RecheckDnsMessage()))
-            ->add(RecurringMessage::every(\sprintf('%d seconds', $planTick), new CheckSoundPlansMessage()));
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $planTick), new CheckSoundPlansMessage()))
+            ->add(RecurringMessage::every('1 day', new EnsurePartitionsMessage()));
     }
 }

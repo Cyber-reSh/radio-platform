@@ -97,10 +97,18 @@ Rohquelle ist das Zugriffsprotokoll von Traefik (Entwurf, „Rohquelle der Stati
 **Schnittstellen:**
 - Erzeugt: Entities mit den oben genannten Spalten; `ListeningSession::overlapSeconds(\DateTimeImmutable $from, \DateTimeImmutable $to): int`.
 
-- [ ] Schritt 1: Test `testSessionPartitionForNextMonthExists` (Befehl legt an, zweiter Lauf ändert nichts).
-- [ ] Schritt 2: Test `testOverlapSecondsSplitsAtBoundary` (23:50–00:20 → 600 und 1200 Sekunden).
-- [ ] Schritt 3: Umsetzen, `doctrine:schema:validate` grün (partitionierte Tabelle per `schema_filter` aus dem Abgleich).
-- [ ] Schritt 4: Commit.
+**Umgesetzt (Entscheidung von Claude):** Die Tabellen mit vielen Zeilen (`ingest_batches`, `stats_connections`,
+`stats_sessions`, `stats_hourly`, `stats_quarter_hours`, `stats_uniques`) laufen über DBAL, ohne Entity; `doctrine.yaml`
+nimmt sie aus dem Abgleich. Entity bleibt `ListenerKeyPeriod`; `ListeningSession` ist ein Wertobjekt. Gleichzeitige
+Hörer stehen in `stats_quarter_hours` (Spitze und Durchschnitt je Viertelstunde, `scope` für Sender, Stream oder Weg),
+weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker legt täglich Partitionen an
+(`stats.partitions_ahead_months`, Vorgabe 2), `migrate` ruft `app:stats:partitions` nach den Migrationen.
+
+- [x] Schritt 1: Test `testSessionPartitionForNextMonthExists` (Befehl legt an, zweiter Lauf ändert nichts), dazu
+  `testOtherLeadTimeFromSettingsAndSchedule` (4 Monate) und `testRowLandsInItsMonthPartition`.
+- [x] Schritt 2: Test `testOverlapSecondsSplitsAtBoundary` (23:50–00:20 → 600 und 1200 Sekunden).
+- [x] Schritt 3: Umsetzen, `doctrine:schema:validate` grün.
+- [x] Schritt 4: Commit.
 
 ### Aufgabe 3: Ingest-Endpunkt
 
