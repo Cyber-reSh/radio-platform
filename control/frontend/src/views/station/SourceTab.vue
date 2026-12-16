@@ -145,7 +145,7 @@ onMounted(loadConnection)
           </template>
           <dt>Passwort</dt>
           <dd>
-            <CopyField :value="connection.password" label="Passwort" />
+            <CopyField :value="connection.password" label="Passwort" secret />
             <button class="bc-button bc-button--secondary" type="button" style="margin-top: 8px" :disabled="busy" @click="newPassword">Neues Passwort erzeugen</button>
           </dd>
         </dl>

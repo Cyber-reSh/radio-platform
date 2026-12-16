@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import FieldError from '@/components/FieldError.vue'
 import { describedBy } from '@/lib/fieldError'
+import { durationHint } from '@/lib/duration'
+import { SETTING_GROUPS as GROUPS } from '@/lib/settingGroups'
 import { computed, onMounted, ref } from 'vue'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -12,16 +14,6 @@ import { useForm } from '@/lib/useForm'
 import type { Setting } from '@/types'
 
 /** Überschriften der Gruppen nach dem ersten Teil des Schlüssels. */
-const GROUPS: Record<string, string> = {
-  platform: 'Plattform',
-  auth: 'Anmeldung und Konten',
-  setup: 'Ersteinrichtung',
-  encoder: 'Encoder und Quellen',
-  live: 'Live-Daten',
-  status: 'Statusadressen',
-  alerts: 'Alarme',
-  distribution: 'Verbreitungswege',
-}
 
 const settings = ref<Setting[] | null>(null)
 const drafts = ref<Record<string, unknown>>({})
@@ -70,7 +62,8 @@ async function save(setting: Setting, reset = false): Promise<void> {
 function defaultText(setting: Setting): string {
   if (setting.type === 'list') return (setting.default as string[]).join(', ')
   if (setting.type === 'bool') return setting.default ? 'an' : 'aus'
-  return `${String(setting.default)}${setting.unit ? ` ${setting.unit}` : ''}`
+  const hint = durationHint(setting.default, setting.unit)
+  return `${String(setting.default)}${setting.unit ? ` ${setting.unit}` : ''}${hint ? ` (${hint})` : ''}`
 }
 
 const inviteEmail = ref('')
@@ -104,10 +97,13 @@ onMounted(load)
             <select v-if="setting.allowed" :id="`setting-${setting.key}`" v-model="drafts[setting.key]" class="bc-select" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)">
               <option v-for="option in setting.allowed" :key="option" :value="option">{{ option }}</option>
             </select>
-            <div v-else-if="setting.type === 'int'" class="bc-addon">
-              <input :id="`setting-${setting.key}`" v-model.number="drafts[setting.key]" class="bc-input" type="number" :min="setting.min ?? undefined" :max="setting.max ?? undefined" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)" />
-              <span v-if="setting.unit">{{ setting.unit }}</span>
-            </div>
+            <template v-else-if="setting.type === 'int'">
+              <div class="bc-addon">
+                <input :id="`setting-${setting.key}`" v-model.number="drafts[setting.key]" class="bc-input" type="number" :min="setting.min ?? undefined" :max="setting.max ?? undefined" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)" />
+                <span v-if="setting.unit">{{ setting.unit }}</span>
+              </div>
+              <p v-if="durationHint(drafts[setting.key], setting.unit)" class="rp-hint rp-duration" data-testid="duration-hint">Das sind {{ durationHint(drafts[setting.key], setting.unit) }}.</p>
+            </template>
             <textarea v-else-if="setting.type === 'list'" :id="`setting-${setting.key}`" v-model="drafts[setting.key] as string" class="bc-textarea rp-mono" rows="4" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)"></textarea>
             <SwitchField v-else-if="setting.type === 'bool'" v-model="drafts[setting.key] as boolean" :label="setting.label" />
             <input v-else :id="`setting-${setting.key}`" v-model="drafts[setting.key]" class="bc-input" :maxlength="setting.max ?? undefined" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)" />
