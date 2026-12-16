@@ -54,6 +54,12 @@ services:
 
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
 
+    App\Sound\Application\SoundAgent: '@App\Sound\Infrastructure\HttpSoundAgent'
+
+    App\Sound\Infrastructure\HttpSoundAgent:
+        arguments:
+            $token: '%env(INTERNAL_TOKEN_ENCODER)%'
+
     App\Delivery\Application\TraefikConfig:
         arguments:
             $balancerService: '%env(TRAEFIK_BALANCER_SERVICE)%'
@@ -65,3 +71,5 @@ when@test:
     services:
         App\Delivery\Application\DnsResolver:
             class: App\Tests\Support\FakeDnsResolver
+        App\Sound\Application\SoundAgent:
+            class: App\Tests\Support\FakeSoundAgent
