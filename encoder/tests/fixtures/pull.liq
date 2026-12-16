@@ -584,9 +584,10 @@ end
 # Auf Sendung: Die Kette rechnet nur, solange ihr Anteil über 0 liegt. Bei 0 geht die Quelle unverändert durch.
 sound_air_input = compress(id="sendung_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_air_input_gain()}, main)
 # Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
-# Signal unverändert durch.
-sound_air_highpass_filter = filter.iir.eq.high(id="sendung_trittschall", frequency={sound_air_highpass_frequency()}, q={0.7071}, sound_air_input)
-sound_air_highpass = add(id="sendung_trittschall_an", normalize=false, weights=[{sound_air_highpass_enabled()}, {1. - sound_air_highpass_enabled()}], [sound_air_highpass_filter, sound_air_input])
+# Signal unverändert durch. Eine Quelle, die zwei Zweige speisen, rechnet Liquidsoap 2.4.7 zweimal; die Schalter
+# wirken deshalb über die Werte der Stufe selbst. Der Trittschallfilter rückt ausgeschaltet auf 1 Hz und lässt alles
+# Hörbare unverändert.
+sound_air_highpass = filter.iir.eq.high(id="sendung_trittschall", frequency={1. + sound_air_highpass_enabled() * (sound_air_highpass_frequency() - 1.)}, q={0.7071}, sound_air_input)
 # Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
 # Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
 # gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
@@ -599,12 +600,12 @@ def sound_air_agc_update() =
     sound_air_agc_gain := 1.
   else
     level = lin_of_dB(sound_air_agc_meter.lufs())
-    output = sound_air_agc_output()
+    measured = sound_air_agc_output()
     target = lin_of_dB(sound_air_agc_target())
-    if level >= lin_of_dB(sound_air_agc_threshold()) and output > 0. then
-      speed = if output <= target then sound_air_agc_up() else sound_air_agc_down() end
+    if level >= lin_of_dB(sound_air_agc_threshold()) and measured > 0. then
+      speed = if measured <= target then sound_air_agc_up() else sound_air_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_air_agc_gain() + step * (sound_air_agc_gain() * target / output - sound_air_agc_gain())
+      gain = sound_air_agc_gain() + step * (sound_air_agc_gain() * target / measured - sound_air_agc_gain())
       sound_air_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
@@ -640,8 +641,13 @@ sound_air_limiter = compress(
 )
 # Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
 # Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
-# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
-sound_air_width = add(id="sendung_breite", normalize=false, weights=[{1. + sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}, {0. - sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}], [sound_air_limiter, swap(null, sound_air_limiter)])
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus. Die Rechnung kostet so viel wie
+# die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
+sound_air_width_gain = {sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}
+sound_air_width = switch(id="sendung_breite_an", track_sensitive=false, [
+  ({sound_air_width_gain() != 0.}, add(id="sendung_breite", normalize=false, weights=[{1. + sound_air_width_gain()}, {0. - sound_air_width_gain()}], [sound_air_limiter, swap(null, sound_air_limiter)])),
+  ({true}, sound_air_limiter)
+])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
 # der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
 sound_air_tracks = source.tracks(sound_air_width)
@@ -661,9 +667,10 @@ air = add(
 # Vorhören mit dem Entwurf. „original“ und „processed“ blenden zwischen Quelle und Entwurf um.
 sound_draft_input = compress(id="vorhoeren_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_draft_input_gain()}, main)
 # Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
-# Signal unverändert durch.
-sound_draft_highpass_filter = filter.iir.eq.high(id="vorhoeren_trittschall", frequency={sound_draft_highpass_frequency()}, q={0.7071}, sound_draft_input)
-sound_draft_highpass = add(id="vorhoeren_trittschall_an", normalize=false, weights=[{sound_draft_highpass_enabled()}, {1. - sound_draft_highpass_enabled()}], [sound_draft_highpass_filter, sound_draft_input])
+# Signal unverändert durch. Eine Quelle, die zwei Zweige speisen, rechnet Liquidsoap 2.4.7 zweimal; die Schalter
+# wirken deshalb über die Werte der Stufe selbst. Der Trittschallfilter rückt ausgeschaltet auf 1 Hz und lässt alles
+# Hörbare unverändert.
+sound_draft_highpass = filter.iir.eq.high(id="vorhoeren_trittschall", frequency={1. + sound_draft_highpass_enabled() * (sound_draft_highpass_frequency() - 1.)}, q={0.7071}, sound_draft_input)
 # Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
 # Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
 # gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
@@ -676,12 +683,12 @@ def sound_draft_agc_update() =
     sound_draft_agc_gain := 1.
   else
     level = lin_of_dB(sound_draft_agc_meter.lufs())
-    output = sound_draft_agc_output()
+    measured = sound_draft_agc_output()
     target = lin_of_dB(sound_draft_agc_target())
-    if level >= lin_of_dB(sound_draft_agc_threshold()) and output > 0. then
-      speed = if output <= target then sound_draft_agc_up() else sound_draft_agc_down() end
+    if level >= lin_of_dB(sound_draft_agc_threshold()) and measured > 0. then
+      speed = if measured <= target then sound_draft_agc_up() else sound_draft_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_draft_agc_gain() + step * (sound_draft_agc_gain() * target / output - sound_draft_agc_gain())
+      gain = sound_draft_agc_gain() + step * (sound_draft_agc_gain() * target / measured - sound_draft_agc_gain())
       sound_draft_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
@@ -717,8 +724,13 @@ sound_draft_limiter = compress(
 )
 # Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
 # Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
-# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
-sound_draft_width = add(id="vorhoeren_breite", normalize=false, weights=[{1. + sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}, {0. - sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}], [sound_draft_limiter, swap(null, sound_draft_limiter)])
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus. Die Rechnung kostet so viel wie
+# die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
+sound_draft_width_gain = {sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}
+sound_draft_width = switch(id="vorhoeren_breite_an", track_sensitive=false, [
+  ({sound_draft_width_gain() != 0.}, add(id="vorhoeren_breite", normalize=false, weights=[{1. + sound_draft_width_gain()}, {0. - sound_draft_width_gain()}], [sound_draft_limiter, swap(null, sound_draft_limiter)])),
+  ({true}, sound_draft_limiter)
+])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
 # der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
 sound_draft_tracks = source.tracks(sound_draft_width)

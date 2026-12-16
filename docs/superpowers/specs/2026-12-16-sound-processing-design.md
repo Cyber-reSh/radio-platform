@@ -69,9 +69,15 @@ durchreichen, startet das Ein- und Ausschalten den Sender einmal neu; diesen Mom
   unkorreliertes Rauschen um 5,3 dB) und löschen Mono bei Breite 0,5 fast aus (−26 dB, gemessen am 16.12.2026). Die
   Breite ist deshalb eine Mitte/Seite-Rechnung über `add` mit Gewichten aus Signal und `swap`: links' =
   (1 + b/2)·links − b/2·rechts. Bei 0 bleibt das Signal unverändert, Mono bleibt Mono.
-- Jeder Schalter einer Stufe wirkt in der Kette: Trittschallfilter und Breite über Gewichte in `add`, Equalizer über
-  die Verstärkung der Filter, Mehrband über Gewichte, Begrenzer über `wet`, Regelverstärker über die Verstärkung 1.
-  Ein Test prüft, dass jeder Schalter in beiden Ketten vorkommt.
+- Eine Quelle, die zwei Zweige speisen (etwa `add([s, swap(null, s)])` oder `add([filter(s), s])`), kostet in 2.4.7
+  spürbar mehr: Die Breite über `swap` hob die Kette von 9 % auf 20 % eines Kerns, ein Umgehungszweig am
+  Trittschallfilter um weitere 9 Punkte (gemessen am 16.12.2026). In der CI fiel der Sender dadurch mit Vorhören
+  hinter den Takt („Latency is too high“), die Mounts hungerten aus. Die Schalter wirken deshalb über die Werte der
+  Stufe selbst: Trittschallfilter auf 1 Hz, Equalizer über die Verstärkung der Filter, Mehrband über Gewichte,
+  Begrenzer über `wet`, Regelverstärker über die Verstärkung 1. Die Breite rechnet hinter einem `switch` nur, solange
+  sie wirkt. Gemessen danach: Klang an 9 %, mit Breite 13 %, mit Vorhören 19 % eines Kerns. Ein Test prüft, dass
+  jeder Schalter in beiden Ketten vorkommt; der Integrationslauf prüft, dass der Sender mit Klang und Vorhören nicht
+  hinter den Takt fällt.
 - Der Regelverstärker misst die Lautheit hinter Equalizer und Mehrband-Kompressor und führt die Verstärkung so, dass
   dort das Ziel erreicht wird. Was diese Stufen an Pegel nehmen, gleicht er mit aus (gemessen: Eingang −6 LUFS,
   Ziel −14 LUFS, Ausgang −14,0 LUFS). Reicht der Regelbereich `sound.agc_range_db` nicht, bleibt der Ausgang darunter. Gemessen mit Rauschen als Quelle: Klang aus 1 %, Klang an 8 %,

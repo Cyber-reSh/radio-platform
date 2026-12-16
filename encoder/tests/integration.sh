@@ -168,6 +168,12 @@ check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
 count="$(dropouts test "$sound_since")"
 [ "$count" -eq 0 ]
 report $? "sendung test beim umstellen des klangs ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+# Kette, Vorhören und Messung dürfen den Takt des Senders nicht überlasten. Rechnet die Kette zu teuer, meldet
+# Liquidsoap „Latency is too high“; die Sendung läuft dann langsamer als Echtzeit, und die Mounts hungern aus.
+# Weitergaben haben hinter ihrem Puffer einen eigenen Takt; der zur absichtlich fehlenden Weitergabe hinkt immer.
+count="$(docker logs --since "$sound_since" "$RUN-test" 2>&1 | grep 'Latency is too high' | grep -vc '\[clock\.[a-z0-9_]*_relay_[0-9]*:')"
+[ "$count" -eq 0 ]
+report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem Takt"
 
 encoder pull pull
 sleep 10

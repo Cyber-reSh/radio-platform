@@ -5,9 +5,10 @@
 {% autoescape false %}
 sound_{{ side }}_input = compress(id="{{ name }}_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_{{ side }}_input_gain()}, main)
 # Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
-# Signal unverändert durch.
-sound_{{ side }}_highpass_filter = filter.iir.eq.high(id="{{ name }}_trittschall", frequency={sound_{{ side }}_highpass_frequency()}, q={0.7071}, sound_{{ side }}_input)
-sound_{{ side }}_highpass = add(id="{{ name }}_trittschall_an", normalize=false, weights=[{sound_{{ side }}_highpass_enabled()}, {1. - sound_{{ side }}_highpass_enabled()}], [sound_{{ side }}_highpass_filter, sound_{{ side }}_input])
+# Signal unverändert durch. Eine Quelle, die zwei Zweige speisen, rechnet Liquidsoap 2.4.7 zweimal; die Schalter
+# wirken deshalb über die Werte der Stufe selbst. Der Trittschallfilter rückt ausgeschaltet auf 1 Hz und lässt alles
+# Hörbare unverändert.
+sound_{{ side }}_highpass = filter.iir.eq.high(id="{{ name }}_trittschall", frequency={1. + sound_{{ side }}_highpass_enabled() * (sound_{{ side }}_highpass_frequency() - 1.)}, q={0.7071}, sound_{{ side }}_input)
 # Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
 # Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
 # gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
@@ -20,12 +21,12 @@ def sound_{{ side }}_agc_update() =
     sound_{{ side }}_agc_gain := 1.
   else
     level = lin_of_dB(sound_{{ side }}_agc_meter.lufs())
-    output = sound_{{ side }}_agc_output()
+    measured = sound_{{ side }}_agc_output()
     target = lin_of_dB(sound_{{ side }}_agc_target())
-    if level >= lin_of_dB(sound_{{ side }}_agc_threshold()) and output > 0. then
-      speed = if output <= target then sound_{{ side }}_agc_up() else sound_{{ side }}_agc_down() end
+    if level >= lin_of_dB(sound_{{ side }}_agc_threshold()) and measured > 0. then
+      speed = if measured <= target then sound_{{ side }}_agc_up() else sound_{{ side }}_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_{{ side }}_agc_gain() + step * (sound_{{ side }}_agc_gain() * target / output - sound_{{ side }}_agc_gain())
+      gain = sound_{{ side }}_agc_gain() + step * (sound_{{ side }}_agc_gain() * target / measured - sound_{{ side }}_agc_gain())
       sound_{{ side }}_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
@@ -61,8 +62,13 @@ sound_{{ side }}_limiter = compress(
 )
 # Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
 # Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
-# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
-sound_{{ side }}_width = add(id="{{ name }}_breite", normalize=false, weights=[{1. + sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}, {0. - sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}], [sound_{{ side }}_limiter, swap(null, sound_{{ side }}_limiter)])
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus. Die Rechnung kostet so viel wie
+# die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
+sound_{{ side }}_width_gain = {sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}
+sound_{{ side }}_width = switch(id="{{ name }}_breite_an", track_sensitive=false, [
+  ({sound_{{ side }}_width_gain() != 0.}, add(id="{{ name }}_breite", normalize=false, weights=[{1. + sound_{{ side }}_width_gain()}, {0. - sound_{{ side }}_width_gain()}], [sound_{{ side }}_limiter, swap(null, sound_{{ side }}_limiter)])),
+  ({true}, sound_{{ side }}_limiter)
+])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
 # der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
 sound_{{ side }}_tracks = source.tracks(sound_{{ side }}_width)
