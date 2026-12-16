@@ -1,0 +1,28 @@
+import type { CustomHost, HostAlias, State, StatusFormat } from '@/types'
+
+export const statusFormatLabels: Record<StatusFormat, string> = {
+  'shoutcast-7': 'Shoutcast-Status (7.html)',
+  currentsong: 'Aktueller Titel (currentsong)',
+  'icecast-json': 'Icecast-Status (status-json.xsl)',
+  'played-html': 'Zuletzt gespielt (played.html)',
+}
+
+export function dnsState(host: CustomHost): State {
+  if (host.dns_ok === null) return 'off'
+  return host.dns_ok ? 'ok' : 'error'
+}
+
+export function dnsLabel(host: CustomHost): string {
+  if (host.dns_ok === null) return 'DNS noch nicht geprüft'
+  return host.dns_ok ? 'DNS zeigt auf die Plattform' : 'DNS zeigt noch nicht auf die Plattform'
+}
+
+/** Schreibweise wie in der API-Meldung: Domain, Port und Pfad, * für „jede Domain“. */
+export function aliasAddress(alias: HostAlias): string {
+  return `${alias.host ?? '*'}${alias.port !== null ? `:${alias.port}` : ''}${alias.path}`
+}
+
+/** Zerlegt Domain oder Adresse in Teile, nach denen umbrochen werden darf: nach „.“, „:“ und „/“. */
+export function breakParts(text: string): string[] {
+  return text.split(/(?<=[.:/])/).filter((part) => part !== '')
+}

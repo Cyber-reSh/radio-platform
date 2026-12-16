@@ -45,6 +45,11 @@ describe('api', () => {
     expect(error.fields).toEqual({ name: 'Bitte gib „Name“ an.' })
   })
 
+  it('nennt die Fehlerkennung nur einmal, wenn der Server sie schon im Text hat', () => {
+    const text = 'Etwas ist auf dem Server schiefgelaufen. Melde dich mit der Fehlerkennung 838f6b74.'
+    expect(errorMessage(new ApiError(500, 'internal_error', text, {}, '838f6b74'))).toBe(text)
+  })
+
   it('hängt die Fehlerkennung an die Meldung', async () => {
     respond(500, JSON.stringify({ error: { code: 'internal_error', message: 'Auf dem Server ist ein Fehler aufgetreten.', error_id: 'ab12cd' } }), 'application/json')
     const error = await api('GET', '/api/stations').catch((e: unknown) => e)

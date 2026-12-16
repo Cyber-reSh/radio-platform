@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Live\Application;
+
+/**
+ * Stand eines Senders aus Icecast, Agent und Ereignissen. `updatedAt` ist die letzte erfolgreiche Abfrage von Icecast.
+ */
+final readonly class LiveSnapshot
+{
+    /**
+     * @param array<string, int> $listeners Hörer je Stream (Vorlage)
+     */
+    public function __construct(
+        public array $listeners,
+        public int $listenersTotal,
+        public int $peakToday,
+        public string $peakDay,
+        public bool $sourceConnected,
+        public ?string $currentTitle,
+        public ?string $detectedFormat,
+        public bool $sourceFormatMismatch,
+        public string $encoderState,
+        public int $encoderRestarts,
+        public ?\DateTimeImmutable $updatedAt,
+    ) {
+    }
+
+    /** @return array<string, mixed> */
+    public function toArray(): array
+    {
+        return [
+            'listeners' => $this->listeners,
+            'listeners_total' => $this->listenersTotal,
+            'peak_today' => $this->peakToday,
+            'peak_day' => $this->peakDay,
+            'source_connected' => $this->sourceConnected,
+            'current_title' => $this->currentTitle,
+            'detected_format' => $this->detectedFormat,
+            'source_format_mismatch' => $this->sourceFormatMismatch,
+            'encoder_state' => $this->encoderState,
+            'encoder_restarts' => $this->encoderRestarts,
+            'updated_at' => $this->updatedAt?->format(\DATE_ATOM),
+        ];
+    }
+
+    /** @param array<string, mixed> $data */
+    public static function fromArray(array $data): self
+    {
+        $listeners = [];
+        foreach ((array) ($data['listeners'] ?? []) as $stream => $count) {
+            $listeners[(string) $stream] = (int) $count;
+        }
+        $updatedAt = isset($data['updated_at']) && \is_string($data['updated_at']) ? new \DateTimeImmutable($data['updated_at']) : null;
+
+        return new self(
+            $listeners,
+            (int) ($data['listeners_total'] ?? 0),
+            (int) ($data['peak_today'] ?? 0),
+            (string) ($data['peak_day'] ?? ''),
+            (bool) ($data['source_connected'] ?? false),
+            isset($data['current_title']) ? (string) $data['current_title'] : null,
+            isset($data['detected_format']) ? (string) $data['detected_format'] : null,
+            (bool) ($data['source_format_mismatch'] ?? false),
+            (string) ($data['encoder_state'] ?? LivePoller::ENCODER_UNKNOWN),
+            (int) ($data['encoder_restarts'] ?? 0),
+            $updatedAt,
+        );
+    }
+}

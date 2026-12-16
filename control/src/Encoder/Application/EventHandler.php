@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Encoder\Application;
+
+use App\Alerts\Application\SourceDownCheck;
+use App\Alerts\Infrastructure\CheckSourceDownMessage;
+use App\Encoder\Domain\SourceEvent;
+use App\Encoder\Domain\TrackPlay;
+use App\Shared\Application\ApiException;
+use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\AuditRecorder;
+use App\Stations\Domain\Station;
+use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
+
+/**
+ * Verarbeitet Meldungen des Encoders: Verbindungen der Quelle, abgelehnte Anmeldungen und Titelwechsel.
+ */
+final readonly class EventHandler
+{
+    /** Höchstzahl gespeicherter Zusatzfelder je Titel und deren Länge. Liquidsoap liefert viele interne Felder mit. */
+    private const EXTRA_MAX_FIELDS = 40;
+    private const VALUE_MAX_LENGTH = 500;
+
+    public function __construct(
+        private EntityManagerInterface $em,
+        private AuditRecorder $audit,
+        private ClockInterface $clock,
+        private MessageBusInterface $bus,
+        private SettingsRegistry $settings,
+        private SourceDownCheck $alerts,
+    ) {
+    }
+
+    /** @param array<mixed> $data Objekt oder Liste von Paaren [Schlüssel, Wert], wie Liquidsoap sie schickt */
+    public function handle(string $stationSlug, string $type, \DateTimeImmutable $at, array $data): void
+    {
+        if (!\in_array($type, SourceEvent::TYPES, true)) {
+            throw ApiException::invalid(sprintf('Die Meldung „%s“ kennt die Steuerung nicht. Erlaubt sind: %s.', $type, implode(', ', SourceEvent::TYPES)));
+        }
+        $station = $this->em->getRepository(Station::class)->findOneBy(['slug' => $stationSlug]);
+        if (!$station instanceof Station) {
+            throw ApiException::notFound(sprintf('Den Sender „%s“ gibt es nicht mehr. Der Encoder holt beim nächsten Abgleich die aktuellen Skripte.', $stationSlug));
+        }
+        $fields = self::fields($data);
+        $this->em->persist(new SourceEvent($station, $type, $at, $type === SourceEvent::CONNECTED ? ['headers' => $fields] : $fields));
+
+        match ($type) {
+            SourceEvent::METADATA => $this->trackChanged($station, $at, $fields),
+            SourceEvent::DISCONNECTED => $this->sourceDisconnected($station, $at),
+            SourceEvent::CONNECTED => $this->sourceConnected($station, $fields),
+            default => null,
+        };
+        $this->em->flush();
+        if ($type === SourceEvent::CONNECTED) {
+            $this->alerts->recovered($station, $at);
+        }
+    }
+
+    /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
+    private function sourceDisconnected(Station $station, \DateTimeImmutable $at): void
+    {
+        $this->openPlay($station)?->end($at);
+        $delay = $this->settings->int('alerts.source_down_after_seconds') * 1000;
+        $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
+    }
+
+    /** @param array<string, string> $fields */
+    private function trackChanged(Station $station, \DateTimeImmutable $at, array $fields): void
+    {
+        $artist = self::clean($fields['artist'] ?? '');
+        $title = self::clean($fields['title'] ?? '');
+        if ($artist !== '' && $title !== '') {
+            $raw = $artist.' - '.$title;
+        } elseif ($title !== '') {
+            $raw = $title;
+            $parts = explode(' - ', $title, 2);
+            [$artist, $title] = \count($parts) === 2 ? [trim($parts[0]), trim($parts[1])] : ['', $title];
+        } else {
+            return;
+        }
+
+        $open = $this->openPlay($station);
+        if ($open !== null && $open->rawTitle() === $raw) {
+            return;
+        }
+        $open?->end($at);
+
+        $extra = [];
+        foreach ($fields as $key => $value) {
+            if ($key === 'artist' || $key === 'title' || \count($extra) >= self::EXTRA_MAX_FIELDS) {
+                continue;
+            }
+            $extra[$key] = self::clean($value);
+        }
+        $this->em->persist(new TrackPlay($station, $at, $raw, $artist !== '' ? $artist : null, $title !== '' ? $title : null, $extra));
+    }
+
+    /** @param array<string, string> $headers */
+    private function sourceConnected(Station $station, array $headers): void
+    {
+        $detected = SourceFormat::fromHeaders($headers);
+        if ($detected === null) {
+            return;
+        }
+        $mismatch = $detected->differsFrom($station->sourceCodec(), $station->sourceBitrate());
+        $wasMismatch = $station->sourceFormatMismatch();
+        $station->recordDetectedFormat($detected->label(), $mismatch);
+        if ($mismatch !== $wasMismatch) {
+            // Das Skript hängt an der Abweichung: Der Zeitstempel zeigt dem Encoder die Änderung an.
+            $station->touch($this->clock->now());
+            $this->audit->record(null, $mismatch ? 'station.source_format_mismatch' : 'station.source_format_matches', 'station', $station->slug(), [
+                'declared' => trim($station->sourceCodec().' '.($station->sourceBitrate() ?? '')),
+                'detected' => $detected->label(),
+            ]);
+        }
+    }
+
+    private function openPlay(Station $station): ?TrackPlay
+    {
+        return $this->em->getRepository(TrackPlay::class)->findOneBy(['station' => $station, 'endedAt' => null], ['startedAt' => 'DESC']);
+    }
+
+    /**
+     * @param array<mixed> $data
+     *
+     * @return array<string, string>
+     */
+    private static function fields(array $data): array
+    {
+        $fields = [];
+        foreach ($data as $key => $value) {
+            if (\is_array($value) && array_is_list($value) && \count($value) === 2 && \is_string($value[0])) {
+                [$key, $value] = $value;
+            }
+            if (!\is_string($key) || !\is_scalar($value)) {
+                continue;
+            }
+            $fields[strtolower($key)] = mb_substr((string) $value, 0, self::VALUE_MAX_LENGTH);
+        }
+
+        return $fields;
+    }
+
+    private static function clean(string $value): string
+    {
+        return trim((string) preg_replace('~[\x00-\x1F\x7F]+~u', ' ', $value));
+    }
+}

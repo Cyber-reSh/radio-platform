@@ -104,3 +104,32 @@
 .rp-rail-user .bc-logout { color: var(--bc-rail-text); }
 /* Technische Pfade in der leisen Zeile brechen an Schrägstrichen, nie mitten im Wort. */
 .bc-row-sub .rp-mono { overflow-wrap: normal; word-break: normal; }
+
+/* Ersatzdatei und Anleitungen auf der Seite „Quelle“. */
+.rp-rule { border: 0; border-top: 1px solid var(--bc-rule); margin: 24px 0; }
+.rp-file { display: flex; gap: 12px; align-items: flex-start; margin: 0; }
+.rp-file svg { flex: none; width: 24px; height: 24px; margin-top: 2px; }
+.rp-upload { cursor: pointer; display: inline-flex; gap: 8px; align-items: center; }
+.rp-upload svg { width: 18px; height: 18px; }
+.rp-upload:focus-within { outline: 3px solid var(--bc-focus); outline-offset: 2px; }
+.rp-guide { border: 1px solid var(--bc-rule); border-radius: 8px; padding: 8px 16px; }
+.rp-guide summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.rp-guide ol { margin: 8px 0 8px 20px; padding: 0; }
+.rp-guide li + li { margin-top: 6px; }
+
+/* Live-Ansicht ----------------------------------------------------------- */
+.rp-live .bc-alert { margin-bottom: 16px; }
+.rp-title { overflow-wrap: anywhere; }
+.rp-inline-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.rp-inline-action .rp-hint { margin: 0; }
+.rp-section-title { margin: 0; }
+.rp-subtitle { margin: 0; font-size: 1rem; }
+.rp-row-actions { white-space: nowrap; text-align: right; }
+.rp-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
+.rp-inline-form > div { flex: 1 1 18rem; }
+.rp-progress { font-weight: 700; color: var(--bc-text-loud); }
+.rp-inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-left: 4px; }
+/* Domains und Adressen in Tabellen: Umbruch nur an den Stellen, die HostText vorgibt. */
+.rp-host { overflow-wrap: normal; word-break: normal; }
+@media (min-width: 640px) { .rp-col-wide { width: 40%; } }
+.rp-facts__note { margin: 4px 0 0; }

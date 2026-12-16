@@ -1,0 +1,134 @@
+# Baut die Abbilder einer Version und legt sie in GHCR ab: control, icecast und balancer öffentlich, encoder privat.
+# Start durch release.yml (workflow_dispatch mit der neuen Version) oder durch ein Tag v*, das jemand mit eigenem Token setzt.
+# Das Encoder-Abbild enthält FDK-AAC und darf nicht öffentlich werden: Vor und nach dem Hochladen prüft der Lauf ohne
+# Anmeldung, ob das Paket abrufbar ist, und bricht dann ab.
+name: Abbilder bauen
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version ohne v, zum Beispiel 0.4.0
+        required: true
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: images-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  version:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version bestimmen und mit VERSION abgleichen
+        id: v
+        env:
+          INPUT: ${{ inputs.version }}
+          REF: ${{ github.ref_name }}
+        run: |
+          version="${INPUT:-${REF#v}}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::„$version“ ist keine Version im Format MAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          file="$(tr -d '[:space:]' < VERSION)"
+          if [ "$file" != "$version" ]; then
+            echo "::error::VERSION enthält $file, gebaut werden soll $version. Starte den Lauf auf dem Tag v$version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  public:
+    needs: version
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: control
+            file: control/docker/Dockerfile
+          - name: icecast
+            file: icecast/Dockerfile
+          - name: balancer
+            file: balancer/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: ${{ matrix.name }} bauen und hochladen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/radio-platform-${{ matrix.name }}:${{ needs.version.outputs.version }}
+            ${{ env.REGISTRY }}/radio-platform-${{ matrix.name }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  encoder:
+    needs: version
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/radio-platform-encoder
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prüfen, dass das Encoder-Paket privat ist (vorher)
+        run: |
+          if docker manifest inspect "$IMAGE:latest" > /dev/null 2>&1; then
+            echo "::error::Das Paket radio-platform-encoder ist ohne Anmeldung abrufbar. Stelle es in GitHub unter Packages auf privat, bevor eine neue Version hochgeladen wird."
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Encoder bauen und hochladen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ needs.version.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+          cache-from: |
+            type=gha,scope=encoder-liquidsoap
+            type=gha,scope=encoder-runtime
+          cache-to: type=gha,scope=encoder-runtime,mode=max
+      - name: Prüfen, dass das Encoder-Paket privat ist (nachher)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker logout ghcr.io
+          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "::error::Das Encoder-Abbild $VERSION ist öffentlich abrufbar. Stelle das Paket radio-platform-encoder sofort in GitHub unter Packages auf privat."
+            exit 1
+          fi
+          echo "Das Encoder-Abbild ist nur mit Anmeldung abrufbar."

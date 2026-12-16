@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Gesamtlauf: control → encoder-agent → Liquidsoap → Icecast → balancer. Legt über die API einen Betreiber und einen
+# Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank
+# und den Neustart nach einer Änderung.
+# Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen).
+set -uo pipefail
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && { pwd -W 2>/dev/null || pwd; })"
+export CONTROL_IMAGE="${CONTROL_IMAGE:-radio-platform-control:test}"
+export ENCODER_IMAGE="${ENCODER_IMAGE:-radio-platform-encoder:test}"
+export ICECAST_IMAGE="${ICECAST_IMAGE:-radio-platform-icecast:test}"
+export BALANCER_IMAGE="${BALANCER_IMAGE:-radio-platform-balancer:test}"
+TOOLS_IMAGE="${TOOLS_IMAGE:-radio-platform-encoder-tools:test}"
+PROJECT="radio-e2e-$$"
+COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/deploy/test/compose.yaml")
+FAILURES=0
+PASSWORD='E2E-Pruefung-mit-langem-Satz'
+
+cleanup() {
+  if [ "$FAILURES" -gt 0 ]; then
+    for service in control worker encoder balancer; do
+      echo "--- Protokoll $service (Ende)"
+      "${COMPOSE[@]}" logs --no-color --tail 40 "$service" 2>&1 | sed 's/^/    /'
+    done
+    echo "--- Protokoll Testquelle (Ende)"
+    docker logs --tail 20 "$PROJECT-source" 2>&1 | sed 's/^/    /'
+  fi
+  [ "${KEEP:-0}" = 1 ] && { echo "Behalten: Compose-Projekt $PROJECT"; return; }
+  docker ps -aq --filter "label=rp-e2e=$PROJECT" | xargs -r docker rm -f >/dev/null 2>&1
+  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
+  # Das Arbeitsvolume legt der Lauf selbst an, außerhalb von Compose.
+  docker volume rm "$PROJECT-work" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
+# Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
+wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
+tools() { docker run --rm --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" "$@"; }
+check() {
+  local out rc
+  out="$(tools python3 /opt/it/checks.py "$@" 2>&1)"; rc=$?
+  if [ $rc -eq 0 ]; then printf '%s\n' "$out" | tail -n 1; else printf '%s\n' "$out"; FAILURES=$((FAILURES + 1)); fi
+}
+api() { # api METHOD PFAD [JSON] → Antwortkörper; Exit 1 bei HTTP-Fehler
+  tools sh -c 'curl -sS --fail-with-body -b /work/cookies -c /work/cookies -H "Content-Type: application/json" -H "Accept: application/json" -X "$1" "http://control:8080$2" ${3:+--data "$3"}' sh "$@"
+}
+sql() { "${COMPOSE[@]}" exec -T postgres psql -U radio -d radio -tAc "$1"; }
+json() { docker run --rm -i "$TOOLS_IMAGE" python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1"; }
+
+if [ "${BUILD:-1}" = 1 ]; then
+  docker build -q -f "$ROOT/control/docker/Dockerfile" -t "$CONTROL_IMAGE" "$ROOT" >/dev/null || die "control-Abbild ließ sich nicht bauen"
+  docker build -q -f "$ROOT/encoder/Dockerfile" -t "$ENCODER_IMAGE" "$ROOT" >/dev/null || die "Encoder-Abbild ließ sich nicht bauen"
+  docker build -q -f "$ROOT/icecast/Dockerfile" -t "$ICECAST_IMAGE" "$ROOT" >/dev/null || die "Icecast-Abbild ließ sich nicht bauen"
+  docker build -q -f "$ROOT/balancer/Dockerfile" -t "$BALANCER_IMAGE" "$ROOT" >/dev/null || die "balancer-Abbild ließ sich nicht bauen"
+  docker build -q -f "$ROOT/encoder/tests/tools.Dockerfile" -t "$TOOLS_IMAGE" "$ROOT" >/dev/null || die "Hilfsabbild ließ sich nicht bauen"
+fi
+
+# Gewartet wird auf die Dienste, die dauerhaft laufen; migrate endet nach der Migration von selbst.
+out="$("${COMPOSE[@]}" up -d --wait --wait-timeout 180 control worker encoder icecast balancer 2>&1)"
+report $? "stack startet (control, worker, encoder, icecast, balancer)" "$out"
+docker volume create --label "rp-e2e=$PROJECT" "$PROJECT-work" >/dev/null
+
+tools sh -c 'ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=40:c=pink:a=0.2:seed=7" -f lavfi -i "sine=frequency=440:duration=40" \
+  -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -c:a libmp3lame -b:a 128k /work/source-128k.mp3'
+
+code="$("${COMPOSE[@]}" exec -T control php bin/console app:setup-code | tr -d '\r\n')"
+api POST /api/setup "{\"code\":\"$code\",\"name\":\"E2E Betrieb\",\"email\":\"betrieb@example.org\",\"password\":\"$PASSWORD\"}" >/dev/null
+report $? "ersteinrichtung mit einrichtungscode"
+api POST /api/stations '{"slug":"e2e","name":"E2E-Sender"}' >/dev/null
+report $? "sender angelegt"
+api PATCH /api/stations/e2e '{"source_codec":"mp3","source_bitrate":128}' >/dev/null
+report $? "quelle als mp3 128 kbps eingetragen"
+connection="$(api GET /api/stations/e2e/connection)"
+port="$(printf '%s' "$connection" | json 'd["port"]')"
+source_password="$(printf '%s' "$connection" | json 'd["password"]')"
+[ -n "$port" ] && [ -n "$source_password" ]
+report $? "zugangsdaten der quelle (port $port)"
+
+wait_status() { # wait_status AUSDRUCK SEKUNDEN
+  tools python3 - "$1" "$2" <<'PY'
+import json, sys, time, urllib.request
+expr, limit = sys.argv[1], int(sys.argv[2])
+deadline = time.time() + limit
+last = None
+while time.time() < deadline:
+    try:
+        last = json.load(urllib.request.urlopen("http://encoder:9100/status", timeout=5))
+        if eval(expr, {"s": {x["station"]: x for x in last}}):
+            sys.exit(0)
+    except Exception as err:
+        last = str(err)
+    time.sleep(1)
+print(last)
+sys.exit(1)
+PY
+}
+out="$(wait_status 's.get("e2e", {}).get("state") == "running"' 30)"
+report $? "agent startet liquidsoap für e2e" "$out"
+
+# Die Quelle verbindet sich wie ein Sendeprogramm immer wieder neu: Der Agent meldet „läuft“, sobald der Prozess
+# gestartet ist, der Harbor lauscht erst etwas später, und jeder Neustart von Liquidsoap trennt die Quelle.
+docker run -d --name "$PROJECT-source" --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" \
+  "$TOOLS_IMAGE" sh -c 'while :; do
+    ffmpeg -nostdin -loglevel warning -re -stream_loop -1 -i /work/source-128k.mp3 -c copy -content_type audio/mpeg \
+      -legacy_icecast 1 -f mp3 "icecast://source:$1@encoder:$2/live"
+    echo "Testquelle: Verbindung beendet, neuer Versuch"; sleep 1
+  done' source "$source_password" "$port" >/dev/null
+set_title() { tools curl -sf -o /dev/null "http://source:$source_password@encoder:$port/admin/metadata?mode=updinfo&mount=/live&song=Gesamtlauf%20-%20Erster%20Titel"; }
+wait_for 30 set_title
+report $? "titel gesetzt"
+
+check mount http://icecast:8000/e2e/aac-low aac HE-AACv2 48
+check mount http://icecast:8000/e2e/aac-high aac LC 128
+check mount http://icecast:8000/e2e/mp3 mp3 - 128
+check passthrough http://icecast:8000/e2e/mp3 /work/source-128k.mp3
+
+[ "$(sql "select count(*) from source_events where type='source_connected'")" -ge 1 ]
+report $? "datenbank: source_connected gespeichert"
+sleep 2
+[ "$(sql "select count(*) from track_plays where title='Erster Titel' and artist='Gesamtlauf'")" -ge 1 ]
+report $? "datenbank: titel gespeichert"
+
+# Verteiler: Weiterleitung mit Abfrage, Wiedergabeliste, deutscher 404, Durchleitung.
+STREAM_HOST='stream.radio.test'
+out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $STREAM_HOST" 'http://balancer:8080/e2e/mp3?src=web')"
+[ "$out" = '302 https://origin.radio.test/e2e/mp3?src=web' ]
+report $? "balancer leitet /e2e/mp3 mit ?src= weiter" "$out"
+out="$(tools curl -s -H "Host: $STREAM_HOST" http://balancer:8080/e2e/aac-high.m3u)"
+printf '%s' "$out" | grep -q '^https://stream.radio.test/e2e/aac-high$'
+report $? "balancer liefert die wiedergabeliste" "$out"
+out="$(tools curl -s -w ' %{http_code}' -H "Host: $STREAM_HOST" http://balancer:8080/gibtsnicht/mp3)"
+case "$out" in "Diesen Stream gibt es nicht."*" 404") true ;; *) false ;; esac
+report $? "balancer antwortet bei unbekannten adressen mit deutschem text" "$out"
+api PATCH /api/stations/e2e/streams/mp3 '{"delivery_mode":"proxy"}' >/dev/null
+report $? "mp3-stream auf durchleitung gestellt"
+sleep 4
+tools sh -c "curl -s --max-time 5 -H 'Host: $STREAM_HOST' http://balancer:8080/e2e/mp3 -o /work/proxy.mp3; ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 /work/proxy.mp3" | grep -qx mp3
+report $? "balancer leitet den mp3-stream durch"
+
+# Live-Daten über den Worker und Statusseiten im alten Format.
+api PATCH /api/settings/live.poll_interval_seconds '{"value":2}' >/dev/null
+report $? "abfrage der live-daten auf 2 sekunden gestellt"
+live=""
+for _ in $(seq 1 20); do
+  live="$(api GET /api/stations/e2e/live)"
+  printf '%s' "$live" | json 'd["live"] is not None and d["live"]["source_connected"] and d["live"]["current_title"] == "Gesamtlauf - Erster Titel" and d["live"]["encoder_state"] == "running"' | grep -qx True && break
+  sleep 1
+done
+printf '%s' "$live" | json 'd["live"]["source_connected"] and d["live"]["encoder_state"] == "running"' | grep -qx True
+report $? "live-daten: quelle verbunden, encoder läuft, titel bekannt" "$live"
+out="$(tools curl -s http://control:8080/status/e2e/currentsong)"
+[ "$out" = 'Gesamtlauf - Erster Titel' ]
+report $? "statusseite currentsong" "$out"
+out="$(tools curl -s http://control:8080/status/e2e/shoutcast-7)"
+printf '%s' "$out" | grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$'
+report $? "statusseite 7.html" "$out"
+
+# Altadressen: alter Shoutcast-Port 8040 mit Pfad / spielt den Stream, die Statusseite gibt es dort automatisch.
+api POST /api/stations/e2e/aliases '{"port":8040,"path":"/","target_kind":"stream","stream":"mp3"}' >/dev/null
+report $? "altadresse :8040/ angelegt"
+sleep 4
+tools sh -c "curl -s --max-time 5 'http://balancer:8040/;' -o /work/legacy.mp3; ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 /work/legacy.mp3" | grep -qx mp3
+report $? "alte shoutcast-adresse :8040/; spielt mp3"
+out="$(tools curl -s http://balancer:8040/7.html)"
+printf '%s' "$out" | grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$'
+report $? "statusseite 7.html über den alten port" "$out"
+out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
+[ "$out" = '{"http":{"routers":{}}}' ]
+report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
+
+api PATCH /api/stations/e2e '{"source_bitrate":96}' >/dev/null
+out="$(wait_status 's.get("e2e", {}).get("restarts", 0) >= 1 and s["e2e"]["state"] == "running"' 30)"
+report $? "änderung der quelle startet liquidsoap neu" "$out"
+
+if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

@@ -1,0 +1,172 @@
+{% autoescape false %}
+# Liquidsoap-Skript für den Sender {{ slug }}.
+# Die Steuerung (control) erzeugt es; Änderungen von Hand gehen beim nächsten Abgleich verloren.
+# Geheimnisse der Plattform kommen aus der Umgebung des Encoders.
+
+settings.log.stdout := true
+settings.log.file := false
+settings.log.level := 3
+settings.harbor.bind_addrs := ["0.0.0.0"]
+
+station_slug = {{ slug|liq }}
+events_url = environment.get("CONTROL_EVENTS_URL")
+events_token = environment.get("CONTROL_TOKEN")
+icecast_host = environment.get(default="icecast", "ICECAST_HOST")
+icecast_port = int_of_string(default=8000, environment.get(default="8000", "ICECAST_PORT"))
+icecast_password = environment.get("ICECAST_SOURCE_PASSWORD")
+fallback_dir = environment.get(default="/fallback", "ENCODER_FALLBACK_DIR")
+
+# Meldungen an die Steuerung laufen in einem eigenen Thread. Der Stream wartet nie auf die Antwort.
+def send_event(kind, data) =
+  if events_url != "" then
+    body = json.stringify(compact=true, {station=station_slug, type=kind, at=time(), data=data})
+    def post() =
+      try
+        response = http.post(
+          events_url,
+          headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
+          timeout={{ events_timeout|liq_float }},
+          data=body
+        )
+        if response.status_code != 204 then
+          log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} mit Status #{response.status_code} abgelehnt.")
+        end
+      catch err do
+        log.important(label="steuerung", "Die Steuerung ist nicht erreichbar, Meldung #{kind} verworfen: #{err.message}")
+      end
+    end
+    thread.run(fast=false, post)
+  end
+end
+
+{% if mode == 'pull' %}
+# Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
+live = input.http(id="quelle", {{ pull_url|liq }})
+{% else %}
+# Quelle: Das Sendeprogramm verbindet sich auf Port {{ harbor_port }}{% if icy %} (Shoutcast v1 auf Port {{ harbor_port + 1 }}){% endif %}, Mount /live.
+def source_auth(login) =
+  accepted = login.password == {{ source_password|liq }}{% if not icy %} and login.user == "source"{% endif %}
+
+  if not accepted then
+    send_event("source_rejected", [("user", login.user), ("address", login.address)])
+  end
+  accepted
+end
+
+def source_connected(headers) =
+  log.important(label="quelle", "Das Sendeprogramm ist verbunden.")
+  send_event("source_connected", headers)
+end
+
+def source_disconnected() =
+  log.important(label="quelle", "Das Sendeprogramm hat die Verbindung beendet.")
+  send_event("source_disconnected", [])
+end
+
+# Shoutcast-Quellen melden sich ohne Mountpoint an; Liquidsoap führt sie unter "/".
+live = input.harbor(
+  {{ icy ? '"/"' : '"live"' }},
+  id="quelle",
+  port={{ harbor_port }},
+  auth=source_auth,
+  icy={{ icy|liq_bool }},
+  icy_metadata_charset={{ icy_charset|liq }},
+  metadata_charset={{ metadata_charset|liq }},
+  timeout={{ source_timeout|liq_float }},
+  on_connect=source_connected,
+  on_disconnect=source_disconnected
+)
+{% endif %}
+
+# Ein kaputtes Paket der Quelle (etwa ein ID3-Kopf mitten im MP3) wirft im Decoder einen Fehler. Ohne eigenen Takt
+# endet Liquidsoap dann mit einem Absturz. Mit dem Takt fängt Liquidsoap den Fehler zwar ab, hängt den Decoder aber
+# vom Takt ab: Danach leert er den Puffer der Quelle jedes Mal sofort, und die Sendung kommt nie sauber zurück.
+# Deshalb meldet der Handler den Fehler und beendet den Prozess mit EX_TEMPFAIL (75). Der encoder-agent startet ihn
+# neu, das Sendeprogramm verbindet sich wieder, und bis dahin läuft die Ersatzquelle.
+def stream_error(err) =
+  log.severe(label="takt", "Fehler im Datenstrom der Quelle (" ^ error.kind(err) ^ ": " ^ error.message(err) ^ "). Der Encoder startet neu, damit die Sendung sauber weiterläuft.")
+  shutdown(code=75)
+end
+clock.assign_new(id={{ (slug ~ '-takt')|liq }}, on_error=stream_error, [live])
+
+live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
+
+{% if passthrough %}
+# Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
+decoded = ffmpeg.decode.audio(live)
+{% else %}
+decoded = live
+{% endif %}
+
+# Sendet die Quelle nur Stille, gilt sie nach {{ silence_after }} Sekunden als ausgefallen.
+program = blank.strip(id="programm", max_blank={{ silence_after|liq_float }}, decoded)
+
+# Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/{{ slug }}, sonst Stille. Neue Dateien zählen ohne Neustart.
+def make_fallback(suffix) =
+  fallback_file = playlist(id="ersatzdatei" ^ suffix, mode="normal", reload_mode="seconds", reload={{ fallback_reload }}, fallback_dir ^ "/" ^ station_slug)
+  fallback(id="ersatz" ^ suffix, track_sensitive=false, [fallback_file, blank(id="stille" ^ suffix)])
+end
+main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")])
+
+{% if passthrough %}
+# Für den durchgereichten Zweig wird der Ersatz in Format und Bitrate der Quelle kodiert. Er bekommt eine eigene
+# Instanz, weil der Encoder einen eigenen Takt führt und eine Quelle nur zu einem Takt gehören kann.
+fallback_encoded = ffmpeg.encode.audio(
+  %ffmpeg(%audio(codec="libmp3lame", b="{{ passthrough.bitrate }}k", ar={{ passthrough.samplerate }}, ac=2)),
+  make_fallback("-durchleitung")
+)
+passthrough = switch(id="durchleitung", track_sensitive=false, [({program.is_ready()}, live), ({true}, fallback_encoded)])
+{% endif %}
+
+{% for output in outputs %}
+# Stream {{ output.mount }}: {{ output.description }}{% if output.passthrough %}, unverändert durchgereicht{% endif %}.
+output.icecast(
+  {{ output.encoder }},
+  id={{ output.id|liq }},
+  host=icecast_host,
+  port=icecast_port,
+  password=icecast_password,
+  mount={{ output.mount|liq }},
+  name={{ output.name|liq }},
+  description={{ output.description|liq }},
+  format={{ output.content_type|liq }},
+  send_icy_metadata=true,
+  {{ output.passthrough ? 'passthrough' : 'main' }}
+)
+
+{% endfor %}
+{% for relay in relays %}
+# Weitergabe an {{ relay.protocol == 'shoutcast' ? 'Shoutcast' : 'Icecast' }} {{ relay.host }}:{{ relay.port }}. Der Puffer gibt ihr
+# einen eigenen Takt: Ein Ziel, das nicht antwortet, hält so die Streams des Senders nicht an.
+relay_source_{{ loop.index }} = buffer(id={{ (relay.id ~ '-puffer')|liq }}, {{ relay.passthrough ? 'passthrough' : 'main' }})
+{% if relay.protocol == 'shoutcast' %}
+output.shoutcast(
+  {{ relay.encoder }},
+  id={{ relay.id|liq }},
+  host={{ relay.host|liq }},
+  port={{ relay.port }},
+  password={{ relay.password|liq }},
+  name={{ relay.name|liq }},
+  format={{ relay.content_type|liq }},
+  fallible=true,
+  relay_source_{{ loop.index }}
+)
+{% else %}
+output.icecast(
+  {{ relay.encoder }},
+  id={{ relay.id|liq }},
+  host={{ relay.host|liq }},
+  port={{ relay.port }},
+  user={{ relay.user|liq }},
+  password={{ relay.password|liq }},
+  mount={{ relay.mount|liq }},
+  name={{ relay.name|liq }},
+  format={{ relay.content_type|liq }},
+  send_icy_metadata=true,
+  fallible=true,
+  relay_source_{{ loop.index }}
+)
+{% endif %}
+
+{% endfor %}
+{% endautoescape %}

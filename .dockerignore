@@ -1,0 +1,7 @@
+.git
+**/node_modules
+**/target
+control/vendor
+control/var
+control/public/app
+encoder/tests/work

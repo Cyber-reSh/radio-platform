@@ -23,6 +23,20 @@ jobs:
       - name: Versionsrechnung prüfen
         run: bash tests/next-version.sh
 
+  deploy:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: deploy.sh mit Attrappe prüfen
+        run: bash deploy/origin/tests/deploy.test.sh
+      - name: Compose-Datei mit der Vorlage prüfen
+        working-directory: deploy/origin
+        run: |
+          sed -e 's/<domain>/radio.example/g' -e 's/<[a-z0-9-]*>/x/g' -e "s|^DEPLOY_STATE_DIR=.*|DEPLOY_STATE_DIR=$RUNNER_TEMP/state|" .env.example > "$RUNNER_TEMP/.env"
+          DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
+          RADIO_VERSION=0.0.0 docker compose --project-directory . --env-file "$RUNNER_TEMP/.env" -f compose.yaml -f "$RUNNER_TEMP/ports.yaml" config --quiet
+
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
@@ -46,6 +60,8 @@ jobs:
         working-directory: control
     steps:
       - uses: actions/checkout@v4
+      - name: ffmpeg für die Ersatzdateien installieren
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -91,3 +107,132 @@ jobs:
         run: npm test
       - name: Bauen
         run: npx vite build
+
+  rust:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services
+      - name: Formatierung
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+
+  encoder:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Das Abbild mit FDK-AAC bleibt in dieser CI; es wird hier weder veröffentlicht noch hochgeladen.
+      - name: Encoder-Abbild bauen (Liquidsoap mit FDK-AAC)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/Dockerfile
+          target: liquidsoap-runtime
+          tags: radio-platform-encoder:liquidsoap
+          load: true
+          cache-from: type=gha,scope=encoder-liquidsoap
+          cache-to: type=gha,scope=encoder-liquidsoap,mode=max
+      - name: Icecast-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: icecast/Dockerfile
+          tags: radio-platform-icecast:test
+          load: true
+          cache-from: type=gha,scope=icecast
+          cache-to: type=gha,scope=icecast,mode=max
+      - name: Hilfsabbild für die Prüfung bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/tests/tools.Dockerfile
+          tags: radio-platform-encoder-tools:test
+          load: true
+          cache-from: type=gha,scope=encoder-tools
+          cache-to: type=gha,scope=encoder-tools,mode=max
+      - name: Prüfung im Lauf
+        run: bash encoder/tests/integration.sh
+        env:
+          BUILD: '0'
+          IT_LOG_DIR: ${{ runner.temp }}/encoder-logs
+      # Scheitert eine Prüfung, liegen die vollständigen Protokolle der Encoder als Anhang am Lauf.
+      - name: Protokolle der Encoder sichern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encoder-logs
+          path: ${{ runner.temp }}/encoder-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Gesamtlauf aller Dienste: control, Worker, encoder-agent mit Liquidsoap, Icecast und balancer.
+  e2e:
+    needs: [encoder]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: control-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: control/docker/Dockerfile
+          tags: radio-platform-control:test
+          load: true
+          cache-from: type=gha,scope=control
+          cache-to: type=gha,scope=control,mode=max
+      - name: Encoder-Abbild mit Agent bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/Dockerfile
+          tags: radio-platform-encoder:test
+          load: true
+          cache-from: |
+            type=gha,scope=encoder-liquidsoap
+            type=gha,scope=encoder-runtime
+          cache-to: type=gha,scope=encoder-runtime,mode=max
+      - name: Icecast-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: icecast/Dockerfile
+          tags: radio-platform-icecast:test
+          load: true
+          cache-from: type=gha,scope=icecast
+      - name: balancer-Abbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: balancer/Dockerfile
+          tags: radio-platform-balancer:test
+          load: true
+          cache-from: type=gha,scope=balancer
+          cache-to: type=gha,scope=balancer,mode=max
+      - name: Hilfsabbild bauen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: encoder/tests/tools.Dockerfile
+          tags: radio-platform-encoder-tools:test
+          load: true
+          cache-from: type=gha,scope=encoder-tools
+      - name: Gesamtlauf
+        run: bash tests/e2e/streams.sh
+        env:
+          BUILD: '0'

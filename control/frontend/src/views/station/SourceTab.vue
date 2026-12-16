@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import CopyField from '@/components/CopyField.vue'
+import FallbackCard from './FallbackCard.vue'
+import SourceGuide from './SourceGuide.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
@@ -118,7 +120,11 @@ onMounted(loadConnection)
           </dd>
         </dl>
         <p v-else-if="!connectionError" class="rp-loading">Lade Zugangsdaten …</p>
+        <SourceGuide v-if="connection" :connection="connection" />
       </div>
     </div>
+
+    <hr class="rp-rule" />
+    <FallbackCard :station="station" :manage="manage" @changed="emit('changed')" />
   </div>
 </template>

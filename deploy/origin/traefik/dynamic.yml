@@ -1,0 +1,83 @@
+# Feste Router der Plattform. Traefik setzt die Namen aus seiner Umgebung ein (Go-Vorlage, Funktion env).
+# Eigene Domains der Sender kommen über den HTTP-Provider aus control (/api/internal/traefik).
+# Alle Namen unter PLATFORM_DOMAIN teilen ein Wildcard-Zertifikat aus dem Resolver „wildcard“ (DNS-01).
+http:
+  routers:
+    # Oberfläche und API. Interne Pfade bleiben im Docker-Netz.
+    app:
+      rule: Host(`{{ env "APP_HOST" }}`) && !PathPrefix(`/api/internal`)
+      entryPoints: [websecure]
+      service: control
+      middlewares: [secure-headers]
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    app-http:
+      rule: Host(`{{ env "APP_HOST" }}`)
+      entryPoints: [web]
+      service: control
+      middlewares: [to-https]
+
+    # Hörer-Adressen: HTTPS mit Wildcard; HTTP bleibt für alte Player und Empfänger offen.
+    stream:
+      rule: Host(`{{ env "PLATFORM_HOST" }}`)
+      entryPoints: [websecure]
+      service: balancer
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    stream-http:
+      rule: Host(`{{ env "PLATFORM_HOST" }}`)
+      entryPoints: [web]
+      service: balancer
+
+    # Origin-Icecast für Weiterleitungen des Verteilers.
+    origin:
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
+      entryPoints: [websecure]
+      service: icecast
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    origin-http:
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
+      entryPoints: [web]
+      service: icecast
+
+  middlewares:
+    to-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+    secure-headers:
+      headers:
+        stsSeconds: {{ env "TRAEFIK_HSTS_SECONDS" }}
+        stsIncludeSubdomains: false
+        contentTypeNosniff: true
+        referrerPolicy: same-origin
+        frameDeny: true
+
+  services:
+    control:
+      loadBalancer:
+        servers:
+          - url: http://control:8080
+    balancer:
+      loadBalancer:
+        # Lange Hörverbindungen: Traefik puffert nicht und hält die Verbindung offen.
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: http://balancer:8080
+    icecast:
+      loadBalancer:
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: http://icecast:8000

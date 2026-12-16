@@ -18,9 +18,27 @@ Aktuelle Version: 0.1.0
 
 Entwurf: [docs/superpowers/specs/2026-12-16-radio-platform-design.md](docs/superpowers/specs/2026-12-16-radio-platform-design.md)
 
-## Ersteinrichtung
+## Ersteinrichtung und Betrieb
 
-Wird mit dem Ausrollen beschrieben (Plan Phase 1a, Aufgabe 15).
+Solange es kein Admin-Konto gibt, führt jede Adresse der Oberfläche auf die Ersteinrichtung. Sie verlangt einen
+Einrichtungscode, den nur der Betreiber sieht: auf dem Server mit `./deploy.sh setup-code`, lokal mit
+`php bin/console app:setup-code` im Ordner `control/`. Health-, API- und Statuspfade bleiben dabei erreichbar.
+
+Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README.md](deploy/origin/README.md).
+
+## Prüfen
+
+| Was | Befehl | Ort |
+|---|---|---|
+| Tests der Steuerung gegen PostgreSQL 17 | `php bin/phpunit` | `control/` |
+| Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
+| Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
+| Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
+| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzdatei, Störungen | `bash encoder/tests/integration.sh` | Wurzel |
+| Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer | `bash tests/e2e/streams.sh` | Wurzel |
+
+Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.
+Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e2e`).
 
 ## Version und Tag
 

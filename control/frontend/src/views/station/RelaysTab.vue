@@ -1,0 +1,138 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { Trash2 } from '@lucide/vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import SwitchField from '@/components/SwitchField.vue'
+import { api, errorMessage } from '@/api'
+import { useForm } from '@/lib/useForm'
+import type { RelayOutput, StationDetail, StationStream } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const relays = ref<RelayOutput[]>([])
+const streams = ref<StationStream[]>([])
+const loadError = ref<string | null>(null)
+const message = ref<string | null>(null)
+const empty = () => ({ stream: '', protocol: 'icecast' as 'icecast' | 'shoutcast', host: '', port: 8000, mount: '/live', username: 'source', password: '', label: '' })
+const form = ref(empty())
+const { busy, error, fields, run } = useForm()
+
+async function load(): Promise<void> {
+  try {
+    const [r, s] = await Promise.all([
+      api<{ relays: RelayOutput[] }>('GET', `/api/stations/${props.station.slug}/relays`),
+      api<{ streams: StationStream[] }>('GET', `/api/stations/${props.station.slug}/streams`),
+    ])
+    relays.value = r.relays
+    streams.value = s.streams
+    if (form.value.stream === '' && s.streams[0]) form.value.stream = s.streams[0].template
+  } catch (e) {
+    loadError.value = errorMessage(e)
+  }
+}
+
+function streamName(slug: string): string {
+  return streams.value.find((s) => s.template === slug)?.name ?? slug
+}
+
+async function create(): Promise<void> {
+  message.value = null
+  const body = { ...form.value, mount: form.value.protocol === 'icecast' ? form.value.mount : null, username: form.value.protocol === 'icecast' ? form.value.username : null }
+  const result = await run(() => api<RelayOutput>('POST', `/api/stations/${props.station.slug}/relays`, body))
+  if (!result) return
+  message.value = `Die Weitergabe an ${result.host}:${result.port} ist angelegt. Der Encoder startet sie beim nächsten Abgleich.`
+  form.value = { ...empty(), stream: form.value.stream }
+  await load()
+}
+
+async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
+  const result = await run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
+  if (result) Object.assign(relay, result)
+}
+
+async function remove(relay: RelayOutput): Promise<void> {
+  if (!window.confirm(`Weitergabe an ${relay.host}:${relay.port} entfernen?`)) return
+  const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
+  if (!result) return
+  message.value = result.message
+  await load()
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="bc-panel__body rp-stack">
+    <p class="rp-hint">Die Plattform kann einen Stream zusätzlich an fremde Server schicken, etwa an einen bestehenden Shoutcast-Server eines Partners.</p>
+    <ErrorAlert :message="loadError ?? error" />
+    <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
+
+    <table v-if="relays.length" class="bc-table">
+      <thead>
+        <tr><th>Ziel</th><th class="bc-hide-narrow">Stream</th><th class="bc-hide-narrow">Protokoll</th><th>Aktiv</th><th><span class="bc-sr">Aktionen</span></th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="relay in relays" :key="relay.id">
+          <td>
+            <span class="bc-row-title">{{ relay.label ?? relay.host }}</span>
+            <span class="bc-row-sub"><span class="rp-mono">{{ relay.host }}:{{ relay.port }}{{ relay.mount ?? '' }}</span><span class="bc-only-narrow"> · {{ streamName(relay.stream) }} · {{ relay.protocol === 'shoutcast' ? 'Shoutcast' : 'Icecast' }}</span></span>
+          </td>
+          <td class="bc-hide-narrow">{{ streamName(relay.stream) }}</td>
+          <td class="bc-hide-narrow">{{ relay.protocol === 'shoutcast' ? 'Shoutcast' : 'Icecast' }}</td>
+          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || busy" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
+          <td>
+            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="busy" @click="remove(relay)">
+              <Trash2 aria-hidden="true" /><span class="bc-sr">Weitergabe an {{ relay.host }} entfernen</span>
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else-if="!loadError" class="rp-hint">Noch keine Weitergabe eingerichtet.</p>
+
+    <form v-if="manage" class="rp-stack" @submit.prevent="create">
+      <h3 style="margin: 0">Neue Weitergabe</h3>
+      <div class="rp-grid-2">
+        <div>
+          <label for="relay-stream">Stream</label>
+          <select id="relay-stream" v-model="form.stream" class="bc-select" :aria-invalid="!!fields.stream">
+            <option v-for="s in streams" :key="s.template" :value="s.template">{{ s.name }}</option>
+          </select>
+        </div>
+        <div>
+          <label for="relay-protocol">Protokoll des Zielservers</label>
+          <select id="relay-protocol" v-model="form.protocol" class="bc-select">
+            <option value="icecast">Icecast</option>
+            <option value="shoutcast">Shoutcast v1</option>
+          </select>
+        </div>
+        <div>
+          <label for="relay-host">Server</label>
+          <input id="relay-host" v-model="form.host" class="bc-input rp-mono" required placeholder="stream.example.org" :aria-invalid="!!fields.host" />
+        </div>
+        <div>
+          <label for="relay-port">Port</label>
+          <input id="relay-port" v-model.number="form.port" class="bc-input" type="number" min="1" max="65535" required :aria-invalid="!!fields.port" />
+        </div>
+        <template v-if="form.protocol === 'icecast'">
+          <div>
+            <label for="relay-mount">Mount</label>
+            <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" />
+          </div>
+          <div>
+            <label for="relay-user">Benutzer</label>
+            <input id="relay-user" v-model="form.username" class="bc-input rp-mono" />
+          </div>
+        </template>
+        <div>
+          <label for="relay-password">Passwort des Zielservers</label>
+          <input id="relay-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" />
+        </div>
+        <div>
+          <label for="relay-label">Bezeichnung (optional)</label>
+          <input id="relay-label" v-model="form.label" class="bc-input" maxlength="120" placeholder="z. B. Partnersender" />
+        </div>
+      </div>
+      <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Weitergabe anlegen</button></div>
+    </form>
+  </div>
+</template>

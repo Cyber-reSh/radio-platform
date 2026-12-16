@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Betrieb des Origin-Servers.
+#   deploy.sh status               Versionen, Dienste, letzte Sicherungen
+#   deploy.sh backup               Datenbank sichern und die Sicherung prüfen
+#   deploy.sh deploy <version>     Sichern, Abbilder holen, migrieren, starten, Gesundheit prüfen
+#   deploy.sh rollback             Vorige Version starten (Datenbank bleibt, wie sie ist)
+#   deploy.sh restore <datei> --yes  Datenbank aus einer Sicherung zurückholen (vorher wird der jetzige Stand gesichert)
+#   deploy.sh render               compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
+#   deploy.sh setup-code           Einrichtungscode für das erste Admin-Konto anzeigen
+# Einstellungen stehen in .env (Vorlage .env.example), Abschnitt „deploy.sh“.
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${DEPLOY_ENV_FILE:-$DIR/.env}"
+PORTS_FILE="${DEPLOY_PORTS_FILE:-$DIR/compose.ports.yaml}"
+REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer)
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
+
+[ -f "$ENV_FILE" ] || fail "Die Datei $ENV_FILE fehlt. Lege sie als Kopie von .env.example an und trage die Werte ein."
+
+# Liest einen Wert aus .env, ohne die Datei auszuführen.
+env_get() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  printf '%s' "${line#*=}"
+}
+setting() { local value="${!1:-$(env_get "$1")}"; printf '%s' "${value:-$2}"; }
+
+STATE_DIR="$(setting DEPLOY_STATE_DIR /srv/radio-platform)"
+BACKUP_DIR="$STATE_DIR/backup"
+HEALTH_TIMEOUT="$(setting DEPLOY_HEALTH_TIMEOUT 180)"
+AUTO_ROLLBACK="$(setting DEPLOY_AUTO_ROLLBACK 1)"
+BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
+DB_USER="$(setting POSTGRES_USER radio)"
+DB_NAME="$(setting POSTGRES_DB radio)"
+HEALTH_POLL="$(setting DEPLOY_HEALTH_POLL_SECONDS 3)"
+
+[[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$HEALTH_TIMEOUT" -ge 10 ] && [ "$HEALTH_TIMEOUT" -le 3600 ] \
+  || fail "DEPLOY_HEALTH_TIMEOUT muss eine Zahl von 10 bis 3600 sein (Sekunden), ist aber „$HEALTH_TIMEOUT“."
+[[ "$AUTO_ROLLBACK" =~ ^[01]$ ]] || fail "DEPLOY_AUTO_ROLLBACK muss 0 oder 1 sein, ist aber „$AUTO_ROLLBACK“."
+[[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || fail "BACKUP_KEEP muss eine Zahl sein (0 behält alle Sicherungen), ist aber „$BACKUP_KEEP“."
+
+mkdir -p "$BACKUP_DIR"
+current_version() { cat "$STATE_DIR/current-version" 2>/dev/null || true; }
+previous_version() { cat "$STATE_DIR/previous-version" 2>/dev/null || true; }
+
+compose() {
+  local version="$1"; shift
+  RADIO_VERSION="$version" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
+    -f "$DIR/compose.yaml" -f "$PORTS_FILE" "$@"
+}
+
+# Altports aus LEGACY_LISTENER_PORTS: Der Verteiler lauscht zusätzlich auf ihnen, Docker gibt sie frei.
+render() {
+  local raw ports=() listen="0.0.0.0:8080" range start end port
+  raw="$(setting LEGACY_LISTENER_PORTS "")"
+  range="$(setting ENCODER_PORT_RANGE 8100-8299)"
+  start="${range%-*}"; end="${range#*-}"
+  IFS=',' read -r -a items <<< "${raw// /}"
+  for port in "${items[@]}"; do
+    [ -z "$port" ] && continue
+    [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
+      || fail "LEGACY_LISTENER_PORTS enthält „$port“. Erlaubt sind Portnummern von 1 bis 65535, durch Komma getrennt."
+    case "$port" in 80|443|8080) fail "Port $port in LEGACY_LISTENER_PORTS ist schon belegt (Traefik oder Verteiler). Nimm ihn aus der Liste." ;; esac
+    if [ "$port" -ge "$start" ] && [ "$port" -le "$end" ]; then
+      fail "Port $port aus LEGACY_LISTENER_PORTS liegt im Bereich der Sendeprogramme ($range). Ändere einen der beiden Werte."
+    fi
+    ports+=("$port"); listen="$listen,0.0.0.0:$port"
+  done
+  {
+    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS. Änderungen gehören in .env."
+    if [ "${#ports[@]}" -eq 0 ]; then
+      say "services: {}"
+    else
+      say "services:"
+      say "  balancer:"
+      say "    environment:"
+      say "      BALANCER_LISTEN: \"$listen\""
+      say "    ports:"
+      for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
+    fi
+  } > "$PORTS_FILE.tmp"
+  mv "$PORTS_FILE.tmp" "$PORTS_FILE"
+}
+
+backup() {
+  local version="$1" prune="${2:-prune}" stamp file
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  file="$BACKUP_DIR/radio-$stamp-${version:-neu}.dump"
+  if ! compose "$version" exec -T postgres pg_dump -U "$DB_USER" -Fc "$DB_NAME" > "$file.part"; then
+    rm -f "$file.part"
+    fail "Die Sicherung der Datenbank ist fehlgeschlagen. Prüfe mit „deploy.sh status“, ob postgres läuft."
+  fi
+  if [ ! -s "$file.part" ]; then
+    rm -f "$file.part"
+    fail "Die Sicherung der Datenbank ist leer. Prüfe mit „deploy.sh status“, ob postgres läuft."
+  fi
+  if ! compose "$version" exec -T postgres pg_restore --list < "$file.part" > /dev/null; then
+    mv "$file.part" "$file.broken"
+    fail "Die Sicherung ließ sich nicht lesen und liegt zur Ansicht unter $file.broken. Nichts wurde geändert."
+  fi
+  mv "$file.part" "$file"
+  chmod 600 "$file"
+  if [ "$BACKUP_KEEP" -gt 0 ] && [ "$prune" = prune ]; then
+    # Nur Sicherungen dieses Skripts, die ältesten zuerst.
+    ls -1 "$BACKUP_DIR"/radio-*.dump 2>/dev/null | sort | head -n "-$BACKUP_KEEP" | xargs -r rm -f --
+  fi
+  LAST_BACKUP="$file"
+  say "Sicherung: $file"
+}
+
+wait_healthy() {
+  local version="$1" waited=0 lines missing
+  while :; do
+    lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
+    missing=""
+    for service in "${REQUIRED_SERVICES[@]}"; do
+      if ! printf '%s\n' "$lines" | grep -Eq "^$service running( healthy)? *$"; then missing="$missing $service"; fi
+    done
+    [ -z "$missing" ] && return 0
+    if [ "$waited" -ge "$HEALTH_TIMEOUT" ]; then
+      say "Nach $HEALTH_TIMEOUT Sekunden noch nicht gesund:$missing"
+      return 1
+    fi
+    sleep "$HEALTH_POLL"; waited=$((waited + HEALTH_POLL))
+  done
+}
+
+remember() { printf '%s\n' "$2" > "$STATE_DIR/$1.tmp"; mv "$STATE_DIR/$1.tmp" "$STATE_DIR/$1"; }
+
+deploy() {
+  local version="${1:-}" previous
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "Gib die Version als MAJOR.MINOR.PATCH an, zum Beispiel „deploy.sh deploy 0.4.0“."
+  previous="$(current_version)"
+  render
+  LAST_BACKUP=""
+  if [ -n "$previous" ]; then
+    backup "$previous"
+  else
+    say "Erste Installation: Es gibt noch keine Datenbank zum Sichern."
+  fi
+  compose "$version" pull \
+    || fail "Die Abbilder für Version $version ließen sich nicht holen. Prüfe die Version und „docker login ghcr.io“. Es läuft weiter ${previous:-nichts}."
+  compose "$version" run --rm migrate \
+    || fail "Die Migration auf Version $version ist fehlgeschlagen. Es läuft weiter ${previous:-nichts}. Sicherung: ${LAST_BACKUP:-keine}."
+  compose "$version" up -d --remove-orphans \
+    || fail "Die Dienste von Version $version ließen sich nicht starten. Zurück mit „deploy.sh rollback“, Sicherung: ${LAST_BACKUP:-keine}."
+  if ! wait_healthy "$version"; then
+    if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$previous" ]; then
+      say "Version $version ist nicht gesund, zurück auf $previous."
+      compose "$previous" up -d --remove-orphans || true
+      wait_healthy "$previous" || true
+      fail "Version $version lief nicht an, $previous ist wieder aktiv. Die Datenbank ist schon migriert; läuft $previous damit nicht, hole die Sicherung zurück: deploy.sh restore ${LAST_BACKUP} --yes"
+    fi
+    fail "Version $version ist nicht gesund. Prüfe „deploy.sh status“ und die Protokolle mit „docker compose logs“."
+  fi
+  [ -n "$previous" ] && remember previous-version "$previous"
+  remember current-version "$version"
+  say "Version $version läuft."
+}
+
+rollback() {
+  local current previous
+  current="$(current_version)"; previous="$(previous_version)"
+  [ -n "$previous" ] || fail "Es ist keine vorige Version bekannt ($STATE_DIR/previous-version fehlt)."
+  render
+  compose "$previous" up -d --remove-orphans || fail "Version $previous ließ sich nicht starten."
+  wait_healthy "$previous" || fail "Version $previous ist nicht gesund. Prüfe „deploy.sh status“."
+  remember current-version "$previous"
+  [ -n "$current" ] && remember previous-version "$current"
+  say "Version $previous läuft wieder. Die Datenbank blieb unverändert."
+}
+
+restore() {
+  local file="${1:-}" confirm="${2:-}" version
+  [ -f "$file" ] || fail "Die Sicherung „$file“ gibt es nicht. Verfügbare Sicherungen zeigt „deploy.sh status“."
+  if [ "$confirm" != "--yes" ]; then
+    say "Das ersetzt die Datenbank durch den Stand aus $file. Vorher wird der jetzige Stand gesichert."
+    say "Zum Ausführen: deploy.sh restore $file --yes"
+    exit 2
+  fi
+  version="$(current_version)"
+  [ -n "$version" ] || fail "Es läuft keine Version; zuerst „deploy.sh deploy <version>“."
+  # Ohne Aufräumen: Die Sicherung, die gleich zurückkommt, darf dabei nicht wegfallen.
+  backup "$version" keep
+  compose "$version" stop control worker encoder balancer
+  compose "$version" exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner < "$file" \
+    || fail "Die Wiederherstellung ist fehlgeschlagen. Der Stand vor dem Versuch liegt in $LAST_BACKUP."
+  compose "$version" up -d
+  wait_healthy "$version" || fail "Nach der Wiederherstellung ist nicht alles gesund. Prüfe „deploy.sh status“."
+  say "Datenbank aus $file wiederhergestellt. Der Stand davor liegt in $LAST_BACKUP."
+}
+
+status() {
+  local version
+  version="$(current_version)"
+  say "Aktuelle Version: ${version:-keine}"
+  say "Vorige Version:   $(previous_version || true)"
+  if [ -n "$version" ]; then compose "$version" ps; fi
+  say "Letzte Sicherungen:"
+  ls -1t "$BACKUP_DIR"/radio-*.dump 2>/dev/null | head -n 5 || say "  keine"
+}
+
+case "${1:-}" in
+  status) status ;;
+  backup) v="$(current_version)"; [ -n "$v" ] || fail "Es läuft noch keine Version, es gibt nichts zu sichern."; render; backup "$v" ;;
+  deploy) deploy "${2:-}" ;;
+  rollback) rollback ;;
+  restore) restore "${2:-}" "${3:-}" ;;
+  render) render; say "Geschrieben: $PORTS_FILE" ;;
+  setup-code)
+    v="$(current_version)"; [ -n "$v" ] || fail "Es läuft noch keine Version; zuerst „deploy.sh deploy <version>“."
+    compose "$v" exec -T control php bin/console app:setup-code ;;
+  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

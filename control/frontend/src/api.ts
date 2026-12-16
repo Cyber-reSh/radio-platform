@@ -105,7 +105,11 @@ export async function api<T>(method: string, path: string, body?: unknown, optio
 
 /** Lesbare Meldung zu beliebigen Fehlern, auch zu Fehlern im eigenen Code. */
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.errorId ? `${error.message} (Fehlerkennung ${error.errorId})` : error.message
+  if (error instanceof ApiError) {
+    // Der Server nennt die Kennung bei 500 schon im Text; dann nicht noch einmal anhängen.
+    if (!error.errorId || error.message.includes(error.errorId)) return error.message
+    return `${error.message} (Fehlerkennung ${error.errorId})`
+  }
 
   return 'In der Oberfläche ist ein Fehler aufgetreten. Lade die Seite neu; bleibt er, melde dich beim Betreiber.'
 }

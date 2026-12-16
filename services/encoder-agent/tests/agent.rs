@@ -1,0 +1,324 @@
+//! Abgleich und Aufsicht mit einem Prozess-Ersatz, der Starts zählt und Abstürze auf Befehl meldet.
+
+use control_client::{CachedFile, ControlError};
+use encoder_agent::agent::{
+    Agent, Exit, ProcessRunner, RunningProcess, ScriptList, State, StationScript,
+};
+use encoder_agent::sync::{Outcome, ScriptSource, Syncer};
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Log {
+    spawns: Vec<String>,
+    stops: Vec<String>,
+    crash: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct FakeRunner(Arc<Mutex<Log>>);
+
+struct FakeProcess {
+    station: String,
+    log: Arc<Mutex<Log>>,
+}
+
+impl ProcessRunner for FakeRunner {
+    fn spawn(&self, station: &str, script: &Path) -> io::Result<Box<dyn RunningProcess>> {
+        assert!(
+            script.exists(),
+            "Skript {} fehlt beim Start",
+            script.display()
+        );
+        self.0.lock().unwrap().spawns.push(station.to_owned());
+        Ok(Box::new(FakeProcess {
+            station: station.to_owned(),
+            log: self.0.clone(),
+        }))
+    }
+}
+
+impl RunningProcess for FakeProcess {
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        let mut log = self.log.lock().unwrap();
+        if let Some(index) = log.crash.iter().position(|s| *s == self.station) {
+            log.crash.remove(index);
+            return Ok(Some(Exit {
+                code: Some(1),
+                signal: None,
+            }));
+        }
+        Ok(None)
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        self.log.lock().unwrap().stops.push(self.station.clone());
+        Ok(())
+    }
+}
+
+impl FakeRunner {
+    fn spawns(&self, station: &str) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .spawns
+            .iter()
+            .filter(|s| *s == station)
+            .count()
+    }
+    fn stops(&self, station: &str) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .stops
+            .iter()
+            .filter(|s| *s == station)
+            .count()
+    }
+    fn crash(&self, station: &str) {
+        self.0.lock().unwrap().crash.push(station.to_owned());
+    }
+}
+
+fn script(station: &str, hash: &str) -> StationScript {
+    StationScript {
+        station: station.into(),
+        hash: hash.into(),
+        script: format!("# {station} {hash}\n"),
+    }
+}
+
+fn agent(dir: &Path, backoff_max: Duration) -> Agent<FakeRunner> {
+    Agent::new(FakeRunner::default(), dir, backoff_max)
+}
+
+#[test]
+fn starts_one_process_per_station() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(
+        vec![
+            script("wismar", "a"),
+            script("visador", "b"),
+            script("luebeck", "c"),
+        ],
+        Instant::now(),
+    );
+
+    for station in ["wismar", "visador", "luebeck"] {
+        assert_eq!(agent.runner().spawns(station), 1);
+        assert!(dir.path().join(format!("{station}.liq")).exists());
+    }
+    assert!(agent
+        .status()
+        .iter()
+        .all(|s| s.state == State::Running && s.restarts == 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn script_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(vec![script("wismar", "a")], Instant::now());
+    let mode = std::fs::metadata(dir.path().join("wismar.liq"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+#[test]
+fn restarts_only_station_whose_hash_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    let now = Instant::now();
+    agent.reconcile(vec![script("wismar", "a"), script("visador", "b")], now);
+    agent.reconcile(vec![script("wismar", "a"), script("visador", "b2")], now);
+
+    assert_eq!(agent.runner().spawns("wismar"), 1);
+    assert_eq!(agent.runner().stops("wismar"), 0);
+    assert_eq!(agent.runner().spawns("visador"), 2);
+    assert_eq!(agent.runner().stops("visador"), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("visador.liq")).unwrap(),
+        "# visador b2\n"
+    );
+    let visador = agent
+        .status()
+        .into_iter()
+        .find(|s| s.station == "visador")
+        .unwrap();
+    assert_eq!((visador.hash.as_str(), visador.restarts), ("b2", 1));
+}
+
+#[test]
+fn stops_process_of_removed_station() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    let now = Instant::now();
+    agent.reconcile(vec![script("wismar", "a"), script("visador", "b")], now);
+    agent.reconcile(vec![script("wismar", "a")], now);
+
+    assert_eq!(agent.runner().stops("visador"), 1);
+    assert!(!dir.path().join("visador.liq").exists());
+    assert_eq!(agent.status().len(), 1);
+}
+
+#[test]
+fn rejects_station_names_that_leave_the_script_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(60));
+    agent.reconcile(
+        vec![
+            script("../boese", "a"),
+            script("Gross", "b"),
+            script("ok-1", "c"),
+        ],
+        Instant::now(),
+    );
+    assert_eq!(agent.status().len(), 1);
+    assert_eq!(agent.runner().spawns("ok-1"), 1);
+}
+
+#[test]
+fn restarts_crashed_process_with_growing_backoff_up_to_max() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(8));
+    let start = Instant::now();
+    agent.reconcile(vec![script("wismar", "a")], start);
+
+    let mut now = start;
+    let mut delays = Vec::new();
+    for _ in 0..5 {
+        agent.runner().crash("wismar");
+        agent.supervise(now);
+        let before = agent.runner().spawns("wismar");
+        let crashed_at = now;
+        let mut waited = Duration::ZERO;
+        while agent.runner().spawns("wismar") == before {
+            waited += Duration::from_millis(500);
+            agent.supervise(crashed_at + waited);
+            assert!(
+                waited < Duration::from_secs(30),
+                "kein Neustart nach Absturz"
+            );
+        }
+        delays.push(waited.as_secs());
+        now = crashed_at + waited;
+    }
+
+    assert_eq!(delays, vec![1, 2, 4, 8, 8]);
+    let status = &agent.status()[0];
+    assert_eq!(status.restarts, 5);
+    assert_eq!(status.last_exit.as_deref(), Some("beendet mit Exit-Code 1"));
+    assert_eq!(status.state, State::Running);
+}
+
+#[test]
+fn stable_process_resets_backoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = agent(dir.path(), Duration::from_secs(8));
+    let start = Instant::now();
+    agent.reconcile(vec![script("wismar", "a")], start);
+    agent.runner().crash("wismar");
+    agent.supervise(start);
+    agent.supervise(start + Duration::from_secs(1));
+    assert_eq!(agent.runner().spawns("wismar"), 2);
+
+    // Läuft länger als die Höchstwartezeit: Der nächste Absturz beginnt wieder bei 1 s.
+    let later = start + Duration::from_secs(100);
+    agent.runner().crash("wismar");
+    agent.supervise(later);
+    agent.supervise(later + Duration::from_secs(1));
+    assert_eq!(agent.runner().spawns("wismar"), 3);
+}
+
+struct FakeSource(Mutex<Result<Vec<StationScript>, ()>>);
+
+impl ScriptSource for FakeSource {
+    async fn fetch(&self) -> Result<Vec<StationScript>, ControlError> {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(|_| ControlError::Unreachable("keine Verbindung".into()))
+    }
+}
+
+#[tokio::test]
+async fn keeps_processes_running_when_control_is_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = FakeSource(Mutex::new(Ok(vec![
+        script("wismar", "a"),
+        script("visador", "b"),
+    ])));
+    let mut syncer = Syncer::new(
+        source,
+        CachedFile::<ScriptList>::new(dir.path().join("cache/scripts.json")),
+    );
+    let mut agent = agent(&dir.path().join("run"), Duration::from_secs(60));
+
+    let Outcome::Fresh(scripts) = syncer.next().await else {
+        panic!("erster Abgleich ohne Liste")
+    };
+    agent.reconcile(scripts, Instant::now());
+    assert_eq!(agent.status().len(), 2);
+
+    // control fällt aus: kein Abgleich, kein Stopp.
+    *syncerless_source(&syncer).0.lock().unwrap() = Err(());
+    for _ in 0..3 {
+        assert_eq!(syncer.next().await, Outcome::Unchanged);
+    }
+    agent.supervise(Instant::now());
+    assert_eq!(
+        agent.runner().stops("wismar") + agent.runner().stops("visador"),
+        0
+    );
+    assert!(agent.status().iter().all(|s| s.state == State::Running));
+}
+
+#[tokio::test]
+async fn starts_from_cache_when_control_is_down_at_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_path = dir.path().join("scripts.json");
+    CachedFile::<ScriptList>::new(&cache_path)
+        .store(&ScriptList {
+            scripts: vec![script("luebeck", "c")],
+        })
+        .unwrap();
+    let mut syncer = Syncer::new(
+        FakeSource(Mutex::new(Err(()))),
+        CachedFile::new(&cache_path),
+    );
+    let mut agent = agent(&dir.path().join("run"), Duration::from_secs(60));
+
+    let Outcome::FromCache(scripts) = syncer.next().await else {
+        panic!("Start ohne abgelegten Stand")
+    };
+    agent.reconcile(scripts, Instant::now());
+    assert_eq!(agent.runner().spawns("luebeck"), 1);
+    assert_eq!(syncer.next().await, Outcome::Unchanged);
+}
+
+#[tokio::test]
+async fn fresh_list_is_stored_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_path = dir.path().join("scripts.json");
+    let mut syncer = Syncer::new(
+        FakeSource(Mutex::new(Ok(vec![script("wismar", "a")]))),
+        CachedFile::new(&cache_path),
+    );
+    assert!(matches!(syncer.next().await, Outcome::Fresh(_)));
+    let stored = CachedFile::<ScriptList>::new(&cache_path).load().unwrap();
+    assert_eq!(stored.scripts, vec![script("wismar", "a")]);
+}
+
+fn syncerless_source(syncer: &Syncer<FakeSource>) -> &FakeSource {
+    syncer.source()
+}

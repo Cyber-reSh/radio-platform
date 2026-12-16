@@ -56,6 +56,31 @@ class MigrationItem
         return $this->station;
     }
 
+    public function label(): string
+    {
+        return $this->label;
+    }
+
+    public function isSwitched(): bool
+    {
+        return $this->switched;
+    }
+
+    public function url(): ?string
+    {
+        return $this->url;
+    }
+
+    public function kind(): string
+    {
+        return $this->kind;
+    }
+
+    public function note(): ?string
+    {
+        return $this->note;
+    }
+
     public function update(string $label, ?string $url, string $kind, ?string $note): void
     {
         $this->label = $label;

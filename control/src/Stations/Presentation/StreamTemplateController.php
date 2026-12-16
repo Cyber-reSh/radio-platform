@@ -102,6 +102,10 @@ final readonly class StreamTemplateController
         if ($profile === 'he_v2' && $bitrate > 64) {
             throw ApiException::invalid('HE-AAC v2 ist für niedrige Bitraten gedacht, höchstens 64 kbps. Für mehr nimm HE-AAC oder AAC-LC.', ['bitrate' => 'Höchstens 64 kbps.']);
         }
+        $passthrough = $input->bool('passthrough_when_source_matches', 'Durchleitung', $template->passthroughWhenSourceMatches());
+        if ($passthrough && $codec !== 'mp3') {
+            throw ApiException::invalid('Unverändert durchreichen geht nur bei MP3. AAC kodiert die Plattform immer neu, damit die Ersatzdatei im selben Format läuft.', ['passthrough_when_source_matches' => 'Nur bei MP3.']);
+        }
         $template->update(
             $input->string('name', 'Name', false, 80) ?? $template->name(),
             $codec,
@@ -109,7 +113,7 @@ final readonly class StreamTemplateController
             $bitrate,
             $samplerate,
             $channels,
-            $input->bool('passthrough_when_source_matches', 'Durchleitung', $template->passthroughWhenSourceMatches()),
+            $passthrough,
             $input->int('sort', 'Reihenfolge', false, 0, 1000) ?? $template->sort(),
             $input->bool('add_to_new_stations', 'Für neue Sender', $template->addToNewStations()),
         );

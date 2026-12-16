@@ -12,6 +12,10 @@ import OverviewTab from './station/OverviewTab.vue'
 import SourceTab from './station/SourceTab.vue'
 import StreamsTab from './station/StreamsTab.vue'
 import TeamTab from './station/TeamTab.vue'
+import RelaysTab from './station/RelaysTab.vue'
+import LiveTab from './station/LiveTab.vue'
+import HostsTab from './station/HostsTab.vue'
+import MigrationTab from './station/MigrationTab.vue'
 
 const route = useRoute()
 const station = ref<StationDetail | null>(null)
@@ -21,9 +25,12 @@ const manage = computed(() => canManage(slug.value))
 
 const tabs = computed(() => [
   { key: '', label: 'Übersicht', component: OverviewTab },
+  { key: 'live', label: 'Live', component: LiveTab },
   { key: 'source', label: 'Quelle', component: SourceTab },
   { key: 'streams', label: 'Streams', component: StreamsTab },
-  ...(manage.value ? [{ key: 'team', label: 'Team', component: TeamTab }] : []),
+  { key: 'domains', label: 'Domains', component: HostsTab },
+  { key: 'migration', label: 'Umzug', component: MigrationTab },
+  ...(manage.value ? [{ key: 'relays', label: 'Weitergabe', component: RelaysTab }, { key: 'team', label: 'Team', component: TeamTab }] : []),
 ])
 const current = computed(() => tabs.value.find((t) => t.key === String(route.params.tab ?? '')) ?? tabs.value[0]!)
 

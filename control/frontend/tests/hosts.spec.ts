@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import HostsTab from '../src/views/station/HostsTab.vue'
+import MigrationTab from '../src/views/station/MigrationTab.vue'
+import { breakParts } from '../src/lib/hosts'
+import type { HostsResponse, MigrationResponse, StationDetail } from '../src/types'
+
+const station = { slug: 'visador', name: 'Visador Radio' } as unknown as StationDetail
+
+const hosts: HostsResponse = {
+  hosts: [
+    { id: 'h1', host: 'listen.visador.example', dns_ok: true, dns_message: 'listen.visador.example zeigt per CNAME auf stream.radio.example.', dns_checked_at: '2026-12-16T10:00:00+01:00' },
+    { id: 'h2', host: 'radio.visador.example', dns_ok: false, dns_message: 'radio.visador.example zeigt auf 198.51.100.7. Das ist nicht die Plattform.', dns_checked_at: '2026-12-16T10:00:00+01:00' },
+  ],
+  aliases: [
+    { id: 'a1', host: 'listen.visador.example', port: 8040, path: '/visador.mp3', target_kind: 'stream', stream: 'mp3', status_format: null },
+    { id: 'a2', host: null, port: 8040, path: '/7.html', target_kind: 'status', stream: null, status_format: 'shoutcast-7' },
+  ],
+  legacy_ports: [8040],
+  platform_host: 'stream.radio.example',
+  platform_ips: [],
+  status_formats: ['shoutcast-7', 'currentsong', 'icecast-json', 'played-html'],
+}
+
+const migration: MigrationResponse = {
+  items: [
+    { id: 'm1', label: 'TuneIn', url: null, kind: 'directory', kind_label: 'Verzeichnis', note: null, switched: false, switched_at: null },
+    { id: 'm2', label: 'Website', url: 'https://www.visador.example', kind: 'website', kind_label: 'Website', note: 'Player im Kopf', switched: true, switched_at: '2026-12-16T10:00:00+01:00' },
+  ],
+  kinds: [{ key: 'website', label: 'Website' }, { key: 'directory', label: 'Verzeichnis' }],
+  summary: { total: 2, switched: 1 },
+}
+
+const streams = { streams: [{ template: 'mp3', name: 'MP3 128' }] }
+
+function respond(routes: Record<string, unknown>, calls: { method: string; url: string; body: unknown }[] = []): void {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null })
+    const body = routes[`${method} ${url}`] ?? routes[url]
+    return new Response(JSON.stringify(body ?? {}), { status: method === 'POST' ? 201 : 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+}
+
+describe('Domains', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('zeigt DNS-Prüfung und Altadressen mit ihrem Ziel', async () => {
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('CNAME auf stream.radio.example')
+    expect(text).toContain('zeigt auf 198.51.100.7')
+    expect(wrapper.findAll('.rp-status--ok').length).toBe(1)
+    expect(wrapper.findAll('.rp-status--error').length).toBe(1)
+    expect(text).toContain('listen.visador.example:8040/visador.mp3')
+    expect(text).toContain('Stream MP3 128')
+    expect(text).toContain('*:8040/7.html')
+    expect(text).toContain('Shoutcast-Status (7.html)')
+  })
+
+  it('schickt eine Altadresse ohne Domain mit Port und Pfad', async () => {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    respond({
+      '/api/stations/visador/hosts': hosts,
+      '/api/stations/visador/streams': streams,
+      'POST /api/stations/visador/aliases': { id: 'a3', host: null, port: 8040, path: '/', target_kind: 'stream', stream: 'mp3', status_format: null },
+    }, calls)
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    await wrapper.get('#alias-port').setValue('8040')
+    await wrapper.get('#alias-path').setValue('/;')
+    await wrapper.get('form.rp-stack').trigger('submit')
+    await flushPromises()
+    const post = calls.find((c) => c.method === 'POST')
+    expect(post?.body).toEqual({ host: null, port: 8040, path: '/;', target_kind: 'stream', stream: 'mp3', status_format: null })
+    expect(wrapper.text()).toContain('Die Altadresse *:8040/ führt jetzt zu: Stream MP3 128.')
+  })
+
+  it('zeigt dem Team keine Formulare', async () => {
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams })
+    const wrapper = mount(HostsTab, { props: { station, manage: false } })
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+})
+
+describe('Umbruch von Adressen', () => {
+  it('bricht nur nach Punkt, Doppelpunkt und Schrägstrich um', () => {
+    expect(breakParts('listen.visador.example:8040/visador.mp3')).toEqual(['listen.', 'visador.', 'example:', '8040/', 'visador.', 'mp3'])
+    expect(breakParts('*:8040/')).toEqual(['*:', '8040/'])
+  })
+})
+
+describe('Umzug', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('zeigt Fortschritt, Zustände und DNS der eigenen Domains', async () => {
+    respond({ '/api/stations/visador/migration-items': migration, '/api/stations/visador/hosts': hosts })
+    const wrapper = mount(MigrationTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="migration-progress"]').text()).toBe('1 von 2 umgestellt')
+    expect(wrapper.findAll('tbody .rp-status--warn').length).toBe(1)
+    expect(wrapper.findAll('tbody .rp-status--ok').length).toBe(1)
+    expect(wrapper.text()).toContain('DNS zeigt noch nicht auf die Plattform')
+  })
+})

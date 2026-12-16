@@ -1,0 +1,111 @@
+# Gesamtlauf für die CI und lokal: control mit PostgreSQL und Worker, Encoder mit Agent, Icecast, Verteiler.
+# Alle Zugangsdaten hier gelten nur für diesen Lauf. Start über tests/e2e/streams.sh.
+name: radio-e2e
+
+x-control-env: &control-env
+  APP_ENV: prod
+  APP_SECRET: e2e-only-secret
+  DEFAULT_URI: http://control:8080
+  DATABASE_URL: postgresql://radio:radio-e2e@postgres:5432/radio?serverVersion=17&charset=utf8
+  MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
+  MAILER_DSN: null://null
+  MAILER_FROM: Radio-Plattform <noreply@radio.test>
+  LOCK_DSN: flock
+  APP_ENCRYPTION_KEY: ZTJlLW9ubHkta2V5LTMyLWJ5dGVzLWxvbmctLS0tLS0=
+  INTERNAL_TOKEN_ENCODER: e2e-encoder-token
+  INTERNAL_TOKEN_BALANCER: e2e-balancer-token
+  INTERNAL_TOKEN_TRAEFIK: e2e-traefik-token
+  PLATFORM_DOMAIN: radio.test
+  PLATFORM_HOST: stream.radio.test
+  APP_HOST: app.radio.test
+  INGEST_HOST: ingest.radio.test
+  ORIGIN_PUBLIC_URL: https://origin.radio.test
+  ICECAST_INTERNAL_URL: http://icecast:8000
+  ENCODER_AGENT_URL: http://encoder:9100
+  ENCODER_PORT_RANGE: 8100-8299
+  LEGACY_LISTENER_PORTS: '8040'
+  PLATFORM_PUBLIC_IPS: ''
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: radio
+      POSTGRES_PASSWORD: radio-e2e
+      POSTGRES_DB: radio
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "radio"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    image: ${CONTROL_IMAGE:-radio-platform-control:test}
+    command: migrate
+    environment: *control-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  control:
+    image: ${CONTROL_IMAGE:-radio-platform-control:test}
+    environment: *control-env
+    volumes:
+      - fallback:/fallback
+      - control-var:/app/var
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    image: ${CONTROL_IMAGE:-radio-platform-control:test}
+    command: worker
+    environment: *control-env
+    # Der Worker hat keinen Webserver; die Prüfung des Abbilds (/healthz) gilt nur für control.
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  icecast:
+    image: ${ICECAST_IMAGE:-radio-platform-icecast:test}
+    environment:
+      ICECAST_SOURCE_PASSWORD: e2e-icecast-source
+      ICECAST_ADMIN_PASSWORD: e2e-icecast-admin
+      ICECAST_HOSTNAME: icecast
+
+  encoder:
+    image: ${ENCODER_IMAGE:-radio-platform-encoder:test}
+    environment:
+      CONTROL_URL: http://control:8080
+      CONTROL_TOKEN: e2e-encoder-token
+      AGENT_SYNC_INTERVAL: 2s
+      ICECAST_HOST: icecast
+      ICECAST_PORT: '8000'
+      ICECAST_SOURCE_PASSWORD: e2e-icecast-source
+    volumes:
+      - fallback:/fallback:ro
+      - encoder-data:/data
+    depends_on:
+      - control
+      - icecast
+
+  balancer:
+    image: ${BALANCER_IMAGE:-radio-platform-balancer:test}
+    environment:
+      BALANCER_LISTEN: 0.0.0.0:8080,0.0.0.0:8040
+      PLATFORM_HOST: stream.radio.test
+      CONTROL_URL: http://control:8080
+      CONTROL_TOKEN: e2e-balancer-token
+      ROUTING_REFRESH_INTERVAL: 2s
+      BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
+    volumes:
+      - balancer-data:/data
+    depends_on:
+      - control
+
+volumes:
+  fallback:
+  control-var:
+  encoder-data:
+  balancer-data:

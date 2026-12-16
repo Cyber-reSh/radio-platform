@@ -22,6 +22,31 @@
   Encoder-Abbild mit FDK-AAC bleibt privat in GHCR.
 - 16.12.2026: Die Domain der Plattform steht noch nicht fest. Alle Adressen hängen an `PLATFORM_DOMAIN`, das
   Zertifikat ist ein Wildcard über DNS-01.
+- 16.12.2026: `control` läuft auf FrankenPHP (ein Abbild für Web, Worker und Migration) statt nginx + PHP-FPM.
+  Die Zeitzone kommt aus `PHP_TIMEZONE` (Vorgabe Europe/Berlin), weil Tagesspitzen nach Ortszeit zählen.
+- 16.12.2026: Durchleitung ohne Neukodierung gibt es nur für MP3. Liquidsoap 2.4 verlangt dafür eigene Bausteine:
+  `on_metadata(synchronous=true, …)`, `send_icy_metadata=true`, der Inline-Encoder ohne `format=` und eine eigene
+  Instanz der Ersatzquelle für den durchgeleiteten Zweig, weil der Encoder einen eigenen Takt führt.
+- 16.12.2026: Ein kaputtes Paket der Quelle beendete den ganzen Encoder (`Avutil.Error`). Der Takt jeder Quelle hat
+  jetzt einen Fehlerhandler (`clock.assign_new(on_error=…)`). Liquidsoap 2.4 hängt dabei den Decoder vom Takt ab
+  (`wrap_errors` in `clock.ml`); danach leert er den 12-Sekunden-Puffer der Quelle jedes Mal sofort, und die Sendung
+  fällt im Zwölf-Sekunden-Takt auf die Ersatzquelle zurück, bis der Prozess neu startet. Ein neues Verbinden der
+  Quelle hilft nicht. Der Handler meldet den Fehler deshalb und beendet den Prozess mit Code 75; der encoder-agent
+  startet ihn neu. Der Lauf `encoder/tests/integration.sh` prüft Fehler, Neustart, Durchleitung und Aussetzer mit
+  einer absichtlich gestörten Shoutcast-Quelle, die sich wie ein Sendeprogramm neu verbindet.
+- 16.12.2026: Shoutcast-v1-Quellen melden sich ohne Mountpoint an; der Harbor lauscht für sie auf `/`.
+- 16.12.2026: Jede Weitergabe an fremde Server läuft über einen Puffer mit eigenem Takt. Ein Ziel, das nicht
+  antwortet, hält so die Streams des Senders nicht mehr an.
+- 16.12.2026: Der balancer leitet bei `delivery_mode=proxy` an `BALANCER_PROXY_ORIGIN_URL` (intern), Weiterleitungen
+  zeigen auf `ORIGIN_PUBLIC_URL`. Statusseiten (7.html, currentsong, status-json.xsl, played.html) beantwortet
+  `control` unter `/status/{slug}/{format}`, der balancer reicht sie durch.
+- 16.12.2026: Live-Daten stehen im Reiter „Live“ der Senderseite statt in einer eigenen Seite. Der Scheduler tickt im
+  kleinsten erlaubten Abstand; die Handler prüfen den eingestellten Abstand selbst, damit Änderungen ohne Neustart
+  wirken.
+- 16.12.2026: Domains und Umzugsliste sind Reiter der Senderseite („Domains“, „Umzug“). Altadressen hängen nur an
+  eigenen Domains des Senders oder an freigegebenen Ports. Domains unter `PLATFORM_DOMAIN` brauchen keinen Eintrag.
+  Traefik bekommt nur Domains mit bestandener DNS-Prüfung; die Prüfung läuft alle
+  `delivery.dns_recheck_interval_seconds` erneut. Name und Einstiegspunkte für Traefik stehen in `TRAEFIK_*`.
 
 ## Global Constraints
 

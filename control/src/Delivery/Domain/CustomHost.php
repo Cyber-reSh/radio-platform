@@ -28,6 +28,9 @@ class CustomHost
     #[ORM\Column(nullable: true)]
     private ?bool $dnsOk = null;
 
+    #[ORM\Column(length: 500, nullable: true)]
+    private ?string $dnsMessage = null;
+
     public function __construct(
         #[ORM\ManyToOne(targetEntity: Station::class)]
         #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
@@ -54,10 +57,21 @@ class CustomHost
         return $this->host;
     }
 
-    public function recordDnsCheck(bool $ok, \DateTimeImmutable $at): void
+    public function recordDnsCheck(bool $ok, string $message, \DateTimeImmutable $at): void
     {
         $this->dnsOk = $ok;
+        $this->dnsMessage = mb_substr($message, 0, 500);
         $this->dnsCheckedAt = $at;
+    }
+
+    public function dnsOk(): ?bool
+    {
+        return $this->dnsOk;
+    }
+
+    public function dnsCheckedAt(): ?\DateTimeImmutable
+    {
+        return $this->dnsCheckedAt;
     }
 
     /** @return array<string, mixed> */
@@ -67,6 +81,7 @@ class CustomHost
             'id' => $this->id->toRfc4122(),
             'host' => $this->host,
             'dns_ok' => $this->dnsOk,
+            'dns_message' => $this->dnsMessage,
             'dns_checked_at' => $this->dnsCheckedAt?->format(\DATE_ATOM),
         ];
     }

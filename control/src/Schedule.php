@@ -1,28 +1,40 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App;
 
+use App\Delivery\Infrastructure\RecheckDnsMessage;
+use App\Live\Infrastructure\PollLiveMessage;
+use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
+use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule as SymfonySchedule;
 use Symfony\Component\Scheduler\ScheduleProviderInterface;
 use Symfony\Contracts\Cache\CacheInterface;
 
+/**
+ * Wiederkehrende Aufgaben. Der Worker verarbeitet sie über den Transport `scheduler_default`.
+ */
 #[AsSchedule]
 class Schedule implements ScheduleProviderInterface
 {
     public function __construct(
         private CacheInterface $cache,
+        private SettingsRegistry $settings,
     ) {
     }
 
     public function getSchedule(): SymfonySchedule
     {
-        return (new SymfonySchedule())
-            ->stateful($this->cache) // ensure missed tasks are executed
-            ->processOnlyLastMissedRun(true) // ensure only last missed task is run
+        // Takt im kleinsten erlaubten Abstand; die Handler prüfen die eingestellten Abstände selbst.
+        $liveTick = max(1, (int) $this->settings->definition('live.poll_interval_seconds')->min);
+        $dnsTick = max(1, (int) $this->settings->definition('delivery.dns_recheck_interval_seconds')->min);
 
-            // add your own tasks here
-            // see https://symfony.com/doc/current/scheduler.html#attaching-recurring-messages-to-a-schedule
-        ;
+        return (new SymfonySchedule())
+            ->stateful($this->cache)
+            ->processOnlyLastMissedRun(true)
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $liveTick), new PollLiveMessage()))
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $dnsTick), new RecheckDnsMessage()));
     }
 }
