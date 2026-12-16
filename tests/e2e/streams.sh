@@ -23,6 +23,8 @@ cleanup() {
       echo "--- Protokoll $service (Ende)"
       "${COMPOSE[@]}" logs --no-color --tail 40 "$service" 2>&1 | sed 's/^/    /'
     done
+    echo "--- Protokoll Testquelle (Ende)"
+    docker logs --tail 20 "$PROJECT-source" 2>&1 | sed 's/^/    /'
   fi
   [ "${KEEP:-0}" = 1 ] && { echo "Behalten: Compose-Projekt $PROJECT"; return; }
   docker ps -aq --filter "label=rp-e2e=$PROJECT" | xargs -r docker rm -f >/dev/null 2>&1
@@ -34,6 +36,8 @@ trap cleanup EXIT
 
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
 die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
+# Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
+wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
 tools() { docker run --rm --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" "$@"; }
 check() {
   local out rc
@@ -96,11 +100,16 @@ PY
 out="$(wait_status 's.get("e2e", {}).get("state") == "running"' 30)"
 report $? "agent startet liquidsoap für e2e" "$out"
 
-docker run -d --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" \
-  ffmpeg -nostdin -loglevel warning -re -stream_loop -1 -i /work/source-128k.mp3 -c copy -content_type audio/mpeg \
-  -legacy_icecast 1 -f mp3 "icecast://source:$source_password@encoder:$port/live" >/dev/null
-sleep 6
-tools curl -sf -o /dev/null "http://source:$source_password@encoder:$port/admin/metadata?mode=updinfo&mount=/live&song=Gesamtlauf%20-%20Erster%20Titel"
+# Die Quelle verbindet sich wie ein Sendeprogramm immer wieder neu: Der Agent meldet „läuft“, sobald der Prozess
+# gestartet ist, der Harbor lauscht erst etwas später, und jeder Neustart von Liquidsoap trennt die Quelle.
+docker run -d --name "$PROJECT-source" --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" \
+  "$TOOLS_IMAGE" sh -c 'while :; do
+    ffmpeg -nostdin -loglevel warning -re -stream_loop -1 -i /work/source-128k.mp3 -c copy -content_type audio/mpeg \
+      -legacy_icecast 1 -f mp3 "icecast://source:$1@encoder:$2/live"
+    echo "Testquelle: Verbindung beendet, neuer Versuch"; sleep 1
+  done' source "$source_password" "$port" >/dev/null
+set_title() { tools curl -sf -o /dev/null "http://source:$source_password@encoder:$port/admin/metadata?mode=updinfo&mount=/live&song=Gesamtlauf%20-%20Erster%20Titel"; }
+wait_for 30 set_title
 report $? "titel gesetzt"
 
 check mount http://icecast:8000/e2e/aac-low aac HE-AACv2 48
