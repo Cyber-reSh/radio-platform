@@ -4,30 +4,37 @@
 {% macro chain(side, name, sound) %}
 {% autoescape false %}
 sound_{{ side }}_input = compress(id="{{ name }}_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_{{ side }}_input_gain()}, main)
-sound_{{ side }}_highpass = filter.iir.eq.high(id="{{ name }}_trittschall", frequency={sound_{{ side }}_highpass_frequency()}, q={0.7071}, sound_{{ side }}_input)
-# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er misst die Lautheit und führt die Verstärkung
-# langsam zum Ziel. Die Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
+# Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
+# Signal unverändert durch.
+sound_{{ side }}_highpass_filter = filter.iir.eq.high(id="{{ name }}_trittschall", frequency={sound_{{ side }}_highpass_frequency()}, q={0.7071}, sound_{{ side }}_input)
+sound_{{ side }}_highpass = add(id="{{ name }}_trittschall_an", normalize=false, weights=[{sound_{{ side }}_highpass_enabled()}, {1. - sound_{{ side }}_highpass_enabled()}], [sound_{{ side }}_highpass_filter, sound_{{ side }}_input])
+# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
+# Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
+# gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
+# Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
 sound_{{ side }}_agc_meter = lufs(id="{{ name }}_regelmessung", sound_{{ side }}_highpass)
 sound_{{ side }}_agc_gain = ref(1.)
+sound_{{ side }}_agc_output = ref(0.)
 def sound_{{ side }}_agc_update() =
   if sound_{{ side }}_agc_enabled() < 0.5 then
     sound_{{ side }}_agc_gain := 1.
   else
     level = lin_of_dB(sound_{{ side }}_agc_meter.lufs())
+    output = sound_{{ side }}_agc_output()
     target = lin_of_dB(sound_{{ side }}_agc_target())
-    if level >= lin_of_dB(sound_{{ side }}_agc_threshold()) then
-      speed = if sound_{{ side }}_agc_gain() * level <= target then sound_{{ side }}_agc_up() else sound_{{ side }}_agc_down() end
+    if level >= lin_of_dB(sound_{{ side }}_agc_threshold()) and output > 0. then
+      speed = if output <= target then sound_{{ side }}_agc_up() else sound_{{ side }}_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_{{ side }}_agc_gain() + step * (target / level - sound_{{ side }}_agc_gain())
+      gain = sound_{{ side }}_agc_gain() + step * (sound_{{ side }}_agc_gain() * target / output - sound_{{ side }}_agc_gain())
       sound_{{ side }}_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
 end
 sound_{{ side }}_agc_meter.on_frame(synchronous=true, sound_{{ side }}_agc_update)
 sound_{{ side }}_agc = compress(id="{{ name }}_regelverstaerker", threshold={0.}, ratio={1.}, pre_gain={dB_of_lin(sound_{{ side }}_agc_gain())}, sound_{{ side }}_agc_meter)
-sound_{{ side }}_bass = filter.iir.eq.peak(id="{{ name }}_bass", frequency={sound_{{ side }}_eq_bass_frequency()}, gain={sound_{{ side }}_eq_bass_gain()}, q={sound_{{ side }}_eq_bass_q()}, sound_{{ side }}_agc)
-sound_{{ side }}_presence = filter.iir.eq.peak(id="{{ name }}_praesenz", frequency={sound_{{ side }}_eq_presence_frequency()}, gain={sound_{{ side }}_eq_presence_gain()}, q={sound_{{ side }}_eq_presence_q()}, sound_{{ side }}_bass)
-sound_{{ side }}_treble = filter.iir.eq.peak(id="{{ name }}_hoehen", frequency={sound_{{ side }}_eq_treble_frequency()}, gain={sound_{{ side }}_eq_treble_gain()}, q={sound_{{ side }}_eq_treble_q()}, sound_{{ side }}_presence)
+sound_{{ side }}_bass = filter.iir.eq.peak(id="{{ name }}_bass", frequency={sound_{{ side }}_eq_bass_frequency()}, gain={sound_{{ side }}_eq_enabled() * sound_{{ side }}_eq_bass_gain()}, q={sound_{{ side }}_eq_bass_q()}, sound_{{ side }}_agc)
+sound_{{ side }}_presence = filter.iir.eq.peak(id="{{ name }}_praesenz", frequency={sound_{{ side }}_eq_presence_frequency()}, gain={sound_{{ side }}_eq_enabled() * sound_{{ side }}_eq_presence_gain()}, q={sound_{{ side }}_eq_presence_q()}, sound_{{ side }}_bass)
+sound_{{ side }}_treble = filter.iir.eq.peak(id="{{ name }}_hoehen", frequency={sound_{{ side }}_eq_treble_frequency()}, gain={sound_{{ side }}_eq_enabled() * sound_{{ side }}_eq_treble_gain()}, q={sound_{{ side }}_eq_treble_q()}, sound_{{ side }}_presence)
 # Mehrband-Kompressor nach dem Muster von compress.multiband: Frequenzweiche, ein compress je Band, Summe.
 sound_{{ side }}_bands = add(id="{{ name }}_baender", normalize=false, [
 {% for band in 1..sound.bands %}
@@ -36,6 +43,13 @@ sound_{{ side }}_bands = add(id="{{ name }}_baender", normalize=false, [
 {% endfor %}
 ])
 sound_{{ side }}_multiband = add(id="{{ name }}_mehrband", normalize=false, weights=[{1. - sound_{{ side }}_multiband_enabled()}, {sound_{{ side }}_multiband_enabled()}], [sound_{{ side }}_treble, sound_{{ side }}_bands])
+# Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
+sound_{{ side }}_level = lufs(id="{{ name }}_ausgangsmessung", sound_{{ side }}_multiband)
+def sound_{{ side }}_level_update() =
+  value = lin_of_dB(sound_{{ side }}_level.lufs())
+  sound_{{ side }}_agc_output := if value > 0. then value else 0. end
+end
+sound_{{ side }}_level.on_frame(synchronous=true, sound_{{ side }}_level_update)
 sound_{{ side }}_limiter = compress(
   id="{{ name }}_begrenzer",
   threshold={sound_{{ side }}_limiter_ceiling()},
@@ -43,13 +57,16 @@ sound_{{ side }}_limiter = compress(
   attack={sound_{{ side }}_limiter_attack()},
   release={sound_{{ side }}_limiter_release()},
   wet={sound_{{ side }}_limiter_enabled()},
-  sound_{{ side }}_multiband
+  sound_{{ side }}_level
 )
-# Breite und Clipper arbeiten auf der Audiospur und werden erst am Ende wieder zur Quelle. Der Clipper an der Obergrenze
-# fängt ab, was der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
-sound_{{ side }}_tracks = source.tracks(sound_{{ side }}_limiter)
-sound_{{ side }}_audio = track.audio.stereo.width({sound_{{ side }}_stereo_width()}, sound_{{ side }}_tracks.audio)
-sound_{{ side }}_audio = track.audio.amplify({1. / lin_of_dB(sound_{{ side }}_limiter_ceiling())}, sound_{{ side }}_audio)
+# Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
+# Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
+sound_{{ side }}_width = add(id="{{ name }}_breite", normalize=false, weights=[{1. + sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}, {0. - sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}], [sound_{{ side }}_limiter, swap(null, sound_{{ side }}_limiter)])
+# Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
+# der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
+sound_{{ side }}_tracks = source.tracks(sound_{{ side }}_width)
+sound_{{ side }}_audio = track.audio.amplify({1. / lin_of_dB(sound_{{ side }}_limiter_ceiling())}, sound_{{ side }}_tracks.audio)
 sound_{{ side }}_audio = track.audio.clip(sound_{{ side }}_audio)
 sound_{{ side }}_audio = track.audio.amplify({lin_of_dB(sound_{{ side }}_limiter_ceiling())}, sound_{{ side }}_audio)
 sound_{{ side }}_chain = source(id="{{ name }}_kette", sound_{{ side }}_tracks.{audio=sound_{{ side }}_audio})

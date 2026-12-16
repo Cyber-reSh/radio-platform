@@ -26,6 +26,13 @@ Einrichtungscode, den nur der Betreiber sieht: auf dem Server mit `./deploy.sh s
 
 Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README.md](deploy/origin/README.md).
 
+## Klang
+
+Jeder Sender kann sein Programm auf der Plattform bearbeiten lassen: Regelverstärker, Equalizer, Mehrband-Kompressor,
+Stereobreite und Begrenzer aus Liquidsoap, einstellbar im Reiter „Klang“ mit Pegeln, Vorhör-Stream und Entwurf. Das
+Ein- und Ausschalten lässt sich planen: zu einer Uhrzeit, zur ruhigsten Zeit laut Hörerverlauf oder sobald niemand
+zuhört. Anleitung: [docs/sound-processing.md](docs/sound-processing.md).
+
 ## Prüfen
 
 | Was | Befehl | Ort |
@@ -34,7 +41,7 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
-| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzdatei, Störungen | `bash encoder/tests/integration.sh` | Wurzel |
+| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzdatei, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer | `bash tests/e2e/streams.sh` | Wurzel |
 
 Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.

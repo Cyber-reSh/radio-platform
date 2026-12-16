@@ -9,6 +9,7 @@ use App\Encoder\Domain\RelayOutput;
 use App\Encoder\Infrastructure\LiquidsoapExtension;
 use App\Sound\Domain\StationSound;
 use App\Settings\Application\SettingsRegistry;
+use App\Sound\Application\SoundParameters;
 use App\Shared\Infrastructure\Crypto;
 use App\Stations\Domain\Station;
 use App\Stations\Domain\StationStream;
@@ -196,6 +197,18 @@ final class ScriptRendererTest extends ApiTestCase
         // Gestapelte Hüllen aus amplify, clip, stereo.width oder normalize kosten in Liquidsoap 2.4.7 je Stufe das Doppelte.
         $sound = substr($script, (int) strpos($script, '# Klangbearbeitung.'), (int) strpos($script, '# Vorhör-Stream') - (int) strpos($script, '# Klangbearbeitung.'));
         self::assertDoesNotMatchRegularExpression('~(?<![.\w])(amplify|clip|stereo\.width|normalize|compress\.multiband)\(~', $sound);
+        // stereo.width aus Liquidsoap 2.4.7 senkt schon bei Breite 0 den Pegel; die Breite ist eine eigene Mitte/Seite-Rechnung.
+        self::assertStringNotContainsString('stereo.width(', $sound);
+        // Jeder Schalter einer Stufe wirkt in beiden Ketten, sonst rechnet die Stufe auch ausgeschaltet weiter.
+        foreach (['air', 'draft'] as $side) {
+            $start = (int) strpos($script, 'sound_'.$side.'_input = ');
+            $chain = substr($script, $start, (int) strpos($script, 'sound_'.$side.'_chain = ') - $start);
+            foreach (SoundParameters::all() as $parameter) {
+                if ($parameter->isBool() && str_ends_with($parameter->key, '_enabled')) {
+                    self::assertStringContainsString('sound_'.$side.'_'.$parameter->key.'()', $chain, $parameter->key.' wirkt nicht in der Kette '.$side);
+                }
+            }
+        }
         self::assertStringContainsString('environment.get(default="", "ENCODER_CONTROL_SOCKET")', $script);
     }
 

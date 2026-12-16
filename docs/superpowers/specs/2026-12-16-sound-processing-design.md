@@ -54,7 +54,7 @@ durchreichen, startet das Ein- und Ausschalten den Sender einmal neu; diesen Mom
 - Ein Liquidsoap-Prozess je Sender, gesteuert vom encoder-agent (Bestand). Der Agent holt die Skripte alle
   `AGENT_SYNC_INTERVAL` und startet einen Sender neu, wenn sich der Hash seines Skripts ändert.
 - Liquidsoap 2.4.7 im Encoder-Bau mit `compress`, `filter.iir.eq.*`, `lufs`, `peak`, `add`, `switch` und den
-  Spuroperatoren `track.audio.stereo.width`, `track.audio.amplify`, `track.audio.clip`. Alle Reglerwerte dieser
+  Spuroperatoren `track.audio.amplify`, `track.audio.clip` sowie `swap`. Alle Reglerwerte dieser
   Operatoren sind Getter und lassen sich zur Laufzeit ändern (geprüft am 16.12.2026 im Abbild).
 - `compress` mit Vorausschau (`lookahead`) liefert in 2.4.7 bei rund drei von vier Instanzen von Anfang an NaN, und
   der Zweig bleibt danach stumm (gemessen am 16.12.2026: 44 von 60 Instanzen, ohne Vorausschau 0 von 60). Die Kette
@@ -63,8 +63,18 @@ durchreichen, startet das Ein- und Ausschalten den Sender einmal neu; diesen Mom
 - Liquidsoap 2.4.7 rechnet jede Hülle aus `amplify`, `clip`, `stereo.width`, `normalize` oder `compress.multiband`
   doppelt; gestapelt verdoppeln sich die Kosten mit jeder Stufe (gemessen am 16.12.2026: 10 gestapelte `amplify`
   5 % eines Kerns, 14 Stufen 79 %). Die Kette nutzt deshalb `compress`, `filter.iir.eq.*`, `lufs` und `add` direkt,
-  setzt Verstärkungen über `compress` mit Verhältnis 1 und bündelt Breite und Clipper als Spuroperatoren
-  (`track.audio.*`) in einer einzigen Hülle am Ende. Gemessen mit Rauschen als Quelle: Klang aus 1 %, Klang an 8 %,
+  setzt Verstärkungen über `compress` mit Verhältnis 1 und bündelt den Clipper als Spuroperator
+  (`track.audio.*`) in einer einzigen Hülle am Ende.
+- `stereo.width` und `track.audio.stereo.width` senken in 2.4.7 schon bei Breite 0 den Pegel (Mono-Inhalt um 10,7 dB,
+  unkorreliertes Rauschen um 5,3 dB) und löschen Mono bei Breite 0,5 fast aus (−26 dB, gemessen am 16.12.2026). Die
+  Breite ist deshalb eine Mitte/Seite-Rechnung über `add` mit Gewichten aus Signal und `swap`: links' =
+  (1 + b/2)·links − b/2·rechts. Bei 0 bleibt das Signal unverändert, Mono bleibt Mono.
+- Jeder Schalter einer Stufe wirkt in der Kette: Trittschallfilter und Breite über Gewichte in `add`, Equalizer über
+  die Verstärkung der Filter, Mehrband über Gewichte, Begrenzer über `wet`, Regelverstärker über die Verstärkung 1.
+  Ein Test prüft, dass jeder Schalter in beiden Ketten vorkommt.
+- Der Regelverstärker misst die Lautheit hinter Equalizer und Mehrband-Kompressor und führt die Verstärkung so, dass
+  dort das Ziel erreicht wird. Was diese Stufen an Pegel nehmen, gleicht er mit aus (gemessen: Eingang −6 LUFS,
+  Ziel −14 LUFS, Ausgang −14,0 LUFS). Reicht der Regelbereich `sound.agc_range_db` nicht, bleibt der Ausgang darunter. Gemessen mit Rauschen als Quelle: Klang aus 1 %, Klang an 8 %,
   mit Pegelmessung 10 %, mit laufendem Vorhören 40 % eines Kerns.
 - `add(weights=…)` liefert in 2.4.7 Stille, sobald ein Zweig eine `delay_line` enthält (so `normalize`). Die Kette
   enthält keine; der Regelverstärker folgt dem Muster von `normalize`, setzt die Verstärkung aber mit `compress`.

@@ -583,30 +583,37 @@ end
 
 # Auf Sendung: Die Kette rechnet nur, solange ihr Anteil über 0 liegt. Bei 0 geht die Quelle unverändert durch.
 sound_air_input = compress(id="sendung_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_air_input_gain()}, main)
-sound_air_highpass = filter.iir.eq.high(id="sendung_trittschall", frequency={sound_air_highpass_frequency()}, q={0.7071}, sound_air_input)
-# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er misst die Lautheit und führt die Verstärkung
-# langsam zum Ziel. Die Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
+# Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
+# Signal unverändert durch.
+sound_air_highpass_filter = filter.iir.eq.high(id="sendung_trittschall", frequency={sound_air_highpass_frequency()}, q={0.7071}, sound_air_input)
+sound_air_highpass = add(id="sendung_trittschall_an", normalize=false, weights=[{sound_air_highpass_enabled()}, {1. - sound_air_highpass_enabled()}], [sound_air_highpass_filter, sound_air_input])
+# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
+# Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
+# gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
+# Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
 sound_air_agc_meter = lufs(id="sendung_regelmessung", sound_air_highpass)
 sound_air_agc_gain = ref(1.)
+sound_air_agc_output = ref(0.)
 def sound_air_agc_update() =
   if sound_air_agc_enabled() < 0.5 then
     sound_air_agc_gain := 1.
   else
     level = lin_of_dB(sound_air_agc_meter.lufs())
+    output = sound_air_agc_output()
     target = lin_of_dB(sound_air_agc_target())
-    if level >= lin_of_dB(sound_air_agc_threshold()) then
-      speed = if sound_air_agc_gain() * level <= target then sound_air_agc_up() else sound_air_agc_down() end
+    if level >= lin_of_dB(sound_air_agc_threshold()) and output > 0. then
+      speed = if output <= target then sound_air_agc_up() else sound_air_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_air_agc_gain() + step * (target / level - sound_air_agc_gain())
+      gain = sound_air_agc_gain() + step * (sound_air_agc_gain() * target / output - sound_air_agc_gain())
       sound_air_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
 end
 sound_air_agc_meter.on_frame(synchronous=true, sound_air_agc_update)
 sound_air_agc = compress(id="sendung_regelverstaerker", threshold={0.}, ratio={1.}, pre_gain={dB_of_lin(sound_air_agc_gain())}, sound_air_agc_meter)
-sound_air_bass = filter.iir.eq.peak(id="sendung_bass", frequency={sound_air_eq_bass_frequency()}, gain={sound_air_eq_bass_gain()}, q={sound_air_eq_bass_q()}, sound_air_agc)
-sound_air_presence = filter.iir.eq.peak(id="sendung_praesenz", frequency={sound_air_eq_presence_frequency()}, gain={sound_air_eq_presence_gain()}, q={sound_air_eq_presence_q()}, sound_air_bass)
-sound_air_treble = filter.iir.eq.peak(id="sendung_hoehen", frequency={sound_air_eq_treble_frequency()}, gain={sound_air_eq_treble_gain()}, q={sound_air_eq_treble_q()}, sound_air_presence)
+sound_air_bass = filter.iir.eq.peak(id="sendung_bass", frequency={sound_air_eq_bass_frequency()}, gain={sound_air_eq_enabled() * sound_air_eq_bass_gain()}, q={sound_air_eq_bass_q()}, sound_air_agc)
+sound_air_presence = filter.iir.eq.peak(id="sendung_praesenz", frequency={sound_air_eq_presence_frequency()}, gain={sound_air_eq_enabled() * sound_air_eq_presence_gain()}, q={sound_air_eq_presence_q()}, sound_air_bass)
+sound_air_treble = filter.iir.eq.peak(id="sendung_hoehen", frequency={sound_air_eq_treble_frequency()}, gain={sound_air_eq_enabled() * sound_air_eq_treble_gain()}, q={sound_air_eq_treble_q()}, sound_air_presence)
 # Mehrband-Kompressor nach dem Muster von compress.multiband: Frequenzweiche, ein compress je Band, Summe.
 sound_air_bands = add(id="sendung_baender", normalize=false, [
   compress(id="sendung_band1", attack={sound_air_multiband_b1_attack()}, release={sound_air_multiband_b1_release()}, ratio={sound_air_multiband_b1_ratio()}, threshold={sound_air_multiband_b1_threshold()}, gain={sound_air_multiband_b1_gain()}, filter.iir.eq.low_high(low=0., high={sound_air_multiband_split_1()}, sound_air_treble)),
@@ -615,6 +622,13 @@ sound_air_bands = add(id="sendung_baender", normalize=false, [
   compress(id="sendung_band4", attack={sound_air_multiband_b4_attack()}, release={sound_air_multiband_b4_release()}, ratio={sound_air_multiband_b4_ratio()}, threshold={sound_air_multiband_b4_threshold()}, gain={sound_air_multiband_b4_gain()}, filter.iir.eq.low_high(low={sound_air_multiband_split_3()}, high=infinity, sound_air_treble))
 ])
 sound_air_multiband = add(id="sendung_mehrband", normalize=false, weights=[{1. - sound_air_multiband_enabled()}, {sound_air_multiband_enabled()}], [sound_air_treble, sound_air_bands])
+# Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
+sound_air_level = lufs(id="sendung_ausgangsmessung", sound_air_multiband)
+def sound_air_level_update() =
+  value = lin_of_dB(sound_air_level.lufs())
+  sound_air_agc_output := if value > 0. then value else 0. end
+end
+sound_air_level.on_frame(synchronous=true, sound_air_level_update)
 sound_air_limiter = compress(
   id="sendung_begrenzer",
   threshold={sound_air_limiter_ceiling()},
@@ -622,13 +636,16 @@ sound_air_limiter = compress(
   attack={sound_air_limiter_attack()},
   release={sound_air_limiter_release()},
   wet={sound_air_limiter_enabled()},
-  sound_air_multiband
+  sound_air_level
 )
-# Breite und Clipper arbeiten auf der Audiospur und werden erst am Ende wieder zur Quelle. Der Clipper an der Obergrenze
-# fängt ab, was der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
-sound_air_tracks = source.tracks(sound_air_limiter)
-sound_air_audio = track.audio.stereo.width({sound_air_stereo_width()}, sound_air_tracks.audio)
-sound_air_audio = track.audio.amplify({1. / lin_of_dB(sound_air_limiter_ceiling())}, sound_air_audio)
+# Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
+# Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
+sound_air_width = add(id="sendung_breite", normalize=false, weights=[{1. + sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}, {0. - sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}], [sound_air_limiter, swap(null, sound_air_limiter)])
+# Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
+# der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
+sound_air_tracks = source.tracks(sound_air_width)
+sound_air_audio = track.audio.amplify({1. / lin_of_dB(sound_air_limiter_ceiling())}, sound_air_tracks.audio)
 sound_air_audio = track.audio.clip(sound_air_audio)
 sound_air_audio = track.audio.amplify({lin_of_dB(sound_air_limiter_ceiling())}, sound_air_audio)
 sound_air_chain = source(id="sendung_kette", sound_air_tracks.{audio=sound_air_audio})
@@ -643,30 +660,37 @@ air = add(
 
 # Vorhören mit dem Entwurf. „original“ und „processed“ blenden zwischen Quelle und Entwurf um.
 sound_draft_input = compress(id="vorhoeren_eingang", threshold={0.}, ratio={1.}, pre_gain={sound_draft_input_gain()}, main)
-sound_draft_highpass = filter.iir.eq.high(id="vorhoeren_trittschall", frequency={sound_draft_highpass_frequency()}, q={0.7071}, sound_draft_input)
-# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er misst die Lautheit und führt die Verstärkung
-# langsam zum Ziel. Die Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
+# Jeder Schalter einer Stufe ist ein Wert zwischen 0 und 1, den die Rampe weich führt. Aus heißt: Die Stufe lässt das
+# Signal unverändert durch.
+sound_draft_highpass_filter = filter.iir.eq.high(id="vorhoeren_trittschall", frequency={sound_draft_highpass_frequency()}, q={0.7071}, sound_draft_input)
+sound_draft_highpass = add(id="vorhoeren_trittschall_an", normalize=false, weights=[{sound_draft_highpass_enabled()}, {1. - sound_draft_highpass_enabled()}], [sound_draft_highpass_filter, sound_draft_input])
+# Regelverstärker nach dem Muster von normalize aus der Bibliothek: Er führt die Verstärkung langsam so, dass die
+# Lautheit hinter Equalizer und Mehrband-Kompressor das Ziel erreicht. Was diese Stufen an Pegel nehmen oder geben,
+# gleicht er damit mit aus. Unter der Schwelle (gemessen am Eingang, etwa bei Stille) hält er die Verstärkung. Die
+# Verstärkung setzt compress mit Verhältnis 1, damit keine weitere Hülle entsteht.
 sound_draft_agc_meter = lufs(id="vorhoeren_regelmessung", sound_draft_highpass)
 sound_draft_agc_gain = ref(1.)
+sound_draft_agc_output = ref(0.)
 def sound_draft_agc_update() =
   if sound_draft_agc_enabled() < 0.5 then
     sound_draft_agc_gain := 1.
   else
     level = lin_of_dB(sound_draft_agc_meter.lufs())
+    output = sound_draft_agc_output()
     target = lin_of_dB(sound_draft_agc_target())
-    if level >= lin_of_dB(sound_draft_agc_threshold()) then
-      speed = if sound_draft_agc_gain() * level <= target then sound_draft_agc_up() else sound_draft_agc_down() end
+    if level >= lin_of_dB(sound_draft_agc_threshold()) and output > 0. then
+      speed = if output <= target then sound_draft_agc_up() else sound_draft_agc_down() end
       step = 1. - exp(0. - sound_frame / speed)
-      gain = sound_draft_agc_gain() + step * (target / level - sound_draft_agc_gain())
+      gain = sound_draft_agc_gain() + step * (sound_draft_agc_gain() * target / output - sound_draft_agc_gain())
       sound_draft_agc_gain := max(sound_agc_gain_min, min(sound_agc_gain_max, gain))
     end
   end
 end
 sound_draft_agc_meter.on_frame(synchronous=true, sound_draft_agc_update)
 sound_draft_agc = compress(id="vorhoeren_regelverstaerker", threshold={0.}, ratio={1.}, pre_gain={dB_of_lin(sound_draft_agc_gain())}, sound_draft_agc_meter)
-sound_draft_bass = filter.iir.eq.peak(id="vorhoeren_bass", frequency={sound_draft_eq_bass_frequency()}, gain={sound_draft_eq_bass_gain()}, q={sound_draft_eq_bass_q()}, sound_draft_agc)
-sound_draft_presence = filter.iir.eq.peak(id="vorhoeren_praesenz", frequency={sound_draft_eq_presence_frequency()}, gain={sound_draft_eq_presence_gain()}, q={sound_draft_eq_presence_q()}, sound_draft_bass)
-sound_draft_treble = filter.iir.eq.peak(id="vorhoeren_hoehen", frequency={sound_draft_eq_treble_frequency()}, gain={sound_draft_eq_treble_gain()}, q={sound_draft_eq_treble_q()}, sound_draft_presence)
+sound_draft_bass = filter.iir.eq.peak(id="vorhoeren_bass", frequency={sound_draft_eq_bass_frequency()}, gain={sound_draft_eq_enabled() * sound_draft_eq_bass_gain()}, q={sound_draft_eq_bass_q()}, sound_draft_agc)
+sound_draft_presence = filter.iir.eq.peak(id="vorhoeren_praesenz", frequency={sound_draft_eq_presence_frequency()}, gain={sound_draft_eq_enabled() * sound_draft_eq_presence_gain()}, q={sound_draft_eq_presence_q()}, sound_draft_bass)
+sound_draft_treble = filter.iir.eq.peak(id="vorhoeren_hoehen", frequency={sound_draft_eq_treble_frequency()}, gain={sound_draft_eq_enabled() * sound_draft_eq_treble_gain()}, q={sound_draft_eq_treble_q()}, sound_draft_presence)
 # Mehrband-Kompressor nach dem Muster von compress.multiband: Frequenzweiche, ein compress je Band, Summe.
 sound_draft_bands = add(id="vorhoeren_baender", normalize=false, [
   compress(id="vorhoeren_band1", attack={sound_draft_multiband_b1_attack()}, release={sound_draft_multiband_b1_release()}, ratio={sound_draft_multiband_b1_ratio()}, threshold={sound_draft_multiband_b1_threshold()}, gain={sound_draft_multiband_b1_gain()}, filter.iir.eq.low_high(low=0., high={sound_draft_multiband_split_1()}, sound_draft_treble)),
@@ -675,6 +699,13 @@ sound_draft_bands = add(id="vorhoeren_baender", normalize=false, [
   compress(id="vorhoeren_band4", attack={sound_draft_multiband_b4_attack()}, release={sound_draft_multiband_b4_release()}, ratio={sound_draft_multiband_b4_ratio()}, threshold={sound_draft_multiband_b4_threshold()}, gain={sound_draft_multiband_b4_gain()}, filter.iir.eq.low_high(low={sound_draft_multiband_split_3()}, high=infinity, sound_draft_treble))
 ])
 sound_draft_multiband = add(id="vorhoeren_mehrband", normalize=false, weights=[{1. - sound_draft_multiband_enabled()}, {sound_draft_multiband_enabled()}], [sound_draft_treble, sound_draft_bands])
+# Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
+sound_draft_level = lufs(id="vorhoeren_ausgangsmessung", sound_draft_multiband)
+def sound_draft_level_update() =
+  value = lin_of_dB(sound_draft_level.lufs())
+  sound_draft_agc_output := if value > 0. then value else 0. end
+end
+sound_draft_level.on_frame(synchronous=true, sound_draft_level_update)
 sound_draft_limiter = compress(
   id="vorhoeren_begrenzer",
   threshold={sound_draft_limiter_ceiling()},
@@ -682,13 +713,16 @@ sound_draft_limiter = compress(
   attack={sound_draft_limiter_attack()},
   release={sound_draft_limiter_release()},
   wet={sound_draft_limiter_enabled()},
-  sound_draft_multiband
+  sound_draft_level
 )
-# Breite und Clipper arbeiten auf der Audiospur und werden erst am Ende wieder zur Quelle. Der Clipper an der Obergrenze
-# fängt ab, was der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
-sound_draft_tracks = source.tracks(sound_draft_limiter)
-sound_draft_audio = track.audio.stereo.width({sound_draft_stereo_width()}, sound_draft_tracks.audio)
-sound_draft_audio = track.audio.amplify({1. / lin_of_dB(sound_draft_limiter_ceiling())}, sound_draft_audio)
+# Stereobreite als Mitte/Seite-Rechnung: links' = (1 + b/2)·links − b/2·rechts, rechts entsprechend, mit b = Breite.
+# Bei 0 bleibt das Signal unverändert, Mono bleibt Mono. stereo.width aus Liquidsoap 2.4.7 senkt dagegen schon bei
+# Breite 0 den Pegel (Mono um 10,7 dB) und löscht Mono bei größerer Breite fast aus.
+sound_draft_width = add(id="vorhoeren_breite", normalize=false, weights=[{1. + sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}, {0. - sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}], [sound_draft_limiter, swap(null, sound_draft_limiter)])
+# Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
+# der Begrenzer ohne Vorausschau durchlässt, und macht NaN zu Stille.
+sound_draft_tracks = source.tracks(sound_draft_width)
+sound_draft_audio = track.audio.amplify({1. / lin_of_dB(sound_draft_limiter_ceiling())}, sound_draft_tracks.audio)
 sound_draft_audio = track.audio.clip(sound_draft_audio)
 sound_draft_audio = track.audio.amplify({lin_of_dB(sound_draft_limiter_ceiling())}, sound_draft_audio)
 sound_draft_chain = source(id="vorhoeren_kette", sound_draft_tracks.{audio=sound_draft_audio})
