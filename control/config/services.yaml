@@ -50,8 +50,15 @@ services:
             $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
             $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
             $fallbackDir: '%env(FALLBACK_DIR)%'
+            $encoderPreviewPortOffset: '%env(ENCODER_PREVIEW_PORT_OFFSET)%'
 
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
+
+    App\Sound\Application\SoundAgent: '@App\Sound\Infrastructure\HttpSoundAgent'
+
+    App\Sound\Infrastructure\HttpSoundAgent:
+        arguments:
+            $token: '%env(INTERNAL_TOKEN_ENCODER)%'
 
     App\Delivery\Application\TraefikConfig:
         arguments:
@@ -64,3 +71,5 @@ when@test:
     services:
         App\Delivery\Application\DnsResolver:
             class: App\Tests\Support\FakeDnsResolver
+        App\Sound\Application\SoundAgent:
+            class: App\Tests\Support\FakeSoundAgent

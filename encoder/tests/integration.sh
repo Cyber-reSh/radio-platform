@@ -42,7 +42,7 @@ trap cleanup EXIT
 die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
 
 run() { docker run --label "rp-it=$RUN" --network "$RUN" "$@"; }
-tools() { run --rm -v "$RUN-work:/work" -v "$RUN-fallback:/fallback" -v "$RUN-scripts:/scripts" "$TOOLS_IMAGE" "$@"; }
+tools() { run --rm -v "$RUN-work:/work" -v "$RUN-fallback:/fallback" -v "$RUN-scripts:/scripts" -v "$RUN-sock:/sock" "$TOOLS_IMAGE" "$@"; }
 check() {
   local out rc
   out="$(tools python3 /opt/it/checks.py "$@" 2>&1)"; rc=$?
@@ -64,6 +64,7 @@ encoder() {
   run -d --restart on-failure --name "$RUN-$slug" --network-alias "encoder-$slug" \
     -e CONTROL_EVENTS_URL=http://control:8080/api/internal/encoder/events -e CONTROL_TOKEN="$TOKEN" \
     -e ICECAST_HOST=icecast -e ICECAST_PORT=8000 -e ICECAST_SOURCE_PASSWORD="$ICECAST_PASSWORD" -e ENCODER_FALLBACK_DIR=/fallback \
+    -e ENCODER_CONTROL_SOCKET="/sock/$slug.sock" -v "$RUN-sock:/sock" \
     -v "$RUN-scripts:/scripts:ro" -v "$RUN-fallback:/fallback:ro" "$ENCODER_IMAGE" liquidsoap "/scripts/$fixture.liq" >/dev/null
 }
 
@@ -76,7 +77,7 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 docker network create --label "rp-it=$RUN" "$RUN" >/dev/null || die "Netz ließ sich nicht anlegen"
-for volume in work fallback scripts; do docker volume create --label "rp-it=$RUN" "$RUN-$volume" >/dev/null; done
+for volume in work fallback scripts sock; do docker volume create --label "rp-it=$RUN" "$RUN-$volume" >/dev/null; done
 
 # Quelle: 60 s Rauschen mit Ton als MP3 112 kbps, damit Durchleitung und Neukodierung unterscheidbar sind.
 # Ersatz: 20 s Ton 1 kHz je Sender.
@@ -93,7 +94,7 @@ tools sh -c '
     ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=1000:duration=20" -af volume=0.3 -ac 2 -ar 44100 /fallback/$slug/fallback.wav
   done
   touch /work/events.jsonl
-  chmod -R a+rwX /work /fallback /scripts
+  chmod -R a+rwX /work /fallback /scripts /sock
 ' || die "Testdateien ließen sich nicht erzeugen"
 
 docker run --rm "$ENCODER_IMAGE" liquidsoap --build-config 2>&1 | grep -Eq 'FDK-AAC +: yes'
@@ -147,6 +148,36 @@ for name in test shout; do
   report $? "sendung $name ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 done
 check mount http://icecast:8000/relay/aac-high aac LC 128
+
+# Klang: Werte über den Steuer-Socket, Pegel, Vorhören mit Token. Die Sendung läuft dabei ohne Aussetzer weiter,
+# auch wenn ein Hörer des Vorhörens hängt oder Werte außerhalb der Grenzen kommen.
+sound_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+check sound_meters /sock/test.sock aus
+check sound_apply /sock/test.sock an
+sleep 2
+check sound_meters /sock/test.sock an
+check audible http://icecast:8000/test/aac-high 4
+check sound_apply /sock/test.sock grenzen
+check sound_meters /sock/test.sock an
+check preview /sock/test.sock http://encoder-test:28100/preview "$TOKEN"
+# Das Vorhören läuft noch: Eingang und Sendung dürfen dabei weder verstummen noch falsch gemessen werden. add mit
+# Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen; ohne eigene Kopie verstummte so die Sendung.
+check sound_meters /sock/test.sock an
+check audible http://icecast:8000/test/aac-high 4
+check mount http://icecast:8000/test/aac-high aac LC 128
+check sound_apply /sock/test.sock aus
+sleep 2
+check sound_meters /sock/test.sock aus
+check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
+count="$(dropouts test "$sound_since")"
+[ "$count" -eq 0 ]
+report $? "sendung test beim umstellen des klangs ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+# Kette, Vorhören und Messung dürfen den Takt des Senders nicht überlasten. Rechnet die Kette zu teuer, meldet
+# Liquidsoap „Latency is too high“; die Sendung läuft dann langsamer als Echtzeit, und die Mounts hungern aus.
+# Weitergaben haben hinter ihrem Puffer einen eigenen Takt; der zur absichtlich fehlenden Weitergabe hinkt immer.
+count="$(docker logs --since "$sound_since" "$RUN-test" 2>&1 | grep 'Latency is too high' | grep -vc '\[clock\.[a-z0-9_]*_relay_[0-9]*:')"
+[ "$count" -eq 0 ]
+report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem Takt"
 
 encoder pull pull
 sleep 10

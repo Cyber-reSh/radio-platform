@@ -108,6 +108,8 @@ def make_fallback(suffix) =
 end
 main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")])
 
+{% include 'encoder/_sound.liq.twig' %}
+
 {% if passthrough %}
 # Für den durchgereichten Zweig wird der Ersatz in Format und Bitrate der Quelle kodiert. Er bekommt eine eigene
 # Instanz, weil der Encoder einen eigenen Takt führt und eine Quelle nur zu einem Takt gehören kann.
@@ -131,14 +133,14 @@ output.icecast(
   description={{ output.description|liq }},
   format={{ output.content_type|liq }},
   send_icy_metadata=true,
-  {{ output.passthrough ? 'passthrough' : 'main' }}
+  {{ output.passthrough ? 'passthrough' : 'air' }}
 )
 
 {% endfor %}
 {% for relay in relays %}
 # Weitergabe an {{ relay.protocol == 'shoutcast' ? 'Shoutcast' : 'Icecast' }} {{ relay.host }}:{{ relay.port }}. Der Puffer gibt ihr
 # einen eigenen Takt: Ein Ziel, das nicht antwortet, hält so die Streams des Senders nicht an.
-relay_source_{{ loop.index }} = buffer(id={{ (relay.id ~ '-puffer')|liq }}, {{ relay.passthrough ? 'passthrough' : 'main' }})
+relay_source_{{ loop.index }} = buffer(id={{ (relay.id ~ '-puffer')|liq }}, {{ relay.passthrough ? 'passthrough' : 'air' }})
 {% if relay.protocol == 'shoutcast' %}
 output.shoutcast(
   {{ relay.encoder }},

@@ -1,8 +1,10 @@
 //! Abgleich und Aufsicht: je Sender ein Prozess mit dem Skript aus control. Geänderte Skripte starten den
 //! Prozess neu, abgestürzte Prozesse starten nach wachsender Wartezeit (1 s, 2 s, 4 s …, gedeckelt) neu.
 
+use crate::sound::{self, SoundError};
 use control_client::write_private_atomic;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -11,14 +13,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StationScript {
     pub station: String,
     pub hash: String,
     pub script: String,
+    /// Klangwerte für `sound.apply`. Sie zählen nicht zum Hash: Eine Änderung geht live an den Prozess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptList {
     pub scripts: Vec<StationScript>,
 }
@@ -66,10 +71,13 @@ pub trait RunningProcess: Send {
 
 pub trait ProcessRunner: Send {
     fn spawn(&self, station: &str, script: &Path) -> io::Result<Box<dyn RunningProcess>>;
+    /// Schickt eine Zeile an den Steuer-Socket und liefert die Antwort ohne `END`.
+    fn command(&self, socket: &Path, line: &str) -> io::Result<String>;
 }
 
 struct Slot {
     hash: String,
+    sound: Option<Value>,
     process: Option<Box<dyn RunningProcess>>,
     state: State,
     restarts: u32,
@@ -150,11 +158,23 @@ impl<R: ProcessRunner> Agent<R> {
 
         for (station, script) in wanted {
             let path = self.script_path(&station);
-            let changed = match self.slots.get(&station) {
-                Some(slot) if slot.hash == script.hash => continue,
+            let changed = match self.slots.get_mut(&station) {
+                Some(slot) if slot.hash == script.hash => {
+                    if slot.sound != script.sound {
+                        if let Some(values) = script.sound {
+                            push_sound(&self.runner, &station, &path, slot, values);
+                        }
+                    }
+                    continue;
+                }
                 Some(_) => true,
                 None => false,
             };
+            if let Some(values) = &script.sound {
+                if let Err(e) = write_sound(&path, values) {
+                    warn!("{e}");
+                }
+            }
             if let Err(e) = write_private_atomic(&path, script.script.as_bytes()) {
                 error!("Skript für {station} ließ sich nicht nach {} schreiben: {e}. Prüfe AGENT_SCRIPT_DIR.", path.display());
                 let slot = self
@@ -176,6 +196,7 @@ impl<R: ProcessRunner> Agent<R> {
                 info!("Skript für {station} hat sich geändert; Liquidsoap startet neu.");
             }
             slot.hash = script.hash;
+            slot.sound = script.sound;
             slot.failures = 0;
             start_slot(&self.runner, &station, &path, slot, now, self.backoff_max);
         }
@@ -215,6 +236,29 @@ impl<R: ProcessRunner> Agent<R> {
         }
     }
 
+    /// Setzt neue Klangwerte: Datei für den nächsten Start und, wenn der Prozess läuft, sofort über den Socket.
+    pub fn apply_sound(&mut self, station: &str, values: Value) -> Result<(), SoundError> {
+        let path = self.script_path(station);
+        let slot = self
+            .slots
+            .get_mut(station)
+            .ok_or_else(|| SoundError::Unknown(station.to_owned()))?;
+        write_sound(&path, &values)?;
+        let line = sound::apply_line(&values);
+        slot.sound = Some(values);
+        command_slot(&self.runner, station, &path, slot, &line).map(|_| ())
+    }
+
+    /// Schickt einen Befehl an den laufenden Prozess, etwa `sound.meters`.
+    pub fn command(&mut self, station: &str, line: &str) -> Result<String, SoundError> {
+        let path = self.script_path(station);
+        let slot = self
+            .slots
+            .get_mut(station)
+            .ok_or_else(|| SoundError::Unknown(station.to_owned()))?;
+        command_slot(&self.runner, station, &path, slot, line)
+    }
+
     pub fn status(&self) -> Vec<StationStatus> {
         self.slots
             .iter()
@@ -239,6 +283,7 @@ impl Slot {
     fn empty() -> Self {
         Self {
             hash: String::new(),
+            sound: None,
             process: None,
             state: State::Stopped,
             restarts: 0,
@@ -278,6 +323,56 @@ fn start_slot<R: ProcessRunner>(
             slot.last_exit = Some(format!("Start fehlgeschlagen: {e}"));
             error!("Liquidsoap für {station} startet nicht: {e}. Prüfe LIQUIDSOAP_BIN; neuer Versuch in {} s.", delay.as_secs_f32());
         }
+    }
+}
+
+fn write_sound(script: &Path, values: &Value) -> Result<(), SoundError> {
+    let path = sound::sound_path(script);
+    write_private_atomic(&path, values.to_string().as_bytes()).map_err(|e| SoundError::File {
+        path: path.display().to_string(),
+        reason: e.to_string(),
+    })
+}
+
+/// Befehl an einen Prozess. Ohne laufenden Prozess oder offenen Socket gilt er als „startet gerade“.
+fn command_slot<R: ProcessRunner>(
+    runner: &R,
+    station: &str,
+    script: &Path,
+    slot: &Slot,
+    line: &str,
+) -> Result<String, SoundError> {
+    let socket = sound::socket_path(script);
+    if slot.process.is_none() || slot.state != State::Running || !socket.exists() {
+        return Err(SoundError::NotRunning(station.to_owned()));
+    }
+    let reply = runner
+        .command(&socket, line)
+        .map_err(|e| SoundError::Socket {
+            station: station.to_owned(),
+            reason: e.to_string(),
+        })?;
+    sound::check_reply(reply)
+}
+
+/// Neue Werte aus dem Abgleich: Datei schreiben und an den laufenden Prozess schicken. Fehler bleiben ohne Folgen für
+/// die Sendung; der Prozess liest die Datei beim nächsten Start.
+fn push_sound<R: ProcessRunner>(
+    runner: &R,
+    station: &str,
+    script: &Path,
+    slot: &mut Slot,
+    values: Value,
+) {
+    if let Err(e) = write_sound(script, &values) {
+        warn!("{e}");
+    }
+    let line = sound::apply_line(&values);
+    slot.sound = Some(values);
+    match command_slot(runner, station, script, slot, &line) {
+        Ok(_) => info!("Neue Klangwerte für {station} gelten."),
+        Err(SoundError::NotRunning(_)) => {}
+        Err(e) => warn!("{e}"),
     }
 }
 

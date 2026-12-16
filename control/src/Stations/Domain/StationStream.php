@@ -78,11 +78,18 @@ class StationStream
         return '/'.$this->station->slug().'/'.$this->template->slug();
     }
 
-    /**
-     * Durchleitung: Die Vorlage erlaubt sie, Vorlage und Quelle sind MP3, und es wurde keine Abweichung erkannt.
-     * Nur MP3, weil der Encoder die Ersatzdatei für den durchgereichten Zweig im Format der Quelle erzeugt.
-     */
+    /** Reicht der Stream die Quelle unverändert durch? Mit Klangbearbeitung kommt jeder Stream aus dem bearbeiteten Signal. */
     public function isPassthrough(): bool
+    {
+        return $this->canPassThrough() && !$this->station->isSoundEnabled();
+    }
+
+    /**
+     * Durchleitung ohne Klangbearbeitung: Die Vorlage erlaubt sie, Vorlage und Quelle sind MP3, und es wurde keine
+     * Abweichung erkannt. Nur MP3, weil der Encoder die Ersatzdatei für den durchgereichten Zweig im Format der Quelle
+     * erzeugt.
+     */
+    public function canPassThrough(): bool
     {
         return $this->template->passthroughWhenSourceMatches()
             && $this->template->codec() === 'mp3'

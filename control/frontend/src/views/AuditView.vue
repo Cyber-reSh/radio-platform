@@ -31,6 +31,12 @@ const ACTIONS: Record<string, string> = {
   'station.relay_deleted': 'Weitergabe entfernt',
   'station.source_format_mismatch': 'Quelle sendet anderes Format',
   'station.source_format_matches': 'Quelle sendet wieder das eingetragene Format',
+  'sound.applied': 'Klang auf Sendung übernommen',
+  'sound.enabled': 'Klangbearbeitung eingeschaltet',
+  'sound.disabled': 'Klangbearbeitung ausgeschaltet',
+  'sound.switch_planned': 'Umstellung des Klangs geplant',
+  'sound.switch_cancelled': 'Geplante Umstellung abgebrochen',
+  'sound.switch_expired': 'Geplante Umstellung verfallen',
   'stream_template.created': 'Vorlage angelegt',
   'stream_template.updated': 'Vorlage geändert',
 }

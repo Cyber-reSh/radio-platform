@@ -7,6 +7,7 @@ namespace App;
 use App\Delivery\Infrastructure\RecheckDnsMessage;
 use App\Live\Infrastructure\PollLiveMessage;
 use App\Settings\Application\SettingsRegistry;
+use App\Sound\Infrastructure\CheckSoundPlansMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule as SymfonySchedule;
@@ -30,11 +31,13 @@ class Schedule implements ScheduleProviderInterface
         // Takt im kleinsten erlaubten Abstand; die Handler prüfen die eingestellten Abstände selbst.
         $liveTick = max(1, (int) $this->settings->definition('live.poll_interval_seconds')->min);
         $dnsTick = max(1, (int) $this->settings->definition('delivery.dns_recheck_interval_seconds')->min);
+        $planTick = max(1, (int) $this->settings->definition('planning.check_interval_seconds')->min);
 
         return (new SymfonySchedule())
             ->stateful($this->cache)
             ->processOnlyLastMissedRun(true)
             ->add(RecurringMessage::every(\sprintf('%d seconds', $liveTick), new PollLiveMessage()))
-            ->add(RecurringMessage::every(\sprintf('%d seconds', $dnsTick), new RecheckDnsMessage()));
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $dnsTick), new RecheckDnsMessage()))
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $planTick), new CheckSoundPlansMessage()));
     }
 }

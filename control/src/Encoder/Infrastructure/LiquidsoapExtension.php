@@ -17,8 +17,19 @@ final class LiquidsoapExtension extends AbstractExtension
         return [
             new TwigFilter('liq', self::literal(...)),
             new TwigFilter('liq_bool', static fn (bool $value): string => $value ? 'true' : 'false'),
-            new TwigFilter('liq_float', static fn (int|float $value): string => rtrim(rtrim(number_format((float) $value, 3, '.', ''), '0'), '.').'.'),
+            new TwigFilter('liq_float', self::float(...)),
         ];
+    }
+
+    /** Zahl als Liquidsoap-Float: 40 wird „40.“, -1.5 bleibt „-1.5“. */
+    public static function float(int|float $value): string
+    {
+        $text = rtrim(rtrim(number_format((float) $value, 4, '.', ''), '0'), '.');
+        if ($text === '-0') {
+            $text = '0';
+        }
+
+        return str_contains($text, '.') ? $text : $text.'.';
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Live;
 
+use App\Live\Application\ListenerSampler;
 use App\Live\Infrastructure\PollLiveHandler;
 use App\Live\Infrastructure\PollLiveMessage;
 use App\Settings\Application\SettingsRegistry;
@@ -15,7 +16,8 @@ final class PollLiveHandlerTest extends LiveTestCase
         /** @var SettingsRegistry $settings */
         $settings = $this->service(SettingsRegistry::class);
         $settings->set('live.poll_interval_seconds', 30, null);
-        $handler = new PollLiveHandler($this->poller(array_fill(0, 5, '{"icestats":{}}')), $settings, $this->cache(), $this->clock);
+        $poller = $this->poller(array_fill(0, 5, '{"icestats":{}}'));
+        $handler = new PollLiveHandler($poller, new ListenerSampler($this->em(), $poller, $settings, $this->clock), $settings, $this->cache(), $this->clock);
 
         self::assertTrue($handler(new PollLiveMessage()));
         $this->clock->sleep(10);
