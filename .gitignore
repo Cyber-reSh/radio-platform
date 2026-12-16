@@ -1,0 +1,22 @@
+# Symfony
+/control/var/
+/control/vendor/
+/control/.env.local
+/control/.env.*.local
+/control/public/app/
+/control/.phpunit.cache/
+/control/phpstan-result.txt
+
+# Frontend
+/control/frontend/node_modules/
+/control/frontend/dist/
+
+# Rust
+/services/target/
+
+# Betrieb
+/deploy/origin/.env
+/deploy/**/data/
+*.log
+.DS_Store
+Thumbs.db

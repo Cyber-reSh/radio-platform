@@ -1,0 +1,24 @@
+# Prüfungen für jeden Pull Request nach main. Das Repository ist öffentlich, die Jobs laufen auf GitHub-eigenen Rechnern.
+# Die Repo-Variable CI_RUNNER schaltet auf andere Runner um.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  version-script:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versionsrechnung prüfen
+        run: bash tests/next-version.sh

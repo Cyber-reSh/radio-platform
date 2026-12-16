@@ -1,0 +1,86 @@
+# Vergibt beim Merge eines Pull Requests nach main die nächste Version: Die Stufe kommt aus den Labels des Pull Requests (major, minor oder
+# patch; ohne eines dieser Labels gilt patch). Die Datei VERSION und der Platzhalter @@VERSION@@ in README.md und docs/ werden gesetzt, ein
+# Commit und ein annotiertes Tag vMAJOR.MINOR.PATCH entstehen. Pull Requests fassen VERSION nicht an. Die Beschreibung steht in der README
+# (Abschnitt "Version und Tag"), die Rechnung in bin/next-version. Vorlage: lobecaOS.
+#
+# Ausgangspunkt ist die Version von main vor dem Merge (der erste Elternteil des Merge-Commits). Der Commit trägt [skip ci]. Die Läufe dieses
+# Ablaufs warten aufeinander. Das Tag startet .github/workflows/images.yml.
+name: Version vergeben
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    if: github.event.pull_request.merged == true
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          # Ein Personal Access Token wäre nötig, damit das Tag den Bau der Images auslöst; mit GITHUB_TOKEN startet ein Push keinen
+          # weiteren Ablauf. Deshalb ruft dieser Ablauf images.yml am Ende selbst auf (workflow_dispatch).
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Nächste Version berechnen
+        id: version
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          base="$(git show HEAD^1:VERSION | tr -d '[:space:]')"
+          new="$(bash bin/next-version "$base" "$LABELS")"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$new" >/dev/null 2>&1; then
+            echo "::error::Das Tag v$new gibt es schon. Bitte VERSION auf main prüfen und das Tag von Hand klären."
+            exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "Version $base wird zu $new (Labels: ${LABELS:-keine})"
+
+      - name: Version eintragen und Tag setzen
+        env:
+          NEW: ${{ steps.version.outputs.new }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          git config user.name "radio-platform-release"
+          git config user.email "noreply@github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          printf '%s\n' "$NEW" > VERSION
+          files="$(grep -rl '@@VERSION@@' README.md docs 2>/dev/null || true)"
+          if [ -n "$files" ]; then
+            echo "$files" | xargs sed -i "s/@@VERSION@@/$NEW/g"
+          fi
+          git add VERSION README.md docs
+          git commit -m "Version $NEW (Pull Request #$NUMBER)" -m "[skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin main; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::Der Push nach main ist dreimal gescheitert."; exit 1; fi
+            git pull --rebase origin main
+          done
+          git tag -a "v$NEW" -m "Version $NEW: $TITLE"
+          git push origin "v$NEW"
+
+      - name: Images bauen lassen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW: ${{ steps.version.outputs.new }}
+        run: |
+          if [ -f .github/workflows/images.yml ]; then
+            gh workflow run images.yml --ref "v$NEW" -f version="$NEW"
+          else
+            echo "Noch kein images.yml vorhanden, kein Bau der Images."
+          fi
