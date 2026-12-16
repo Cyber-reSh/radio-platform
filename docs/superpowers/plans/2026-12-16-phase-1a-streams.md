@@ -6,13 +6,22 @@
 
 **Architecture:** `control` (Symfony 7.4 + Vue 3) hält alle Daten und erzeugt je Sender ein Liquidsoap-Skript. `encoder-agent` (Rust) holt die Skripte und führt je Sender einen Liquidsoap-Prozess, der an den Origin-Icecast sendet. `balancer` (Rust) beantwortet alle Hörer-Adressen mit einer Weiterleitung zum Origin und kennt eigene Domains, Altadressen und Statusadressen. Alles läuft per Docker Compose auf einem Host hinter Traefik.
 
-**Tech Stack:** PHP 8.4, Symfony 7.4, Doctrine ORM 3, PostgreSQL 17, Valkey 8, Symfony Messenger und Scheduler, Vue 3 + TypeScript + Vite + Vitest, Rust (stabil, Edition 2024, tokio 1, axum, reqwest), Liquidsoap 2.x mit FDK-AAC (über opam gebaut), Icecast 2.4, Traefik 3, GitHub Actions, GHCR.
+**Tech Stack:** PHP 8.4, Symfony 7.4, Doctrine ORM 3, PostgreSQL 17 (auch Cache, Sitzungen und Warteschlange), Symfony Messenger und Scheduler, Vue 3 + TypeScript + Vite + Vitest, Rust (stabil, Edition 2024, tokio 1, axum, reqwest), Liquidsoap 2.x mit FDK-AAC (über opam gebaut), Icecast 2.4, Traefik 3, GitHub Actions, GHCR.
 
 **Spec:** `docs/superpowers/specs/2026-12-16-radio-platform-design.md`
 
 **Öffentliches Repository:** Das Encoder-Image (Liquidsoap mit FDK-AAC) bleibt privat in GHCR, weil sich die Lizenz von FDK-AAC nicht mit der GPL von Liquidsoap verträgt. Die Images `control`, `icecast` und `balancer` sind öffentlich. Interne Angaben (Adressen der Server, Zugänge, Hörerzahlen) stehen nie im Repository.
 
 **Abweichung vom Entwurf, bewusst:** In Phase 1a holt der Verteiler seine Zuordnungen per API von `control` und hält eine Kopie auf der Platte. Consul kommt erst in Phase 2 mit den Edges dazu. Das Verhalten ist dasselbe: Fällt `control` aus, verteilt der Verteiler mit dem letzten Stand weiter.
+
+## Abweichungen beim Bau
+
+- 16.12.2026: Phase 1a läuft ohne Valkey. Cache (`doctrine_dbal`), Sitzungen (`PdoSessionHandler`) und Messenger
+  (Doctrine-Transport) liegen in PostgreSQL. Valkey kommt mit Phase 1b, wenn die Statistik schnelle Zähler braucht.
+- 16.12.2026: Das Repository ist öffentlich; die CI läuft auf GitHub-eigenen Rechnern (`vars.CI_RUNNER`). Das
+  Encoder-Abbild mit FDK-AAC bleibt privat in GHCR.
+- 16.12.2026: Die Domain der Plattform steht noch nicht fest. Alle Adressen hängen an `PLATFORM_DOMAIN`, das
+  Zertifikat ist ein Wildcard über DNS-01.
 
 ## Global Constraints
 
@@ -92,10 +101,10 @@ Danach Zweig `feat/control-foundation` für PR A.
 ### Task 2: `control` – Symfony-Grundgerüst, Entwicklungsumgebung, Einstellungen
 
 **Files:**
-- Create: `control/` (Symfony 7.4 Skeleton mit `doctrine/orm`, `doctrine-migrations-bundle`, `security-bundle`, `messenger`, `redis-messenger`, `scheduler`, `mailer`, `validator`, `serializer`, `uid`, `rate-limiter`, `monolog-bundle`, `twig-bundle`, `http-client`, `process`; dev: `phpunit`, `phpstan`)
+- Create: `control/` (Symfony 7.4 Skeleton mit `doctrine/orm`, `doctrine-migrations-bundle`, `security-bundle`, `messenger` (Doctrine-Transport), `scheduler`, `mailer`, `validator`, `serializer`, `uid`, `rate-limiter`, `monolog-bundle`, `twig-bundle`, `http-client`, `process`; dev: `phpunit`, `phpstan`)
 - Create: `control/src/Settings/Definitions.php`, `SettingDefinition.php`, `SettingsRegistry.php`, `Setting.php` (Entity, Tabelle `settings`), `SettingValidationError.php`
 - Create: `control/src/Shared/Presentation/HealthController.php`, `control/src/Shared/Presentation/ApiErrorSubscriber.php`
-- Create: `deploy/dev/compose.yaml` (php 8.4-fpm mit pdo_pgsql, intl, ffmpeg; nginx; postgres:17; valkey:8; mailpit), `control/docker/Dockerfile` (mehrstufig wie `invoicer/docker/Dockerfile`: Node-Stufe auf `node:22-bookworm-slim`, PHP-Stufe)
+- Create: `deploy/dev/compose.yaml` (php 8.4-fpm mit pdo_pgsql, intl, ffmpeg; nginx; postgres:17; mailpit), `control/docker/Dockerfile` (mehrstufig wie `invoicer/docker/Dockerfile`: Node-Stufe auf `node:22-bookworm-slim`, PHP-Stufe)
 - Test: `control/tests/Settings/SettingsRegistryTest.php`, `control/tests/Shared/HealthTest.php`
 - Modify: `.github/workflows/ci.yml` (Job `control`: PHP 8.4, Dienst `postgres:17`, `composer install`, `bin/phpunit`, `vendor/bin/phpstan analyse` Stufe 8)
 
@@ -433,7 +442,7 @@ check_latin1_metadata "Mötley Crüe"                     # Shoutcast-Quelle sen
 ### Task 10: Zusammenspiel im Lauf: control → Agent → Liquidsoap → Icecast
 
 **Files:**
-- Create: `deploy/test/compose.yaml` (control mit PostgreSQL, Valkey, Worker; encoder mit Agent; icecast; gemeinsames Volume `fallback`)
+- Create: `deploy/test/compose.yaml` (control mit PostgreSQL, Worker; encoder mit Agent; icecast; gemeinsames Volume `fallback`)
 - Create: `tests/e2e/streams.sh`
 - Modify: `.github/workflows/ci.yml` (Job `e2e`, braucht `encoder` und `control`)
 
@@ -519,7 +528,7 @@ testVersionChangesWhenStreamIsDisabled()
 
 **Interfaces:**
 - Consumes: `track_plays` (Task 7), Agent-`/status` (Task 9), Icecast `status-json.xsl` unter `ICECAST_INTERNAL_URL` (Vorgabe `http://icecast:8000`).
-- Produces: `LivePoller::poll(): void` → je Sender `LiveSnapshot { listeners: array<string,int> /* je Stream */, listeners_total: int, peak_today: int, source_connected: bool, current_title: ?string, detected_format: ?string, encoder_state: string, updated_at }` in Valkey unter `live:{slug}`. Takt aus `live.poll_interval_seconds`; eine Änderung wirkt ohne Codeänderung spätestens nach dem nächsten Takt.
+- Produces: `LivePoller::poll(): void` → je Sender `LiveSnapshot { listeners: array<string,int> /* je Stream */, listeners_total: int, peak_today: int, source_connected: bool, current_title: ?string, detected_format: ?string, encoder_state: string, updated_at }` im Cache `cache.app` (Doctrine-DBAL) unter `live.{slug}`. Takt aus `live.poll_interval_seconds`; eine Änderung wirkt ohne Codeänderung spätestens nach dem nächsten Takt.
 - Produces: `GET /api/stations/{slug}/live` → `LiveSnapshot` als JSON.
 - Produces: `GET /status/{slug}/{format}`, `format` ∈ `shoutcast-7` (`<html><body>{aktuell},{1|0},{spitze},{max},{aktuell},{bitrate},{titel}</body></html>`), `currentsong` (Text, UTF-8), `icecast-json` (Aufbau wie Icecast `status-json.xsl`, `icestats.source` als Liste je Stream), `played-html` (Tabelle der letzten `status.played_history_size` Titel mit Uhrzeit). Alle Antworten UTF-8 mit Zeichensatz im Content-Type.
 - Live-Ansicht: Quelle (Icon), Format der Quelle mit Hinweis bei `source_format_mismatch` („Die Quelle sendet AAC, eingetragen ist MP3. Der MP3-Stream wird deshalb neu kodiert. Passe das Format der Quelle in den Einstellungen an.“), aktueller Titel, Hörer je Stream, Zustand des Encoders.
@@ -619,7 +628,7 @@ testTeamMemberSeesButCannotChangeHosts()
 Zweig `feat/deploy` für PR D.
 
 **Files:**
-- Create: `deploy/origin/compose.yaml`: `traefik` (v3, Ports 80/443, Wildcard-Zertifikat für `${PLATFORM_DOMAIN}` und `*.${PLATFORM_DOMAIN}` über DNS-01 (Anbieter `ACME_DNS_PROVIDER`, Vorgabe `cloudflare`, Zugangsdaten als Umgebungsvariablen des Anbieters), HTTP-01 für eigene Domains über den HTTP-Provider `/api/internal/traefik`), `control-web` (nginx), `control-php`, `control-worker` (`messenger:consume`), `control-scheduler`, `postgres` (17), `valkey` (8), `icecast`, `encoder` (Ports aus `ENCODER_PORT_RANGE` und Port+1), `balancer` (Ports aus `LEGACY_LISTENER_PORTS`); Volumes `pgdata`, `valkey`, `fallback` (control schreibt, encoder liest), `encoder-cache`, `balancer-cache`, `icecast-logs`
+- Create: `deploy/origin/compose.yaml`: `traefik` (v3, Ports 80/443, Wildcard-Zertifikat für `${PLATFORM_DOMAIN}` und `*.${PLATFORM_DOMAIN}` über DNS-01 (Anbieter `ACME_DNS_PROVIDER`, Vorgabe `cloudflare`, Zugangsdaten als Umgebungsvariablen des Anbieters), HTTP-01 für eigene Domains über den HTTP-Provider `/api/internal/traefik`), `control-web` (nginx), `control-php`, `control-worker` (`messenger:consume`), `control-scheduler`, `postgres` (17), `icecast`, `encoder` (Ports aus `ENCODER_PORT_RANGE` und Port+1), `balancer` (Ports aus `LEGACY_LISTENER_PORTS`); Volumes `pgdata`, `fallback` (control schreibt, encoder liest), `encoder-cache`, `balancer-cache`, `icecast-logs`
 - Create: `deploy/origin/.env.example` (alle Umgebungsvariablen dieses Plans mit Vorgabe und Kommentar), `deploy/origin/deploy.sh` (`status`, `backup`, `deploy <version>`, `rollback`), `deploy/origin/README.md`
 - Create: `.github/workflows/images.yml` (bei Tag `v*`: Images `ghcr.io/brightcolor/radio-platform-{control,encoder,icecast,balancer}` mit `{version}` und `latest`)
 - Modify: `README.md` (Ersteinrichtung mit `docker compose exec control-php bin/console app:setup-code`, Betrieb, Rückweg)

@@ -191,7 +191,9 @@ Mediadaten, Video später auf derselben Plattform.
   `docs/handbuch/01-05-darstellung.md`).
 - **Technik (Entscheidung von Claude):** derselbe Aufbau wie im Invoicer, damit Design und Bausteine direkt
   übernommen werden können: Symfony 7.4 als Backend mit API, Vue 3 mit TypeScript und Vite als Oberfläche,
-  PostgreSQL, Valkey, Symfony Messenger als Warteschlange, Symfony Scheduler als Planer. Rechte über Rollen und
+  PostgreSQL, Symfony Messenger als Warteschlange, Symfony Scheduler als Planer. In Phase 1a trägt PostgreSQL
+  auch Cache, Sitzungen und Warteschlange; Valkey kommt erst dazu, wenn die Statistik in Phase 1b schnelle Zähler
+  braucht (Entscheidung beim Bau am 16.12.2026: ein Dienst weniger im Betrieb, gleiche Funktion). Rechte über Rollen und
   Voter, jeder Datensatz eines Senders hängt am Sender.
 - Bereiche: Betrieb (bright color), Sender (Team des Senders), Werbekunden (nur freigegebene Berichte).
 
@@ -323,7 +325,7 @@ Ersteinrichtung: Solange kein Administrator existiert, führt jeder Aufruf auf `
 - Ein Repository mit `control/` (Symfony und Vue), `services/` (Rust-Workspace: `balancer`, `eas`, `nss`), `encoder/`
   (Liquidsoap-Image, Steuerdienst, Vorlagen), `deploy/` (Compose für Origin, cloud-init für Edges), `docs/`.
 - Images in einer privaten Registry, gebaut von der CI. Versionen und Tags vergibt die CI beim Merge.
-- Origin-Host: Compose mit Traefik (TLS), `control`, PostgreSQL, Valkey, `encoder`, Origin-Icecast, `balancer`,
+- Origin-Host: Compose mit Traefik (TLS), `control`, PostgreSQL, `encoder`, Origin-Icecast, `balancer`,
   Vector, Consul-Server.
 - Geheimnisse (API-Schlüssel für Hetzner und Cloudflare, Schlüssel der Knoten) kommen in die `.env` und in den Tresor.
 - Überwachung: `/healthz` und Prometheus-Metriken je Dienst, Prüfungen in Uptime Kuma.
