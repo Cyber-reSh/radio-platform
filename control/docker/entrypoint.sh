@@ -14,7 +14,9 @@ case "${1:-web}" in
     ;;
   migrate)
     php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
-    exec php bin/console app:stats:partitions
+    php bin/console app:stats:partitions
+    # Ohne GeoIP läuft alles weiter, nur Region und Netzbetreiber bleiben leer; der Worker versucht es täglich erneut.
+    php bin/console app:geoip:update || echo "GeoIP-Datenbanken nicht geladen. Region und Netzbetreiber bleiben vorerst leer; der Worker versucht es täglich erneut." >&2
     ;;
   setup-code)
     exec php bin/console app:setup-code

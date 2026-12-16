@@ -15,6 +15,7 @@ x-control-env: &control-env
   INTERNAL_TOKEN_ENCODER: e2e-encoder-token
   INTERNAL_TOKEN_BALANCER: e2e-balancer-token
   INTERNAL_TOKEN_TRAEFIK: e2e-traefik-token
+  INGEST_TOKENS: origin=e2e-ingest-token-0123456789abcdef0123456
   PLATFORM_DOMAIN: radio.test
   PLATFORM_HOST: stream.radio.test
   APP_HOST: app.radio.test

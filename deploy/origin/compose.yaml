@@ -17,6 +17,11 @@ x-control-env: &control-env
   INTERNAL_TOKEN_ENCODER: ${INTERNAL_TOKEN_ENCODER:?INTERNAL_TOKEN_ENCODER fehlt in .env}
   INTERNAL_TOKEN_BALANCER: ${INTERNAL_TOKEN_BALANCER:?INTERNAL_TOKEN_BALANCER fehlt in .env}
   INTERNAL_TOKEN_TRAEFIK: ${INTERNAL_TOKEN_TRAEFIK:?INTERNAL_TOKEN_TRAEFIK fehlt in .env}
+  # Knoten mit Zugriffsprotokoll; Edges kommen in Phase 2 dazu.
+  INGEST_TOKENS: ${NODE_NAME:-origin}=${INGEST_TOKEN:?INGEST_TOKEN fehlt in .env}
+  GEOIP_DIR: /geoip
+  GEOIP_CITY_URL: ${GEOIP_CITY_URL:-https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz}
+  GEOIP_ASN_URL: ${GEOIP_ASN_URL:-https://download.db-ip.com/free/dbip-asn-lite-{month}.mmdb.gz}
   PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?PLATFORM_DOMAIN fehlt in .env}
   PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
   APP_HOST: ${APP_HOST:-app.${PLATFORM_DOMAIN}}
@@ -127,6 +132,8 @@ services:
     image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
     command: migrate
     environment: *control-env
+    volumes:
+      - geoip:/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -139,6 +146,7 @@ services:
     volumes:
       - fallback:/fallback
       - control-var:/app/var
+      - geoip:/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -153,6 +161,7 @@ services:
       disable: true
     volumes:
       - fallback:/fallback
+      - geoip:/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -259,4 +268,5 @@ volumes:
   balancer-data:
   icecast-logs:
   traefik-logs:
+  geoip:
   vector-data:

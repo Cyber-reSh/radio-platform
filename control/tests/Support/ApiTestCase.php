@@ -78,7 +78,7 @@ abstract class ApiTestCase extends WebTestCase
     }
 
     /**
-     * @param array<string, mixed>|null $body
+     * @param array<array-key, mixed>|null $body
      * @param array<string, string>     $headers
      */
     protected function json(string $method, string $uri, ?array $body = null, array $headers = []): mixed

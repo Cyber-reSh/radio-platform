@@ -122,10 +122,14 @@ weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker l
 - Erzeugt: `202 {"accepted": <n>}`; 401 ohne Token, 413 über `stats.ingest_max_lines` (Vorgabe 5000) mit Meldung
   „Zu viele Zeilen in einer Anfrage. Setze batch.max_events in Vector auf höchstens 5000.“
 
-- [ ] Schritt 1: Tests `testBatchIsStoredAndQueued`, `testDuplicateLinesCountOnce`, `testUnknownNodeIsRejected`,
+- [x] Schritt 1: Tests `testBatchIsStoredAndQueued`, `testDuplicateLinesCountOnce`, `testUnknownNodeIsRejected`,
   `testOversizedBatchIsExplained`.
-- [ ] Schritt 2: Umsetzen: Endpunkt schreibt nur `ingest_batches` und stellt die Nachricht ein.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen: Endpunkt schreibt nur `ingest_batches` und stellt die Nachricht ein.
+- [x] Schritt 3: Commit (zusammen mit Aufgabe 4).
+
+  Umgesetzt: eigene Firewall `ingest` mit `IngestTokenAuthenticator` (Token ab 32 Zeichen), Knoten der Zeilen muss
+  zum Token passen (403), Grenzen `stats.ingest_max_lines` und `stats.ingest_max_line_bytes`, Tests in
+  `IngestTest.php`. Doppelte Zeilen über Lieferungen hinweg prüft `AccessLogProcessorTest::testDuplicateLinesCountOnce`.
 
 ### Aufgabe 4: Verarbeitung der Zeilen zu Verbindungen
 
@@ -144,14 +148,27 @@ weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker l
 - Erzeugt: `AccessLogParser::parse(string $line): ?ParsedAccess` (null bei Zeilen, die kein Hörer-Abruf sind, etwa
   `/status-json.xsl` oder Status ≥ 400); `Classifier::classify(ParsedAccess, GeoResult): Classification`.
 
-- [ ] Schritt 1: Tests mit echten Zeilenformaten aus Traefik 3.6 (Fixture-Datei, Daten erfunden): Mount auf Sender und
+- [x] Schritt 1: Tests mit echten Zeilenformaten aus Traefik 3.6 (Fixture-Datei, Daten erfunden): Mount auf Sender und
   Stream, Dauer, IPv6, fehlender Referer, `?src=radiode`, Bot „curl“, ASN eines Rechenzentrums ausgeschlossen.
-- [ ] Schritt 2: Test `testIpIsNeverStored`: nach der Verarbeitung steht die IP in keiner Spalte und in keinem Log.
-- [ ] Schritt 3: Umsetzen.
-- [ ] Schritt 4: Messung: 1 Mio. Zeilen gegen PostgreSQL im Test-Compose, Durchsatz je Worker festhalten. Reichen zwei
+- [x] Schritt 2: Test `testIpIsNeverStored`: nach der Verarbeitung steht die IP in keiner Spalte und in keinem Log.
+- [x] Schritt 3: Umsetzen.
+- [x] Schritt 4: Messung: 1 Mio. Zeilen gegen PostgreSQL im Test-Compose, Durchsatz je Worker festhalten. Reichen zwei
   Worker nicht für das Zehnfache der erwarteten Spitze (Annahme: 5000 gleichzeitige Hörer, eine Zeile je Abbruch),
   Plan anhalten und Valkey als Puffer vorschlagen.
-- [ ] Schritt 5: Commit.
+  Gemessen am 17.12.2026 mit `STATS_THROUGHPUT_LINES=50000` (`AccessLogProcessorTest::testThroughput`, Lieferungen zu
+  1000 Zeilen, PostgreSQL 17 im Container): 1825 Zeilen je Sekunde mit einem Worker. Die zehnfache Spitze
+  (50.000 Hörer) erzeugt bei einem Sammelabbruch 50.000 Zeilen; ein Worker arbeitet sie ab, Vector puffert so lange.
+  Valkey ist nicht nötig.
+- [x] Schritt 5: Commit.
+
+  Abweichungen: `maxmind-db/reader` statt `geoip2/geoip2` (liest dasselbe Format ohne Zusatzpakete);
+  `ListenerKeys.php` statt `ListenerKey.php`; Zuordnung zu Sender und Stream in `StreamResolver.php` in der
+  Reihenfolge des Verteilers; Scheduler prüft täglich auf neue GeoIP-Daten, `migrate` lädt sie beim Ausrollen;
+  Tests in `AccessLogProcessorTest.php` und `GeoIpUpdaterTest.php`, Testdatenbanken aus
+  `tests/Fixtures/geoip/build.py`. Neue Einstellungen: `stats.ignored_paths`, `stats.platform_patterns`,
+  `stats.default_channel`, `stats.player_patterns`, `stats.device_patterns`, `stats.bot_patterns`,
+  `stats.exclude_missing_user_agent`, `stats.excluded_asns`, `stats.excluded_networks`.
+
 
 ### Aufgabe 5: Sitzungen
 

@@ -76,3 +76,9 @@ Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle
 - `vector` liefert jede Zeile an control (`INGEST_TOKEN`). Antwortet control nicht, puffert Vector bis
   `VECTOR_BUFFER_MAX_BYTES` im Volume `vector-data` und liefert nach. Prüfen: `docker compose logs vector`.
 - Test: `bash vector/tests/vector.test.sh` (Lieferung mit 503 und 202, Drehen, Aufbewahrung).
+- control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
+  Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in
+  den Einstellungen unter „Statistik“.
+- Region und Netzbetreiber kommen aus DB-IP Lite im Volume `geoip`. `migrate` lädt die Datenbanken, der Worker prüft
+  täglich auf neue. Von Hand: `docker compose exec control php bin/console app:geoip:update --force`. Fehlen sie,
+  bleiben Region und Netzbetreiber leer, gezählt wird trotzdem.
