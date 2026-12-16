@@ -1,0 +1,20 @@
+import { fileURLToPath, URL } from 'node:url'
+// defineConfig aus vitest/config: kennt zusätzlich den Block `test`, sonst bricht vue-tsc den Bau ab.
+import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
+
+// Adresse des Symfony-Servers in der Entwicklung (`symfony serve` oder `php -S`).
+const controlUrl = process.env.CONTROL_DEV_URL ?? 'http://127.0.0.1:8180'
+
+export default defineConfig({
+  plugins: [vue()],
+  base: '/app/',
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  build: { outDir: '../public/app', emptyOutDir: true },
+  server: {
+    port: Number(process.env.FRONTEND_DEV_PORT ?? 5180),
+    proxy: { '/api': controlUrl, '/status': controlUrl, '/healthz': controlUrl },
+  },
+  // Tests liegen unter tests/, damit vue-tsc -b sie nicht mit den Typen der App prüft.
+  test: { environment: 'jsdom', include: ['tests/**/*.spec.ts'], setupFiles: ['tests/setup.ts'], testTimeout: 20_000 },
+})

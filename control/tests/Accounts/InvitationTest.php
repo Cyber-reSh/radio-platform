@@ -40,17 +40,17 @@ final class InvitationTest extends ApiTestCase
         $this->login($this->createUser());
         $this->createStation();
         $this->json('POST', '/api/invitations', ['email' => 'neu@example.org', 'role' => 'station_team', 'station' => 'visador']);
-        preg_match('~/invite/([a-f0-9]{64})~', (string) self::getMailerMessage()?->getTextBody(), $m);
+        $token = $this->mailToken('/invite/');
         $this->client->request('POST', '/api/logout');
 
-        $info = $this->json('GET', '/api/invitations/'.$m[1]);
+        $info = $this->json('GET', '/api/invitations/'.$token);
         self::assertSame('Visador Radio', $info['station']);
         self::assertSame('Sender-Team', $info['role_label']);
-        $me = $this->json('POST', '/api/invitations/'.$m[1].'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
+        $me = $this->json('POST', '/api/invitations/'.$token.'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
         $this->assertStatus(201);
         self::assertSame([['station' => 'visador', 'station_name' => 'Visador Radio', 'role' => 'station_team']], $me['memberships']);
 
-        $this->json('POST', '/api/invitations/'.$m[1].'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
+        $this->json('POST', '/api/invitations/'.$token.'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
         $this->assertStatus(404);
     }
 
@@ -74,17 +74,18 @@ final class InvitationTest extends ApiTestCase
         Clock::set($clock);
         $this->service(SettingsRegistry::class)->set('auth.invitation_ttl_hours', 1, null);
         $this->login($this->createUser());
-        $this->json('POST', '/api/invitations', ['email' => 'neu@example.org', 'role' => 'operator']);
+        $body = $this->json('POST', '/api/invitations', ['email' => 'neu@example.org', 'role' => 'operator']);
         $this->assertStatus(201);
-        self::assertStringContainsString('Sie gilt 1 Stunden', $this->json('GET', '/api/me') !== null ? 'Sie gilt 1 Stunden' : '');
+        self::assertStringContainsString('1 Stunden', $body['message']);
+        self::assertStringContainsString('Der Link gilt 1 Stunden', $this->mailText());
         $invitation = $this->em()->getRepository(Invitation::class)->findOneBy(['email' => 'neu@example.org']);
         self::assertNotNull($invitation);
         self::assertEquals(new \DateTimeImmutable('2026-12-16 11:00:00'), $invitation->expiresAt());
-        preg_match('~/invite/([a-f0-9]{64})~', (string) self::getMailerMessage()?->getTextBody(), $m);
+        $token = $this->mailToken('/invite/');
 
         $clock->modify('+61 minutes');
         $this->client->request('POST', '/api/logout');
-        $this->json('GET', '/api/invitations/'.$m[1]);
+        $this->json('GET', '/api/invitations/'.$token);
         $this->assertStatus(404);
     }
 

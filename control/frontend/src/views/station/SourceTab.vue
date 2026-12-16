@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import CopyField from '@/components/CopyField.vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import { api, errorMessage } from '@/api'
+import { useForm } from '@/lib/useForm'
+import type { Connection, StationDetail } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const emit = defineEmits<{ changed: [] }>()
+const connection = ref<Connection | null>(null)
+const connectionError = ref<string | null>(null)
+const form = ref({
+  source_mode: props.station.source_mode,
+  source_protocol: props.station.source_protocol,
+  pull_url: props.station.pull_url ?? '',
+  source_codec: props.station.source_codec,
+  source_bitrate: props.station.source_bitrate,
+})
+const saved = ref<string | null>(null)
+const { busy, error, fields, run } = useForm()
+
+async function loadConnection(): Promise<void> {
+  if (!props.manage) return
+  try {
+    connection.value = await api<Connection>('GET', `/api/stations/${props.station.slug}/connection`)
+  } catch (e) {
+    connectionError.value = errorMessage(e)
+  }
+}
+
+async function save(): Promise<void> {
+  saved.value = null
+  const body = { ...form.value, pull_url: form.value.source_mode === 'pull' ? form.value.pull_url : null }
+  const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
+  if (result === undefined) return
+  saved.value = 'Die Quelle ist gespeichert. Der Encoder übernimmt sie beim nächsten Abgleich.'
+  emit('changed')
+  await loadConnection()
+}
+
+async function newPassword(): Promise<void> {
+  if (!window.confirm('Neues Passwort erzeugen? Das Sendeprogramm verbindet sich danach erst wieder, wenn du dort das neue Passwort einträgst.')) return
+  const result = await run(() => api<{ password: string; message: string }>('POST', `/api/stations/${props.station.slug}/source-password`))
+  if (!result) return
+  saved.value = result.message
+  await loadConnection()
+}
+
+onMounted(loadConnection)
+</script>
+
+<template>
+  <div class="bc-panel__body">
+    <ErrorAlert :message="error" />
+    <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Übernommen</p><p>{{ saved }}</p></div>
+    <div v-if="station.source_format_mismatch" class="bc-alert bc-alert--warn" role="status">
+      <p class="bc-alert__title">Die Quelle sendet ein anderes Format</p>
+      <p>Eingestellt ist {{ station.source_codec.toUpperCase() }} mit {{ station.source_bitrate }} kbps, ankommt {{ station.detected_format }}. Der MP3-Stream wird deshalb neu codiert. Passe die Angabe unten an oder stell das Sendeprogramm um.</p>
+    </div>
+
+    <div class="rp-grid-2">
+      <form class="rp-stack" @submit.prevent="save">
+        <h3 style="margin: 0">So kommt das Programm herein</h3>
+        <div>
+          <label for="source-mode">Art der Quelle</label>
+          <select id="source-mode" v-model="form.source_mode" class="bc-select" :disabled="!manage">
+            <option value="push">Das Sendeprogramm verbindet sich mit der Plattform</option>
+            <option value="pull">Die Plattform holt einen bestehenden Stream ab</option>
+          </select>
+        </div>
+        <div v-if="form.source_mode === 'push'">
+          <label for="source-protocol">Protokoll des Sendeprogramms</label>
+          <select id="source-protocol" v-model="form.source_protocol" class="bc-select" :disabled="!manage">
+            <option value="icecast">Icecast (Mount /live, Benutzer source)</option>
+            <option value="shoutcast">Shoutcast v1 (nur Passwort, Port + 1)</option>
+          </select>
+        </div>
+        <div v-else>
+          <label for="source-url">Adresse des Streams</label>
+          <input id="source-url" v-model="form.pull_url" class="bc-input rp-mono" type="url" placeholder="https://…" :disabled="!manage" :aria-invalid="!!fields.pull_url" />
+        </div>
+        <div class="rp-grid-2">
+          <div>
+            <label for="source-codec">Format der Quelle</label>
+            <select id="source-codec" v-model="form.source_codec" class="bc-select" :disabled="!manage">
+              <option value="mp3">MP3</option>
+              <option value="aac">AAC</option>
+            </select>
+          </div>
+          <div>
+            <label for="source-bitrate">Bitrate der Quelle</label>
+            <div class="bc-addon"><input id="source-bitrate" v-model.number="form.source_bitrate" class="bc-input" type="number" min="16" max="512" :disabled="!manage" :aria-invalid="!!fields.source_bitrate" /><span>kbps</span></div>
+          </div>
+        </div>
+        <p class="rp-hint">Sendet die Quelle MP3 in der Bitrate des MP3-Streams, reicht die Plattform sie unverändert durch.</p>
+        <div v-if="manage" class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Quelle speichern</button></div>
+      </form>
+
+      <div v-if="manage && form.source_mode === 'push'">
+        <h3 style="margin-top: 0">Zugangsdaten für das Sendeprogramm</h3>
+        <ErrorAlert :message="connectionError" />
+        <dl v-if="connection" class="rp-facts">
+          <dt>Server</dt><dd><CopyField :value="connection.host" label="Server" /></dd>
+          <dt>Port</dt>
+          <dd>
+            <CopyField :value="String(connection.protocol === 'shoutcast' ? connection.shoutcast_port : connection.port)" label="Port" />
+            <p class="rp-hint">{{ connection.protocol === 'shoutcast' ? `Shoutcast v1 sendet auf Port ${connection.shoutcast_port}.` : `Icecast-Quellen nutzen Port ${connection.port}, Shoutcast-v1-Quellen Port ${connection.shoutcast_port}.` }}</p>
+          </dd>
+          <template v-if="connection.protocol === 'icecast'">
+            <dt>Mount</dt><dd><CopyField :value="connection.mount" label="Mount" /></dd>
+            <dt>Benutzer</dt><dd><CopyField :value="connection.user" label="Benutzer" /></dd>
+          </template>
+          <dt>Passwort</dt>
+          <dd>
+            <CopyField :value="connection.password" label="Passwort" />
+            <button class="bc-button bc-button--secondary" type="button" style="margin-top: 8px" :disabled="busy" @click="newPassword">Neues Passwort erzeugen</button>
+          </dd>
+        </dl>
+        <p v-else-if="!connectionError" class="rp-loading">Lade Zugangsdaten …</p>
+      </div>
+    </div>
+  </div>
+</template>

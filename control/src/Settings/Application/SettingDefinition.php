@@ -15,6 +15,7 @@ final readonly class SettingDefinition
     public const TYPE_LIST = 'list';
 
     /**
+     * @param int|string|bool|list<string> $default
      * @param list<string>|null $allowed     erlaubte Werte bei Texten
      * @param string|null       $itemPattern Muster für jeden Eintrag einer Liste
      */

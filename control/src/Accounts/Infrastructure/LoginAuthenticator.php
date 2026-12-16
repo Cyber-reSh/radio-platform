@@ -36,7 +36,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
     ) {
     }
 
-    public function supports(Request $request): ?bool
+    public function supports(Request $request): bool
     {
         return $request->getPathInfo() === '/api/login' && $request->isMethod('POST');
     }

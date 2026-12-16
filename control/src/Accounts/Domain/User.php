@@ -112,8 +112,13 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     {
     }
 
+    /** @return non-empty-string */
     public function getUserIdentifier(): string
     {
+        if ($this->email === '') {
+            throw new \LogicException('Ein Konto ohne E-Mail-Adresse kann sich nicht anmelden.');
+        }
+
         return $this->email;
     }
 }

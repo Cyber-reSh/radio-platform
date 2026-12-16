@@ -86,7 +86,7 @@ final readonly class InvitationController
         $this->audit->record($actor, 'invitation.created', $station !== null ? 'station' : 'platform', $station?->slug(), ['email' => $email, 'role' => $role]);
         $this->em->flush();
 
-        $sent = $this->mailer->send($email, $station !== null ? sprintf('Einladung ins Team von %s', $station->name()) : 'Einladung in den Betrieb der Radio-Plattform', 'invitation', [
+        $sent = $this->mailer->send($email, $station !== null ? sprintf('Einladung ins Team von %s', $station->name()) : sprintf('Einladung in den Betrieb von %s', $this->settings->string('platform.name')), 'invitation', [
             'station' => $station?->name(), 'role' => self::ROLE_LABELS[$role], 'invited_by' => $actor->name(),
             'url' => sprintf('https://%s/invite/%s', $this->platform->appHost, $token),
             'expires_at' => $expiresAt, 'hours' => $hours,

@@ -1,0 +1,111 @@
+/**
+ * Zugang zur API. Jeder Fehler kommt als ApiError mit einer deutschen Meldung an, die Ursache und nächsten Schritt nennt:
+ * Meldungen der API werden übernommen, alles andere (HTML-Fehlerseiten, Zeitüberschreitung, Netzwerkfehler) übersetzt.
+ */
+
+/** Wartezeit, bis eine Anfrage als „antwortet nicht“ gilt. */
+export const DEFAULT_TIMEOUT_MS = 20_000
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly fields: Record<string, string>
+  readonly errorId: string | null
+
+  constructor(status: number, code: string, message: string, fields: Record<string, string> = {}, errorId: string | null = null) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.fields = fields
+    this.errorId = errorId
+  }
+}
+
+type UnauthorizedHandler = (error: ApiError) => void
+let onUnauthorized: UnauthorizedHandler | null = null
+
+/** Wird aufgerufen, wenn die Sitzung abgelaufen ist (401 außerhalb der Anmeldung). */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  onUnauthorized = handler
+}
+
+interface ApiErrorBody {
+  error?: { code?: string; message?: string; fields?: Record<string, string>; error_id?: string }
+}
+
+function statusMessage(status: number): string {
+  if (status === 502 || status === 503 || status === 504) {
+    return `Der Server ist gerade nicht erreichbar (Status ${status}). Versuch es in ein paar Minuten noch einmal.`
+  }
+  if (status === 413) return 'Die Datei oder Anfrage ist zu groß. Wähle eine kleinere Datei.'
+  if (status === 429) return 'Zu viele Anfragen in kurzer Zeit. Warte einen Moment und versuch es dann noch einmal.'
+  if (status === 404) return 'Diese Adresse gibt es nicht. Lade die Seite neu oder geh zurück zur Übersicht.'
+  if (status === 403) return 'Dafür fehlen dir die Rechte. Frag den Betreiber der Plattform.'
+  if (status === 401) return 'Du bist nicht mehr angemeldet. Melde dich bitte neu an.'
+  if (status >= 500) return `Auf dem Server ist ein Fehler aufgetreten (Status ${status}). Versuch es später noch einmal; bleibt er, melde dich beim Betreiber.`
+
+  return `Die Anfrage wurde abgelehnt (Status ${status}). Prüfe die Eingaben und versuch es noch einmal.`
+}
+
+export interface ApiOptions {
+  timeoutMs?: number
+  /** Bei 401 nicht zur Anmeldung leiten (Anmelde- und Sitzungsabfragen). */
+  allowUnauthorized?: boolean
+}
+
+export async function api<T>(method: string, path: string, body?: unknown, options: ApiOptions = {}): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  let response: Response
+  try {
+    const init: RequestInit = {
+      method,
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    }
+    if (body instanceof FormData) {
+      init.body = body
+    } else if (body !== undefined) {
+      init.body = JSON.stringify(body)
+      init.headers = { ...init.headers, 'Content-Type': 'application/json' }
+    }
+    response = await fetch(path, init)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError(0, 'timeout', 'Der Server antwortet nicht. Prüfe deine Verbindung und versuch es in einer Minute noch einmal.')
+    }
+    throw new ApiError(0, 'network', 'Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuch es noch einmal.')
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (response.status === 204) return undefined as T
+
+  const isJson = (response.headers.get('Content-Type') ?? '').includes('json')
+  const data: unknown = isJson ? await response.json().catch(() => null) : null
+
+  if (response.ok) {
+    if (!isJson) throw new ApiError(response.status, 'unexpected_response', 'Der Server hat unerwartet geantwortet. Lade die Seite neu.')
+    return data as T
+  }
+
+  const payload = (data as ApiErrorBody | null)?.error
+  const error = new ApiError(
+    response.status,
+    payload?.code ?? `http_${response.status}`,
+    payload?.message ?? statusMessage(response.status),
+    payload?.fields ?? {},
+    payload?.error_id ?? null,
+  )
+  if (response.status === 401 && !options.allowUnauthorized && onUnauthorized) onUnauthorized(error)
+  throw error
+}
+
+/** Lesbare Meldung zu beliebigen Fehlern, auch zu Fehlern im eigenen Code. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.errorId ? `${error.message} (Fehlerkennung ${error.errorId})` : error.message
+
+  return 'In der Oberfläche ist ein Fehler aufgetreten. Lade die Seite neu; bleibt er, melde dich beim Betreiber.'
+}

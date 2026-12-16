@@ -77,7 +77,10 @@ abstract class ApiTestCase extends WebTestCase
         $this->client->loginUser($user, 'main');
     }
 
-    /** @param array<string, mixed>|null $body */
+    /**
+     * @param array<string, mixed>|null $body
+     * @param array<string, string>     $headers
+     */
     protected function json(string $method, string $uri, ?array $body = null, array $headers = []): mixed
     {
         $server = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'];
@@ -88,6 +91,26 @@ abstract class ApiTestCase extends WebTestCase
         $content = (string) $this->client->getResponse()->getContent();
 
         return $content === '' ? null : json_decode($content, true);
+    }
+
+    /** Text der Mail Nummer $index, die im Test verschickt wurde. */
+    protected function mailText(int $index = 0): string
+    {
+        $message = self::getMailerMessage($index);
+        self::assertInstanceOf(\Symfony\Component\Mime\Email::class, $message, sprintf('Es wurde keine Mail Nummer %d verschickt.', $index));
+
+        return (string) $message->getTextBody();
+    }
+
+    /** Token aus dem Link der Mail Nummer $index, etwa für /invite/ oder /password/reset/. */
+    protected function mailToken(string $pathPrefix, int $index = 0): string
+    {
+        $text = $this->mailText($index);
+        if (preg_match('~'.preg_quote($pathPrefix, '~').'([a-f0-9]{64})~', $text, $m) !== 1) {
+            self::fail(sprintf('Die Mail enthält keinen Link mit %s.', $pathPrefix));
+        }
+
+        return $m[1];
     }
 
     protected function responseStatus(): int

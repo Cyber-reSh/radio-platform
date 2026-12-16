@@ -34,6 +34,7 @@ final class SettingsRegistry implements ResetInterface
         return $definitions[$key];
     }
 
+    /** @return int|string|bool|list<string> */
     public function get(string $key): int|string|bool|array
     {
         $definition = $this->definition($key);
@@ -61,7 +62,7 @@ final class SettingsRegistry implements ResetInterface
     {
         $value = $this->get($key);
 
-        return \is_array($value) ? array_values(array_map('strval', $value)) : [];
+        return \is_array($value) ? array_map('strval', $value) : [];
     }
 
     /**
@@ -120,6 +121,7 @@ final class SettingsRegistry implements ResetInterface
         return $result;
     }
 
+    /** @return int|string|bool|list<string> */
     private function validate(SettingDefinition $d, mixed $value): int|string|bool|array
     {
         $label = $d->label;
@@ -150,6 +152,9 @@ final class SettingsRegistry implements ResetInterface
                     throw new SettingValidationError(sprintf('„%s“ darf nicht leer sein.', $label), $d->key);
                 }
                 $value = trim($value);
+                if ($d->max !== null && mb_strlen($value) > $d->max) {
+                    throw new SettingValidationError(sprintf('„%s“ darf höchstens %d Zeichen lang sein.', $label, $d->max), $d->key);
+                }
                 if ($d->allowed !== null && !\in_array($value, $d->allowed, true)) {
                     throw new SettingValidationError(sprintf('Für „%s“ sind nur diese Werte erlaubt: %s.', $label, implode(', ', $d->allowed)), $d->key);
                 }

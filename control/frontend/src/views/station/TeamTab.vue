@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { Trash2 } from '@lucide/vue'
+import ErrorAlert from '@/components/ErrorAlert.vue'
+import MailSentNotice from '@/components/MailSentNotice.vue'
+import { api, errorMessage } from '@/api'
+import { formatDateTime } from '@/format'
+import { session } from '@/session'
+import { useForm } from '@/lib/useForm'
+import type { Member, MembershipRole, StationDetail } from '@/types'
+
+const props = defineProps<{ station: StationDetail; manage: boolean }>()
+const members = ref<Member[] | null>(null)
+const error = ref<string | null>(null)
+const email = ref('')
+const role = ref<MembershipRole>('station_team')
+const invited = ref<string | null>(null)
+const invite = useForm()
+
+async function load(): Promise<void> {
+  try {
+    members.value = (await api<{ members: Member[] }>('GET', `/api/stations/${props.station.slug}/members`)).members
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+}
+
+async function changeRole(member: Member, next: MembershipRole): Promise<void> {
+  error.value = null
+  try {
+    await api('PATCH', `/api/stations/${props.station.slug}/members/${member.user_id}`, { role: next })
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+  await load()
+}
+
+async function remove(member: Member): Promise<void> {
+  if (!window.confirm(`${member.name} aus dem Team von ${props.station.name} entfernen? Das Konto bleibt bestehen.`)) return
+  error.value = null
+  try {
+    await api('DELETE', `/api/stations/${props.station.slug}/members/${member.user_id}`)
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+  await load()
+}
+
+async function sendInvite(): Promise<void> {
+  invited.value = null
+  const result = await invite.run(() => api<{ message: string }>('POST', '/api/invitations', { email: email.value, role: role.value, station: props.station.slug }))
+  if (!result) return
+  invited.value = result.message
+  email.value = ''
+  await load()
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="bc-panel__body" style="padding-bottom: 0">
+    <ErrorAlert :message="error" />
+  </div>
+  <p v-if="!members && !error" class="rp-loading bc-panel__body">Lade Team …</p>
+  <div v-else-if="members" class="bc-table-wrap">
+    <table class="bc-table">
+      <thead><tr><th>Name</th><th class="bc-hide-narrow">Rolle</th><th class="bc-hide-narrow">Zuletzt angemeldet</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
+      <tbody>
+        <tr v-for="member in members" :key="member.user_id">
+          <td>
+            <span class="bc-row-title">{{ member.name }}</span>
+            <span class="bc-row-sub">{{ member.email }}<span class="bc-only-narrow"> · {{ member.role_label }} · {{ formatDateTime(member.last_login_at) }}</span></span>
+          </td>
+          <td class="bc-hide-narrow">
+            <select class="bc-select" :value="member.role" :aria-label="`Rolle von ${member.name}`" :disabled="member.user_id === session.user?.id && !session.user?.is_operator" @change="changeRole(member, ($event.target as HTMLSelectElement).value as MembershipRole)">
+              <option value="station_admin">Sender-Admin</option>
+              <option value="station_team">Sender-Team</option>
+            </select>
+          </td>
+          <td class="bc-hide-narrow">{{ formatDateTime(member.last_login_at) }}</td>
+          <td>
+            <div class="bc-row-actions">
+              <button class="bc-button bc-button--icon bc-button--danger" type="button" :title="`${member.name} entfernen`" @click="remove(member)">
+                <Trash2 aria-hidden="true" /><span class="bc-sr">{{ member.name }} entfernen</span>
+              </button>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <form class="bc-panel__body" @submit.prevent="sendInvite">
+    <h3 style="margin-top: 0">Jemanden einladen</h3>
+    <ErrorAlert title="Einladung nicht verschickt" :message="invite.error.value" />
+    <MailSentNotice title="Einladung verschickt" :message="invited" />
+    <div class="bc-formgrid">
+      <label for="invite-email">E-Mail-Adresse</label>
+      <input id="invite-email" v-model="email" class="bc-input" type="email" required :aria-invalid="!!invite.fields.value.email" />
+      <label for="invite-role">Rolle</label>
+      <div>
+        <select id="invite-role" v-model="role" class="bc-select">
+          <option value="station_team">Sender-Team: sieht Streams, Daten und Statistik</option>
+          <option value="station_admin">Sender-Admin: verwaltet zusätzlich Quelle, Streams und Team</option>
+        </select>
+      </div>
+    </div>
+    <div class="rp-actions rp-actions--end" style="margin-top: 16px"><button class="bc-button" type="submit" :disabled="invite.busy.value">Einladung schicken</button></div>
+  </form>
+</template>

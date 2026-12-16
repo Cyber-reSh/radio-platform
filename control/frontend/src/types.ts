@@ -1,0 +1,116 @@
+export type MembershipRole = 'station_admin' | 'station_team'
+
+export interface Me {
+  id: string
+  name: string
+  email: string
+  is_operator: boolean
+  memberships: { station: string; station_name: string; role: MembershipRole }[]
+}
+
+export interface Meta {
+  spam_folder_notice: string
+  version: string
+  platform_name: string
+  platform_host: string
+  ingest_host: string
+}
+
+export interface StationSummary {
+  slug: string
+  name: string
+  enabled: boolean
+  source_mode: 'push' | 'pull'
+  streams: number
+}
+
+export interface StationDetail extends StationSummary {
+  source_protocol: 'icecast' | 'shoutcast'
+  pull_url: string | null
+  source_codec: 'mp3' | 'aac'
+  source_bitrate: number
+  source_format_mismatch: boolean
+  detected_format: string | null
+  harbor_port: number
+  alert_emails: string[]
+  fallback: { name: string; updated_at: string | null } | null
+}
+
+export interface StreamUrl { channel: string; label: string; url: string }
+
+export interface StationStream {
+  template: string
+  name: string
+  mount: string
+  codec: 'aac' | 'mp3'
+  aac_profile: 'lc' | 'he' | 'he_v2' | null
+  bitrate: number
+  passthrough: boolean
+  enabled: boolean
+  delivery_mode: 'redirect' | 'proxy'
+  url: string
+  playlists: { m3u: string; pls: string }
+  urls: StreamUrl[]
+}
+
+export interface Connection {
+  host: string
+  port: number
+  shoutcast_port: number
+  mount: string
+  user: string
+  password: string
+  protocol: 'icecast' | 'shoutcast'
+  source_mode: 'push' | 'pull'
+}
+
+export interface StreamTemplate {
+  id: string
+  slug: string
+  name: string
+  codec: 'aac' | 'mp3'
+  aac_profile: 'lc' | 'he' | 'he_v2' | null
+  bitrate: number
+  samplerate: number
+  channels: number
+  passthrough_when_source_matches: boolean
+  sort: number
+  add_to_new_stations: boolean
+  format_label: string
+}
+
+export interface Member {
+  user_id: string
+  name: string
+  email: string
+  role: MembershipRole
+  role_label: string
+  last_login_at: string | null
+}
+
+export interface Setting {
+  key: string
+  label: string
+  type: 'int' | 'string' | 'bool' | 'list'
+  default: unknown
+  value: unknown
+  is_default: boolean
+  description: string
+  min: number | null
+  max: number | null
+  unit: string | null
+  allowed: string[] | null
+  item_hint: string | null
+}
+
+export interface AuditEntry {
+  id: string
+  actor: string | null
+  action: string
+  subject_type: string | null
+  subject_id: string | null
+  data: Record<string, unknown>
+  created_at: string
+}
+
+export type State = 'ok' | 'warn' | 'error' | 'off'

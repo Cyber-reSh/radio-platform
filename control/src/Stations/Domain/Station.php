@@ -177,7 +177,7 @@ class Station
     /** @param list<string> $emails */
     public function setAlertEmails(array $emails): void
     {
-        $this->alertEmails = array_values($emails);
+        $this->alertEmails = $emails;
     }
 
     public function sourceFormatMismatch(): bool

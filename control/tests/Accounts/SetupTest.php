@@ -69,6 +69,9 @@ final class SetupTest extends ApiTestCase
         $this->createUser();
         $this->client->request('GET', '/setup');
         $this->assertStatus(404);
+        $page = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('Seite nicht gefunden', $page);
+        self::assertStringContainsString('Zur Übersicht', $page);
         $this->json('POST', '/api/setup', ['code' => 'X']);
         $this->assertStatus(404);
     }
@@ -92,7 +95,7 @@ final class SetupTest extends ApiTestCase
 
     public function testSetupCodeCommandPrintsSameCodeTwice(): void
     {
-        $application = new Application(static::$kernel);
+        $application = new Application(self::bootKernel());
         $first = new CommandTester($application->find('app:setup-code'));
         $first->execute([]);
         $second = new CommandTester($application->find('app:setup-code'));

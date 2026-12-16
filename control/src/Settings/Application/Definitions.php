@@ -14,6 +14,8 @@ final class Definitions
     public static function all(): array
     {
         $list = [
+            new SettingDefinition('platform.name', 'Name der Plattform', SettingDefinition::TYPE_STRING, 'Radio-Plattform',
+                'So heißt die Plattform in der Oberfläche, in Mails und im Titel des Browserfensters.', max: 60),
             new SettingDefinition('auth.password_min_length', 'Mindestlänge für Passwörter', SettingDefinition::TYPE_INT, 12,
                 'So viele Zeichen muss ein Passwort mindestens haben.', 8, 128, 'Zeichen'),
             new SettingDefinition('auth.login_attempts', 'Anmeldeversuche', SettingDefinition::TYPE_INT, 10,

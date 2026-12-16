@@ -1,0 +1,106 @@
+/*
+ * Eigene Regeln der Radio-Plattform auf der Werkbank von bright color.
+ * Grundlage sind die unveränderten Kopien unter assets/bc/; hier steht nur, was die Plattform zusätzlich braucht.
+ * Farben ausschließlich über die Tokens, damit hell und dunkel ohne eigene Regeln folgen.
+ */
+@import './assets/bc/css/bc-fonts.css';
+@import './assets/bc/css/bc-tokens.css';
+@import './assets/bc/css/bc-workbench.css';
+
+/* Signalquadrat in Logo-Magenta vor jedem Seitentitel, wie in der Farbwelt „werkbank“ des Invoicers. */
+@media screen {
+  .bc .bc-page-head h1::before {
+    content: '';
+    display: inline-block;
+    width: 0.45em;
+    height: 0.45em;
+    margin-right: 0.5em;
+    vertical-align: 0.12em;
+    background: var(--bc-magenta);
+  }
+}
+
+/* Produktname in der Leiste: Anton in Versalien, hell auf Onyx. */
+.rp-wordmark {
+  display: block;
+  margin-top: 10px;
+  font-family: var(--bc-font-display);
+  font-size: 1.375rem;
+  line-height: 1.22;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bc-rail-text);
+}
+
+/* Zustände als Symbol mit Textalternative. */
+.rp-status { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.rp-status svg { width: 18px; height: 18px; flex: none; }
+.rp-status--ok { color: var(--bc-ok-text); }
+.rp-status--warn { color: var(--bc-warn-text); }
+.rp-status--error { color: var(--bc-bad-text); }
+.rp-status--off { color: var(--bc-text-quiet); }
+.rp-status__text { color: var(--bc-text); }
+
+/* Formulare außerhalb des Rasters (Anmeldung, kleine Karten). */
+.rp-stack { display: grid; gap: 16px; }
+.rp-stack label, .rp-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--bc-text-loud); }
+.rp-hint { margin: 6px 0 0; color: var(--bc-text-quiet); font-size: 13px; }
+.rp-links { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; }
+.rp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rp-actions--end { justify-content: flex-end; }
+.rp-grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+
+/* Technische Werte zum Kopieren. */
+.rp-copy { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.rp-copy code, .rp-mono {
+  font-family: var(--bc-font-mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rp-copy code { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius-sm); background: var(--bc-head); }
+
+/* Definitionslisten für Kenndaten (Verbindung, Stream). */
+.rp-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; margin: 0; }
+.rp-facts dt { font-weight: 700; color: var(--bc-text-loud); }
+.rp-facts dd { margin: 0; min-width: 0; }
+@media (max-width: 640px) {
+  .rp-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .rp-facts dd { margin-bottom: 10px; }
+}
+
+.rp-muted { color: var(--bc-text-quiet); }
+.rp-empty { margin: 0; padding: 24px 0; color: var(--bc-text-quiet); text-align: center; }
+.rp-loading { margin: 0; padding: 24px 0; color: var(--bc-text-quiet); }
+
+/* Dialoge: Karte auf dem Schleier der Werkbank. */
+.rp-dialog { width: min(92vw, 34rem); padding: 0; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius); background: var(--bc-overlay); color: var(--bc-text); box-shadow: var(--bc-shadow-pop); }
+.rp-dialog .bc-panel { margin: 0; border: 0; box-shadow: none; }
+
+/* Sprunglink zum Inhalt. */
+.rp-skip { position: absolute; left: 8px; top: -100px; z-index: 100; padding: 8px 12px; border-radius: var(--bc-radius-sm); background: var(--bc-yellow); color: var(--bc-ink); font-weight: 700; }
+.rp-skip:focus { top: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bc *, .bc *::before, .bc *::after { transition: none !important; animation: none !important; }
+}
+
+/* Flache Leiste ohne Untermenüs: die aktuelle Seite trägt die Markierung des offenen Moduls (werkbank.md, Abschnitt 7). */
+.bc-rail__item[aria-current='page'] { background: var(--bc-rail-2); color: #ffffff; }
+.bc-rail__item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: -12px;
+  width: 4px;
+  border-radius: 0 3px 3px 0;
+  background: var(--bc-yellow);
+}
+.bc-rail__item[aria-current='page'] .bc-rail__icon { color: var(--bc-yellow); opacity: 1; }
+.bc-rail__heading { margin: 16px 12px 4px; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--bc-rail-muted); }
+
+/* Auf schmalen Bildschirmen blendet die Kopfzeile Name und Abmelden aus; beides steht dann im Fuß der Leiste. */
+.rp-rail-user { margin: 0 0 8px; color: var(--bc-rail-text); }
+.rp-rail-user .bc-logout { color: var(--bc-rail-text); }
+/* Technische Pfade in der leisen Zeile brechen an Schrägstrichen, nie mitten im Wort. */
+.bc-row-sub .rp-mono { overflow-wrap: normal; word-break: normal; }

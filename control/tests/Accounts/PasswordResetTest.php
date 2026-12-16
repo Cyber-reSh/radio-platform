@@ -39,20 +39,20 @@ final class PasswordResetTest extends ApiTestCase
         $this->service(SettingsRegistry::class)->set('auth.password_reset_ttl_minutes', 10, null);
         $this->createUser();
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        preg_match('~/password/reset/([a-f0-9]{64})~', (string) self::getMailerMessage()?->getTextBody(), $m);
-        self::assertStringContainsString('gilt 10 Minuten', (string) self::getMailerMessage()?->getTextBody());
+        $token = $this->mailToken('/password/reset/');
+        self::assertStringContainsString('gilt 10 Minuten', $this->mailText());
 
-        $this->json('POST', '/api/password/reset', ['token' => $m[1], 'password' => 'ein neues langes Passwort']);
+        $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(200);
-        $this->json('POST', '/api/password/reset', ['token' => $m[1], 'password' => 'noch ein anderes Passwort']);
+        $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'noch ein anderes Passwort']);
         $this->assertStatus(404);
         $this->json('POST', '/api/login', ['email' => 'betrieb@example.org', 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(200);
 
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        preg_match('~/password/reset/([a-f0-9]{64})~', (string) self::getMailerMessage(0)?->getTextBody(), $m2);
+        $token2 = $this->mailToken('/password/reset/', 0);
         $clock->modify('+11 minutes');
-        $body = $this->json('POST', '/api/password/reset', ['token' => $m2[1], 'password' => 'noch ein anderes Passwort']);
+        $body = $this->json('POST', '/api/password/reset', ['token' => $token2, 'password' => 'noch ein anderes Passwort']);
         $this->assertStatus(404);
         self::assertStringContainsString('Passwort vergessen', $body['error']['message']);
     }
