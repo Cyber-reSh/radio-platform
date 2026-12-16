@@ -652,7 +652,9 @@ sound_air_bands = add(id="sendung_baender", normalize=false, [
   compress(id="sendung_band3", attack={sound_air_multiband_b3_attack()}, release={sound_air_multiband_b3_release()}, ratio={sound_air_multiband_b3_ratio()}, threshold={sound_air_multiband_b3_threshold()}, gain={sound_air_multiband_b3_gain()}, filter.iir.eq.low_high(low={sound_air_multiband_split_2()}, high={sound_air_multiband_split_3()}, sound_air_treble)),
   compress(id="sendung_band4", attack={sound_air_multiband_b4_attack()}, release={sound_air_multiband_b4_release()}, ratio={sound_air_multiband_b4_ratio()}, threshold={sound_air_multiband_b4_threshold()}, gain={sound_air_multiband_b4_gain()}, filter.iir.eq.low_high(low={sound_air_multiband_split_3()}, high=infinity, sound_air_treble))
 ])
-sound_air_multiband = add(id="sendung_mehrband", normalize=false, weights=[{1. - sound_air_multiband_enabled()}, {sound_air_multiband_enabled()}], [sound_air_treble, sound_air_bands])
+# add mit Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen. Eine Quelle, die noch weitere Abnehmer
+# hat, bekommt deshalb eine eigene Kopie (add ohne Gewichte), sonst hören die anderen sie gedämpft oder stumm.
+sound_air_multiband = add(id="sendung_mehrband", normalize=false, weights=[{1. - sound_air_multiband_enabled()}, {sound_air_multiband_enabled()}], [add(id="sendung_hoehen_kopie", normalize=false, [sound_air_treble]), sound_air_bands])
 # Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
 sound_air_level = lufs(id="sendung_ausgangsmessung", sound_air_multiband)
 def sound_air_level_update() =
@@ -675,7 +677,7 @@ sound_air_limiter = compress(
 # die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
 sound_air_width_gain = {sound_air_stereo_enabled() * sound_air_stereo_width() / 2.}
 sound_air_width = switch(id="sendung_breite_an", track_sensitive=false, [
-  ({sound_air_width_gain() != 0.}, add(id="sendung_breite", normalize=false, weights=[{1. + sound_air_width_gain()}, {0. - sound_air_width_gain()}], [sound_air_limiter, swap(null, sound_air_limiter)])),
+  ({sound_air_width_gain() != 0.}, add(id="sendung_breite", normalize=false, weights=[{1. + sound_air_width_gain()}, {0. - sound_air_width_gain()}], [add(id="sendung_begrenzer_kopie", normalize=false, [sound_air_limiter]), swap(null, sound_air_limiter)])),
   ({true}, sound_air_limiter)
 ])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
@@ -687,11 +689,13 @@ sound_air_audio = track.audio.amplify({lin_of_dB(sound_air_limiter_ceiling())}, 
 sound_air_chain = source(id="sendung_kette", sound_air_tracks.{audio=sound_air_audio})
 
 # add(weights=…) liefert in Liquidsoap 2.4.7 Stille, sobald ein Zweig eine delay_line enthält. Die Kette hat keine.
+# Gewichte rechnen auf dem Puffer der Quelle: main bekommt je Mischung eine eigene Kopie, sonst verstummt main für
+# alle weiteren Abnehmer (gemessen: Mit laufendem Vorhören war die Sendung stumm).
 air = add(
   id="klang_sendung",
   normalize=false,
   weights=[{sound_air_mix()}, {1. - sound_air_mix()}],
-  [switch(id="klang_sendung_an", track_sensitive=false, [({sound_air_mix() > 0.}, sound_air_chain)]), main]
+  [switch(id="klang_sendung_an", track_sensitive=false, [({sound_air_mix() > 0.}, sound_air_chain)]), add(id="klang_sendung_quelle", normalize=false, [main])]
 )
 
 # Vorhören mit dem Entwurf. „original“ und „processed“ blenden zwischen Quelle und Entwurf um.
@@ -735,7 +739,9 @@ sound_draft_bands = add(id="vorhoeren_baender", normalize=false, [
   compress(id="vorhoeren_band3", attack={sound_draft_multiband_b3_attack()}, release={sound_draft_multiband_b3_release()}, ratio={sound_draft_multiband_b3_ratio()}, threshold={sound_draft_multiband_b3_threshold()}, gain={sound_draft_multiband_b3_gain()}, filter.iir.eq.low_high(low={sound_draft_multiband_split_2()}, high={sound_draft_multiband_split_3()}, sound_draft_treble)),
   compress(id="vorhoeren_band4", attack={sound_draft_multiband_b4_attack()}, release={sound_draft_multiband_b4_release()}, ratio={sound_draft_multiband_b4_ratio()}, threshold={sound_draft_multiband_b4_threshold()}, gain={sound_draft_multiband_b4_gain()}, filter.iir.eq.low_high(low={sound_draft_multiband_split_3()}, high=infinity, sound_draft_treble))
 ])
-sound_draft_multiband = add(id="vorhoeren_mehrband", normalize=false, weights=[{1. - sound_draft_multiband_enabled()}, {sound_draft_multiband_enabled()}], [sound_draft_treble, sound_draft_bands])
+# add mit Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen. Eine Quelle, die noch weitere Abnehmer
+# hat, bekommt deshalb eine eigene Kopie (add ohne Gewichte), sonst hören die anderen sie gedämpft oder stumm.
+sound_draft_multiband = add(id="vorhoeren_mehrband", normalize=false, weights=[{1. - sound_draft_multiband_enabled()}, {sound_draft_multiband_enabled()}], [add(id="vorhoeren_hoehen_kopie", normalize=false, [sound_draft_treble]), sound_draft_bands])
 # Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
 sound_draft_level = lufs(id="vorhoeren_ausgangsmessung", sound_draft_multiband)
 def sound_draft_level_update() =
@@ -758,7 +764,7 @@ sound_draft_limiter = compress(
 # die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
 sound_draft_width_gain = {sound_draft_stereo_enabled() * sound_draft_stereo_width() / 2.}
 sound_draft_width = switch(id="vorhoeren_breite_an", track_sensitive=false, [
-  ({sound_draft_width_gain() != 0.}, add(id="vorhoeren_breite", normalize=false, weights=[{1. + sound_draft_width_gain()}, {0. - sound_draft_width_gain()}], [sound_draft_limiter, swap(null, sound_draft_limiter)])),
+  ({sound_draft_width_gain() != 0.}, add(id="vorhoeren_breite", normalize=false, weights=[{1. + sound_draft_width_gain()}, {0. - sound_draft_width_gain()}], [add(id="vorhoeren_begrenzer_kopie", normalize=false, [sound_draft_limiter]), swap(null, sound_draft_limiter)])),
   ({true}, sound_draft_limiter)
 ])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
@@ -773,7 +779,7 @@ sound_preview = add(
   id="klang_vorhoeren",
   normalize=false,
   weights=[{sound_preview_mix()}, {1. - sound_preview_mix()}],
-  [sound_draft_chain, main]
+  [sound_draft_chain, add(id="klang_vorhoeren_quelle", normalize=false, [main])]
 )
 
 # Vorhör-Stream: nur im internen Netz, Anmeldung mit dem Token aus CONTROL_TOKEN. Er öffnet seinen Port erst mit

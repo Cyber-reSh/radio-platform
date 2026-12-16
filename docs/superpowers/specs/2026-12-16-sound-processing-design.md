@@ -82,6 +82,11 @@ durchreichen, startet das Ein- und Ausschalten den Sender einmal neu; diesen Mom
   dort das Ziel erreicht wird. Was diese Stufen an Pegel nehmen, gleicht er mit aus (gemessen: Eingang −6 LUFS,
   Ziel −14 LUFS, Ausgang −14,0 LUFS). Reicht der Regelbereich `sound.agc_range_db` nicht, bleibt der Ausgang darunter. Gemessen mit Rauschen als Quelle: Klang aus 1 %, Klang an 8 %,
   mit Pegelmessung 10 %, mit laufendem Vorhören 40 % eines Kerns.
+- `add(weights=…)` rechnet in 2.4.7 auf dem Puffer seiner Quellen: Gewicht 0 macht die Quelle für alle weiteren
+  Abnehmer stumm (gemessen am 16.12.2026: Mit laufendem Vorhören war die Sendung stumm, −91 dB, die Eingangsmessung
+  leer). `compress`, `filter.iir.eq.*` und `add` ohne Gewichte lassen ihre Quelle unverändert. Jede Quelle, die eine
+  Mischung mit Gewichten speist und noch andere Abnehmer hat, bekommt deshalb eine eigene Kopie über
+  `add(normalize=false, [quelle])`. Der Integrationslauf prüft Messung und Ton der Sendung bei laufendem Vorhören.
 - `add(weights=…)` liefert in 2.4.7 Stille, sobald ein Zweig eine `delay_line` enthält (so `normalize`). Die Kette
   enthält keine; der Regelverstärker folgt dem Muster von `normalize`, setzt die Verstärkung aber mit `compress`.
 - `compress` auf digitaler Stille liefert NaN, und Rechnen mit NaN kostet viel Rechenzeit. Der Clipper am Ende macht

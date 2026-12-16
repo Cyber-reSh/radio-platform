@@ -43,7 +43,9 @@ sound_{{ side }}_bands = add(id="{{ name }}_baender", normalize=false, [
 
 {% endfor %}
 ])
-sound_{{ side }}_multiband = add(id="{{ name }}_mehrband", normalize=false, weights=[{1. - sound_{{ side }}_multiband_enabled()}, {sound_{{ side }}_multiband_enabled()}], [sound_{{ side }}_treble, sound_{{ side }}_bands])
+# add mit Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen. Eine Quelle, die noch weitere Abnehmer
+# hat, bekommt deshalb eine eigene Kopie (add ohne Gewichte), sonst hören die anderen sie gedämpft oder stumm.
+sound_{{ side }}_multiband = add(id="{{ name }}_mehrband", normalize=false, weights=[{1. - sound_{{ side }}_multiband_enabled()}, {sound_{{ side }}_multiband_enabled()}], [add(id="{{ name }}_hoehen_kopie", normalize=false, [sound_{{ side }}_treble]), sound_{{ side }}_bands])
 # Lautheit vor dem Begrenzer für den Regelverstärker. NaN oder Stille ergeben 0 und halten die Verstärkung.
 sound_{{ side }}_level = lufs(id="{{ name }}_ausgangsmessung", sound_{{ side }}_multiband)
 def sound_{{ side }}_level_update() =
@@ -66,7 +68,7 @@ sound_{{ side }}_limiter = compress(
 # die halbe Kette und läuft deshalb nur, solange die Breite wirkt; beim Umschalten ist sie neutral, es knackt nicht.
 sound_{{ side }}_width_gain = {sound_{{ side }}_stereo_enabled() * sound_{{ side }}_stereo_width() / 2.}
 sound_{{ side }}_width = switch(id="{{ name }}_breite_an", track_sensitive=false, [
-  ({sound_{{ side }}_width_gain() != 0.}, add(id="{{ name }}_breite", normalize=false, weights=[{1. + sound_{{ side }}_width_gain()}, {0. - sound_{{ side }}_width_gain()}], [sound_{{ side }}_limiter, swap(null, sound_{{ side }}_limiter)])),
+  ({sound_{{ side }}_width_gain() != 0.}, add(id="{{ name }}_breite", normalize=false, weights=[{1. + sound_{{ side }}_width_gain()}, {0. - sound_{{ side }}_width_gain()}], [add(id="{{ name }}_begrenzer_kopie", normalize=false, [sound_{{ side }}_limiter]), swap(null, sound_{{ side }}_limiter)])),
   ({true}, sound_{{ side }}_limiter)
 ])
 # Der Clipper arbeitet auf der Audiospur, die erst am Ende wieder zur Quelle wird. Er fängt an der Obergrenze ab, was
@@ -219,11 +221,13 @@ end
 # Auf Sendung: Die Kette rechnet nur, solange ihr Anteil über 0 liegt. Bei 0 geht die Quelle unverändert durch.
 {{ sound_macros.chain('air', 'sendung', sound) }}
 # add(weights=…) liefert in Liquidsoap 2.4.7 Stille, sobald ein Zweig eine delay_line enthält. Die Kette hat keine.
+# Gewichte rechnen auf dem Puffer der Quelle: main bekommt je Mischung eine eigene Kopie, sonst verstummt main für
+# alle weiteren Abnehmer (gemessen: Mit laufendem Vorhören war die Sendung stumm).
 air = add(
   id="klang_sendung",
   normalize=false,
   weights=[{sound_air_mix()}, {1. - sound_air_mix()}],
-  [switch(id="klang_sendung_an", track_sensitive=false, [({sound_air_mix() > 0.}, sound_air_chain)]), main]
+  [switch(id="klang_sendung_an", track_sensitive=false, [({sound_air_mix() > 0.}, sound_air_chain)]), add(id="klang_sendung_quelle", normalize=false, [main])]
 )
 
 # Vorhören mit dem Entwurf. „original“ und „processed“ blenden zwischen Quelle und Entwurf um.
@@ -232,7 +236,7 @@ sound_preview = add(
   id="klang_vorhoeren",
   normalize=false,
   weights=[{sound_preview_mix()}, {1. - sound_preview_mix()}],
-  [sound_draft_chain, main]
+  [sound_draft_chain, add(id="klang_vorhoeren_quelle", normalize=false, [main])]
 )
 
 # Vorhör-Stream: nur im internen Netz, Anmeldung mit dem Token aus CONTROL_TOKEN. Er öffnet seinen Port erst mit

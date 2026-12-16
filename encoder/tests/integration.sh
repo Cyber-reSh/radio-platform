@@ -160,6 +160,10 @@ check audible http://icecast:8000/test/aac-high 4
 check sound_apply /sock/test.sock grenzen
 check sound_meters /sock/test.sock an
 check preview /sock/test.sock http://encoder-test:28100/preview "$TOKEN"
+# Das Vorhören läuft noch: Eingang und Sendung dürfen dabei weder verstummen noch falsch gemessen werden. add mit
+# Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen; ohne eigene Kopie verstummte so die Sendung.
+check sound_meters /sock/test.sock an
+check audible http://icecast:8000/test/aac-high 4
 check mount http://icecast:8000/test/aac-high aac LC 128
 check sound_apply /sock/test.sock aus
 sleep 2
