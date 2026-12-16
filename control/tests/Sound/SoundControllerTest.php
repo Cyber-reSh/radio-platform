@@ -107,7 +107,7 @@ final class SoundControllerTest extends ApiTestCase
     public function testEncoderDownKeepsValuesAndSaysSo(): void
     {
         $this->login($this->createUser());
-        FakeSoundAgent::$failure = SoundAgentException::unreachable('Verbindung abgelehnt');
+        FakeSoundAgent::$failure = SoundAgentException::unreachable();
 
         $body = $this->json('PUT', '/api/stations/wismar/sound/draft', ['values' => ['input_gain' => 1]]);
         $this->assertStatus(200);

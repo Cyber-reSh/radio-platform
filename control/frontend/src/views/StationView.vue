@@ -16,6 +16,7 @@ import HostsTab from './station/HostsTab.vue'
 import MigrationTab from './station/MigrationTab.vue'
 import TeamTab from './station/TeamTab.vue'
 import GeneralTab from './station/GeneralTab.vue'
+import SoundTab from './station/SoundTab.vue'
 
 interface StationTab { key: string; label: string; parts: Component[] }
 
@@ -26,10 +27,11 @@ const tabList = ref<HTMLElement | null>(null)
 const slug = computed(() => String(route.params.slug))
 const manage = computed(() => canManage(slug.value))
 
-/** Reihenfolge nach Häufigkeit: Was läuft, dann die Einrichtung von Quelle über Streams und Adressen bis zum Team. */
+/** Reihenfolge nach Häufigkeit: Was läuft, dann die Einrichtung von Quelle über Klang und Streams und Adressen bis zum Team. */
 const tabs = computed<StationTab[]>(() => [
   { key: '', label: 'Live', parts: [LiveTab] },
   { key: 'source', label: 'Quelle', parts: [SourceTab] },
+  { key: 'sound', label: 'Klang', parts: [SoundTab] },
   { key: 'streams', label: 'Streams', parts: manage.value ? [StreamsTab, RelaysTab] : [StreamsTab] },
   { key: 'addresses', label: 'Adressen', parts: [HostsTab, MigrationTab] },
   ...(manage.value ? [{ key: 'team', label: 'Team', parts: [TeamTab] }] : []),

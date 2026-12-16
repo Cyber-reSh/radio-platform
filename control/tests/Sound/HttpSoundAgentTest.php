@@ -10,6 +10,7 @@ use App\Sound\Application\SoundAgentException;
 use App\Sound\Infrastructure\HttpSoundAgent;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
+use App\Tests\Support\TestLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -17,6 +18,8 @@ final class HttpSoundAgentTest extends ApiTestCase
 {
     /** @var list<array{string, string, array<string, mixed>}> */
     private array $requests = [];
+
+    private TestLogger $logger;
 
     /** @param list<MockResponse> $responses */
     private function agent(array $responses): HttpSoundAgent
@@ -27,7 +30,7 @@ final class HttpSoundAgentTest extends ApiTestCase
             return array_shift($responses) ?? new MockResponse('', ['error' => 'keine Antwort']);
         });
 
-        return new HttpSoundAgent($client, $this->service(PlatformConfig::class), $this->service(SettingsRegistry::class), 'agent-token');
+        return new HttpSoundAgent($client, $this->service(PlatformConfig::class), $this->service(SettingsRegistry::class), 'agent-token', $this->logger = new TestLogger());
     }
 
     private function station(): Station
@@ -57,7 +60,7 @@ final class HttpSoundAgentTest extends ApiTestCase
             [new MockResponse('{"error":{"code":"invalid_token","message":"x"}}', ['http_code' => 401]), 502, 'encoder_token', 'INTERNAL_TOKEN_ENCODER'],
             [new MockResponse('<html>Bad Gateway</html>', ['http_code' => 502]), 502, 'encoder_error', 'Status 502'],
             [new MockResponse('kein json', ['http_code' => 200]), 502, 'encoder_invalid_reply', 'unlesbaren Daten'],
-            [new MockResponse('', ['error' => 'Connection refused']), 503, 'encoder_unreachable', 'Connection refused'],
+            [new MockResponse('', ['error' => 'Connection refused']), 503, 'encoder_unreachable', 'Der Encoder antwortet gerade nicht.'],
         ];
         foreach ($cases as [$response, $status, $code, $text]) {
             try {
@@ -68,6 +71,8 @@ final class HttpSoundAgentTest extends ApiTestCase
                 self::assertStringContainsString($text, $e->getMessage());
             }
         }
+        self::assertStringNotContainsString('Connection refused', SoundAgentException::unreachable()->getMessage());
+        self::assertTrue($this->logger->hasWarningThatContains('Connection refused'), 'Die Ursache steht im Log für Betreiber.');
     }
 
     public function testPreviewStreamUsesThePreviewPortAndTheToken(): void

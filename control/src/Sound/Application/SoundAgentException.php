@@ -16,9 +16,10 @@ final class SoundAgentException extends \RuntimeException
         parent::__construct($message);
     }
 
-    public static function unreachable(string $reason): self
+    /** Die Ursache aus der Verbindung steht im Log für Betreiber; die Meldung nennt keine internen Adressen. */
+    public static function unreachable(): self
     {
-        return new self(503, 'encoder_unreachable', sprintf('Der Encoder antwortet gerade nicht (%s). Versuche es gleich noch einmal; bleibt es so, prüfe den Dienst „encoder“.', $reason));
+        return new self(503, 'encoder_unreachable', 'Der Encoder antwortet gerade nicht. Versuche es gleich noch einmal; bleibt es so, prüfe den Dienst „encoder“.');
     }
 
     public function toApi(): ApiException

@@ -11,6 +11,7 @@ use App\Sound\Application\SoundAgentException;
 use App\Sound\Application\SoundParameters;
 use App\Sound\Application\SoundPayload;
 use App\Stations\Domain\Station;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\Exception\TimeoutException;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -25,6 +26,7 @@ final readonly class HttpSoundAgent implements SoundAgent
         private PlatformConfig $platform,
         private SettingsRegistry $settings,
         private string $token,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -67,7 +69,7 @@ final readonly class HttpSoundAgent implements SoundAgent
             // Höchstdauer erreicht: Die Oberfläche startet das Vorhören bei Bedarf neu.
             return;
         } catch (TransportExceptionInterface $e) {
-            throw SoundAgentException::unreachable($e->getMessage());
+            throw $this->unreachable($station, $e);
         }
     }
 
@@ -85,7 +87,7 @@ final readonly class HttpSoundAgent implements SoundAgent
             $status = $response->getStatusCode();
             $content = $response->getContent(false);
         } catch (TransportExceptionInterface $e) {
-            throw SoundAgentException::unreachable($e->getMessage());
+            throw $this->unreachable($station, $e);
         }
         if ($status === 204) {
             return [];
@@ -120,5 +122,12 @@ final readonly class HttpSoundAgent implements SoundAgent
     private function timeoutSeconds(): float
     {
         return $this->settings->int('sound.agent_timeout_ms') / 1000;
+    }
+
+    private function unreachable(Station $station, TransportExceptionInterface $e): SoundAgentException
+    {
+        $this->logger->warning('encoder-agent für {station} nicht erreichbar: {reason}', ['station' => $station->slug(), 'reason' => $e->getMessage()]);
+
+        return SoundAgentException::unreachable();
     }
 }
