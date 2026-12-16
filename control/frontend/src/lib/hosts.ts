@@ -7,14 +7,15 @@ export const statusFormatLabels: Record<StatusFormat, string> = {
   'played-html': 'Zuletzt gespielt (played.html)',
 }
 
+/** Ein fehlender DNS-Eintrag ist der Normalfall nach dem Eintragen: Die Domain wartet, bis der Anbieter den CNAME setzt. */
 export function dnsState(host: CustomHost): State {
   if (host.dns_ok === null) return 'off'
-  return host.dns_ok ? 'ok' : 'error'
+  return host.dns_ok ? 'ok' : 'warn'
 }
 
 export function dnsLabel(host: CustomHost): string {
   if (host.dns_ok === null) return 'DNS noch nicht geprüft'
-  return host.dns_ok ? 'DNS zeigt auf die Plattform' : 'DNS zeigt noch nicht auf die Plattform'
+  return host.dns_ok ? 'DNS zeigt auf die Plattform' : 'Wartet auf DNS'
 }
 
 /** Schreibweise wie in der API-Meldung: Domain, Port und Pfad, * für „jede Domain“. */

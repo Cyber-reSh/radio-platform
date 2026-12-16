@@ -4,6 +4,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { RETRY_SECONDS, startPolling } from '@/lib/polling'
+import { session } from '@/session'
 import type { EncoderState, LiveResponse, StationDetail, State } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -59,9 +60,12 @@ const number = new Intl.NumberFormat('de-DE')
   <div class="bc-panel__body rp-live">
     <ErrorAlert title="Live-Daten nicht geladen" :message="error" />
 
-    <p v-if="data && !live" class="rp-empty">
-      Für diesen Sender liegen noch keine Live-Daten vor. Der Worker fragt Icecast und den Encoder alle {{ data.refresh_seconds }} Sekunden ab;
-      bleibt die Anzeige leer, prüfe im Betrieb, ob der Worker läuft.
+    <p v-if="!data && !error" class="rp-loading" role="status">Lade die Live-Daten …</p>
+    <p v-if="data && !live" class="rp-empty" data-testid="live-empty">
+      Für diesen Sender liegen noch keine Live-Daten vor. Die Plattform fragt Icecast und den Encoder alle {{ data.refresh_seconds }} Sekunden ab,
+      die Zahlen erscheinen hier von selbst.
+      <template v-if="session.user?.is_operator">Bleibt die Anzeige leer, läuft die Live-Abfrage nicht: Prüfe den Dienst <code class="rp-mono">worker</code> im Betrieb.</template>
+      <template v-else>Bleibt die Anzeige leer, gib dem Betreiber Bescheid.</template>
     </p>
 
     <template v-if="live">

@@ -53,11 +53,34 @@ describe('Domains', () => {
     expect(text).toContain('CNAME auf stream.radio.example')
     expect(text).toContain('zeigt auf 198.51.100.7')
     expect(wrapper.findAll('.rp-status--ok').length).toBe(1)
-    expect(wrapper.findAll('.rp-status--error').length).toBe(1)
+    // Fehlendes DNS ist nach dem Eintragen der Normalfall: gelb, „wartet auf DNS“ (#12)
+    expect(wrapper.findAll('.rp-status--warn').length).toBe(1)
+    expect(wrapper.findAll('.rp-status--error').length).toBe(0)
+    expect(wrapper.get('.rp-status--warn').attributes('title')).toBe('Wartet auf DNS')
     expect(text).toContain('listen.visador.example:8040/visador.mp3')
     expect(text).toContain('Stream MP3 128')
     expect(text).toContain('*:8040/7.html')
     expect(text).toContain('Shoutcast-Status (7.html)')
+  })
+
+  it('meldet eine neue Domain ohne DNS als Hinweis in Gelb und mit DNS als Erfolg (#12)', async () => {
+    const pending = { id: 'h9', host: 'radio.visador.example', dns_ok: false, dns_message: 'Für radio.visador.example gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf stream.radio.example an.', dns_checked_at: null }
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': pending })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    await wrapper.get('#host-name').setValue('radio.visador.example')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const message = wrapper.get('[data-testid="hosts-message"]')
+    expect(message.classes()).toContain('bc-alert--warn')
+    expect(message.text()).toContain('wartet auf DNS')
+    expect(message.text()).toContain('CNAME auf stream.radio.example')
+
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': { ...pending, dns_ok: true } })
+    await wrapper.get('#host-name').setValue('radio.visador.example')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="hosts-message"]').classes()).toContain('bc-alert--ok')
   })
 
   it('schickt eine Altadresse ohne Domain mit Port und Pfad', async () => {

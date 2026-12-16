@@ -12,7 +12,7 @@ import { restartLines, stationListeners } from '@/lib/impact'
 import type { RelayOutput, StationDetail, StationStream } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
-const relays = ref<RelayOutput[]>([])
+const relays = ref<RelayOutput[] | null>(null)
 const streams = ref<StationStream[]>([])
 const loadError = ref<string | null>(null)
 const message = ref<string | null>(null)
@@ -22,6 +22,7 @@ const { busy, error, fields, run } = useForm()
 const rowAction = useForm()
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     const [r, s] = await Promise.all([
       api<{ relays: RelayOutput[] }>('GET', `/api/stations/${props.station.slug}/relays`),
@@ -91,7 +92,8 @@ onMounted(load)
     <ErrorAlert title="Weitergabe nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
-    <table v-if="relays.length" class="bc-table">
+    <p v-if="!relays && !loadError" class="rp-loading" role="status">Lade die Weitergaben …</p>
+    <table v-else-if="relays?.length" class="bc-table">
       <thead>
         <tr><th>Ziel</th><th class="bc-hide-narrow">Stream</th><th class="bc-hide-narrow">Protokoll</th><th>Aktiv</th><th><span class="bc-sr">Aktionen</span></th></tr>
       </thead>
@@ -112,7 +114,7 @@ onMounted(load)
         </tr>
       </tbody>
     </table>
-    <p v-else-if="!loadError" class="rp-hint">Noch keine Weitergabe eingerichtet.</p>
+    <p v-else-if="relays" class="rp-hint">Noch keine Weitergabe eingerichtet.{{ manage ? ' Unten richtest du die erste ein.' : '' }}</p>
 
     <form v-if="manage" class="rp-stack" @submit.prevent="create">
       <h4 class="rp-subtitle">Neue Weitergabe</h4>

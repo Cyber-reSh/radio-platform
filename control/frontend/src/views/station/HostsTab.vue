@@ -22,9 +22,11 @@ const emptyAlias = () => ({ host: '', port: '' as number | '', path: '', target_
 const aliasForm = ref(emptyAlias())
 const hostAction = useForm()
 const aliasAction = useForm()
+const messageTone = ref<'ok' | 'warn'>('ok')
 const canAddAlias = computed(() => !!data.value && (data.value.hosts.length > 0 || data.value.legacy_ports.length > 0))
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     const [h, s] = await Promise.all([
       api<HostsResponse>('GET', `/api/stations/${props.station.slug}/hosts`),
@@ -50,7 +52,10 @@ async function addHost(): Promise<void> {
   message.value = null
   const result = await hostAction.run(() => api<CustomHost>('POST', `/api/stations/${props.station.slug}/hosts`, hostForm.value))
   if (!result) return
-  message.value = result.dns_ok ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.` : `${result.host} ist eingetragen. ${result.dns_message ?? ''}`
+  messageTone.value = result.dns_ok ? 'ok' : 'warn'
+  message.value = result.dns_ok
+    ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.`
+    : `${result.host} ist eingetragen und wartet auf DNS. ${result.dns_message ?? ''} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
   hostForm.value = { host: '' }
   await load()
 }
@@ -71,6 +76,7 @@ async function removeHost(host: CustomHost): Promise<void> {
   if (!ok) return
   const result = await hostAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/hosts/${host.id}`))
   if (!result) return
+  messageTone.value = 'ok'
   message.value = result.message
   await load()
 }
@@ -103,6 +109,7 @@ async function removeAlias(alias: HostAlias): Promise<void> {
   if (!ok) return
   const result = await aliasAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/aliases/${alias.id}`))
   if (!result) return
+  messageTone.value = 'ok'
   message.value = result.message
   await load()
 }
@@ -113,8 +120,9 @@ onMounted(load)
 <template>
   <div class="bc-panel__body rp-stack">
     <ErrorAlert :message="loadError" />
-    <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
+    <div v-if="message" :class="['bc-alert', `bc-alert--${messageTone}`]" role="status" data-testid="hosts-message"><p>{{ message }}</p></div>
 
+    <p v-if="!data && !loadError" class="rp-loading" role="status">Lade die Adressen des Senders …</p>
     <template v-if="data">
       <section class="rp-stack" aria-labelledby="hosts-title">
         <h3 id="hosts-title" class="rp-section-title">Eigene Domains</h3>

@@ -82,7 +82,9 @@ onMounted(load)
       <button v-if="session.user?.is_operator && !showCreate" class="bc-button" type="button" @click="showCreate = true">Neuer Sender</button>
     </div>
     <p v-if="!stations && !loadError" class="rp-loading bc-panel__body">Lade Sender …</p>
-    <p v-else-if="stations && stations.length === 0" class="rp-empty">Noch kein Sender angelegt.</p>
+    <p v-else-if="stations && stations.length === 0" class="rp-empty">
+      {{ session.user?.is_operator ? 'Noch kein Sender angelegt. Mit „Neuer Sender“ legst du den ersten an.' : 'Dir ist noch kein Sender zugeordnet. Der Betreiber schaltet dich frei, sobald dein Sender läuft.' }}
+    </p>
     <div v-else-if="stations" class="bc-table-wrap">
       <table class="bc-table">
         <thead><tr><th>Sender</th><th class="bc-hide-narrow">Quelle</th><th class="bc-hide-narrow">Zustand</th><th class="bc-num bc-hide-narrow">Streams</th></tr></thead>

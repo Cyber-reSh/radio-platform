@@ -23,6 +23,7 @@ const progress = computed(() => (data.value ? `${data.value.summary.switched} vo
 const percent = computed(() => (data.value && data.value.summary.total ? Math.round((data.value.summary.switched / data.value.summary.total) * 100) : 0))
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     data.value = await api<MigrationResponse>('GET', `/api/stations/${props.station.slug}/migration-items`)
   } catch (e) {
@@ -69,6 +70,7 @@ onMounted(load)
     <ErrorAlert title="Stelle nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
+    <p v-if="!data && !loadError" class="rp-loading" role="status">Lade die Umzugsliste …</p>
     <template v-if="data">
       <div v-if="data.summary.total" class="rp-migration-progress">
         <p class="rp-migration-progress__label" data-testid="migration-progress">{{ progress }}</p>

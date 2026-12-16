@@ -45,6 +45,7 @@ function toDraft(setting: Setting): unknown {
 }
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     settings.value = (await api<{ settings: Setting[] }>('GET', '/api/settings')).settings
     drafts.value = Object.fromEntries(settings.value.map((s) => [s.key, toDraft(s)]))
@@ -90,6 +91,7 @@ onMounted(load)
 <template>
   <PageTitle title="Einstellungen" lead="Alles, was das Verhalten der Plattform bestimmt. Jede Änderung wirkt sofort und steht im Protokoll." />
   <ErrorAlert :message="loadError" />
+  <p v-if="!settings && !loadError" class="rp-loading" role="status">Lade die Einstellungen …</p>
 
   <section v-for="group in groups" :key="group.key" class="bc-panel">
     <div class="bc-panel__head"><h2 class="bc-panel__title">{{ group.title }}</h2></div>

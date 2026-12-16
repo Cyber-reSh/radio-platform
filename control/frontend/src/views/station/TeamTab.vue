@@ -27,6 +27,7 @@ const roleOptions: { value: MembershipRole; label: string }[] = [
 ]
 
 async function load(): Promise<void> {
+  error.value = null
   try {
     members.value = (await api<{ members: Member[] }>('GET', `/api/stations/${props.station.slug}/members`)).members
   } catch (e) {
@@ -80,6 +81,9 @@ onMounted(load)
     <ErrorAlert :message="error" />
   </div>
   <p v-if="!members && !error" class="rp-loading bc-panel__body">Lade Team …</p>
+  <p v-else-if="members && members.length === 0" class="rp-empty bc-panel__body" data-testid="team-empty">
+    Noch niemand im Team.{{ manage ? ' Lade unten die erste Person ein; sie bekommt eine Mail mit einem Link zum Anmelden.' : '' }}
+  </p>
   <div v-else-if="members" class="bc-table-wrap">
     <table class="bc-table">
       <thead><tr><th>Name</th><th class="bc-hide-narrow">Rolle</th><th class="bc-hide-narrow">Zuletzt angemeldet</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>

@@ -53,6 +53,7 @@ function edit(template: StreamTemplate | null): void {
 }
 
 async function load(): Promise<void> {
+  loadError.value = null
   try {
     templates.value = (await api<{ templates: StreamTemplate[] }>('GET', '/api/stream-templates')).templates
   } catch (e) {
@@ -195,7 +196,9 @@ onMounted(load)
       <h2 class="bc-panel__title">Vorlagen</h2>
       <button v-if="!draft" class="bc-button" type="button" @click="edit(null)">Neue Vorlage</button>
     </div>
-    <div v-if="templates" class="bc-table-wrap">
+    <p v-if="!templates && !loadError" class="rp-loading bc-panel__body" role="status">Lade die Vorlagen …</p>
+    <p v-else-if="templates && templates.length === 0" class="rp-empty">Noch keine Vorlage. Mit „Neue Vorlage“ legst du die erste an; jeder Sender bekommt daraus seine Streams.</p>
+    <div v-else-if="templates" class="bc-table-wrap">
       <table class="bc-table">
         <thead><tr><th>Vorlage</th><th class="bc-hide-narrow">Format</th><th class="bc-hide-narrow">Neue Sender</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
         <tbody>
