@@ -30,7 +30,7 @@
 - Fehlermeldungen nennen Ursache und nächsten Schritt. API-Fehler: `{"error": {"code": "<english_code>", "message": "<deutscher Text>"}}`. Das Frontend übersetzt HTML-Fehlerseiten, Statuscodes, Zeitüberschreitung und Netzfehler in deutsche Meldungen.
 - Jede Meldung, die eine Mail ankündigt, enthält den Spam-Hinweis aus `App\Shared\Mail\SpamFolderNotice::TEXT`. Ein Wächter-Test erzwingt das.
 - Ersteinrichtung: Ohne Administrator führt jeder Aufruf auf `/setup` mit Einrichtungscode, danach 404. `/healthz`, `/api/`, `/status/`, statische Pfade bleiben erreichbar.
-- Versionen vergibt die CI: Pull Requests ändern `VERSION` und Tags nie, Stufe als Label `major`/`minor`/`patch`, Platzhalter `@@VERSION@@` in Texten.
+- Versionen vergibt die CI: Pull Requests ändern `VERSION` und Tags nie, Stufe als Label `major`/`minor`/`patch`, Platzhalter `0.1.0` in Texten.
 - Tests gegen echtes PostgreSQL 17, nie gegen eine gemockte Datenbank.
 - Oberfläche: Werkbank-Design (Skill `bright-color-design`, Ausprägung Werkbank, hell und dunkel; Farbwelt `werkbank` des Invoicers, Abschnitt `:root[data-skin='werkbank']` in dessen `frontend/src/style.css`). Zustände als Icons, Tabellen auf dem Handy zweizeilig (Titel oben, Rest klein darunter).
 - Geheimnisse, die beim Bauen oder Ausrollen entstehen, sofort in den Tresor (Sammlung „Agent“), nie in Chat, Commit oder Protokoll.
@@ -66,7 +66,7 @@ Task 1 geht als erster Commit direkt nach `main`. Jeder PR bekommt sofort Auto-f
 - Create: `.github/workflows/release.yml` (nach `lobecaOS/.github/workflows/release.yml`), `.github/workflows/ci.yml` (Gerüst mit Job `version-script`)
 
 **Interfaces:**
-- Produces: `bin/next-version <VERSION> [<labels>]` → nächste Version auf stdout; README-Abschnitt „Version und Tag“ mit `@@VERSION@@`; CI-Jobs laufen auf `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
+- Produces: `bin/next-version <VERSION> [<labels>]` → nächste Version auf stdout; README-Abschnitt „Version und Tag“ mit `0.1.0`; CI-Jobs laufen auf `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
 
 - [ ] **Step 1:** `git init` im Projektordner, Zweig `main`. Spec und dieser Plan liegen schon unter `docs/`.
 - [ ] **Step 2: Test für die Versionsrechnung schreiben** (`tests/next-version.sh`, Bash, bricht beim ersten Fehler ab):
@@ -82,7 +82,7 @@ fails "1.2"   ""            # Fehlermeldung nennt "MAJOR.MINOR.PATCH"
 - [ ] **Step 3:** `bash tests/next-version.sh`. Erwartet: FAIL, `bin/next-version` fehlt.
 - [ ] **Step 4:** `bin/next-version` aus lobecaOS übernehmen, Hinweis auf README-Abschnitt anpassen. Ausführbar-Bit im Index setzen: `git update-index --chmod=+x bin/next-version`.
 - [ ] **Step 5:** `bash tests/next-version.sh`. Erwartet: alle 5 Fälle ok.
-- [ ] **Step 6:** `release.yml` übernehmen. Anpassungen: Git-Name `radio-platform-release`; ersetzt `@@VERSION@@` in `README.md` und `control/docs/*.md`, falls vorhanden; Tag-Nachricht `Version $NEW: $TITLE`. `ci.yml`: Auslöser `pull_request` nach `main`, Job `version-script` führt `tests/next-version.sh` aus.
+- [ ] **Step 6:** `release.yml` übernehmen. Anpassungen: Git-Name `radio-platform-release`; ersetzt `0.1.0` in `README.md` und `control/docs/*.md`, falls vorhanden; Tag-Nachricht `Version $NEW: $TITLE`. `ci.yml`: Auslöser `pull_request` nach `main`, Job `version-script` führt `tests/next-version.sh` aus.
 - [ ] **Step 7:** `README.md` (Zweck, Aufbau in fünf Zeilen, Abschnitt „Version und Tag“ wie in lobecaOS, Abschnitt „Ersteinrichtung“ als Platzhalter für Task 15) und `CLAUDE.md` (Projektregeln aus den Global Constraints, Verweis auf Spec und Plan).
 - [ ] **Step 8:** Öffentliches Repository anlegen und pushen: `gh repo create brightcolor/radio-platform --public --source . --push`. Labels anlegen: `gh label create major|minor|patch` (Farben frei).
 - [ ] **Step 9:** CI-Rechner: Das Repository ist öffentlich, die Jobs laufen auf GitHub-eigenen Rechnern (`${{ vars.CI_RUNNER || 'ubuntu-latest' }}`), für öffentliche Repos kostenlos. Eigene Runner bekommt ein öffentliches Repository nicht, weil Pull Requests aus Forks darauf Code ausführen könnten. In den Einstellungen des Repos: Freigabe der Abläufe für alle externen Beitragenden verlangen.

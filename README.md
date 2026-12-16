@@ -4,7 +4,7 @@ Streaming-Plattform für lokale Radiosender. Die Sender schicken ihr Programm wi
 die Plattform kodiert es in HE-AAC, AAC-LC und MP3, liefert es über HTTPS an die Hörer aus und erfasst jede Hörsitzung für
 Statistik und Mediadaten. Grundlage ist GRoSP von peaceman.
 
-Aktuelle Version: @@VERSION@@
+Aktuelle Version: 0.1.0
 
 ## Aufbau
 
@@ -26,7 +26,7 @@ Wird mit dem Ausrollen beschrieben (Plan Phase 1a, Aufgabe 15).
 
 Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim Merge eines Pull Requests nach `main` berechnet die CI
 die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`), schreibt sie in `VERSION`, ersetzt den
-Platzhalter `@@VERSION@@` in `README.md` und `docs/`, legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an.
+Platzhalter `0.1.0` in `README.md` und `docs/`, legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an.
 
 Die Stufe steht als genau ein Label am Pull Request:
 
@@ -36,4 +36,4 @@ Die Stufe steht als genau ein Label am Pull Request:
 | `minor` | neue Funktion | 0.4.2 → 0.5.0 |
 | `patch` | Korrektur | 0.4.2 → 0.4.3 |
 
-Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `@@VERSION@@`.
+Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.1.0`.
