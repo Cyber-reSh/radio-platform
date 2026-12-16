@@ -35,7 +35,15 @@ jobs:
         run: |
           sed -e 's/<domain>/radio.example/g' -e 's/<[a-z0-9-]*>/x/g' -e "s|^DEPLOY_STATE_DIR=.*|DEPLOY_STATE_DIR=$RUNNER_TEMP/state|" .env.example > "$RUNNER_TEMP/.env"
           DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
-          RADIO_VERSION=0.0.0 docker compose --project-directory . --env-file "$RUNNER_TEMP/.env" -f compose.yaml -f "$RUNNER_TEMP/ports.yaml" config --quiet
+          compose() { RADIO_VERSION=0.0.0 docker compose --project-directory . --env-file "$RUNNER_TEMP/.env" -f compose.yaml -f "$RUNNER_TEMP/ports.yaml" "$@"; }
+          compose config --quiet
+          # Der Encoder entsteht aus dem Tag der Version in ENCODER_SOURCE, mit der Vorgabe und mit einem anderen Wert.
+          compose config | grep -q 'context: https://github.com/brightcolor/radio-platform.git#v0.0.0' \
+            || { echo "::error::compose.yaml baut den Encoder nicht aus dem Tag v0.0.0 des Repositorys."; exit 1; }
+          ENCODER_SOURCE=ssh://git.example/radio.git compose config | grep -q 'context: ssh://git.example/radio.git#v0.0.0' \
+            || { echo "::error::compose.yaml übernimmt ENCODER_SOURCE nicht für den Bau des Encoders."; exit 1; }
+      - name: Kein Workflow lädt das Encoder-Abbild hoch
+        run: bash tests/guards/encoder-not-published.sh
 
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

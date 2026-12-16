@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prüft deploy.sh mit einer Attrappe für docker: Reihenfolge Sicherung → Pull → Migration → Start → Gesundheit,
-# Abbruch ohne Änderung bei fehlgeschlagener Sicherung, Rückweg bei ungesunder Version, Altports, Bestätigung bei restore.
+# Prüft deploy.sh mit einer Attrappe für docker: Reihenfolge Encoder bauen → Sicherung → Pull → Migration → Start →
+# Gesundheit, Abbruch ohne Änderung bei fehlgeschlagenem Bau oder fehlgeschlagener Sicherung, Rückweg bei ungesunder
+# Version, Altports, Quelle des Encoders, Bestätigung bei restore.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../deploy.sh"
@@ -49,9 +50,13 @@ calls() { cut -d' ' -f2- "$WORK/calls.log" | sed -E 's/^(compose )?//' | awk '{p
 : > "$WORK/calls.log"
 out="$(run deploy 0.1.0 2>&1)"; rc=$?
 report $rc "erste installation läuft durch" "$out"
-order="$(grep -oE 'pg_dump|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
-[ "$order" = "pull,run --rm migrate,up -d,ps --format," ]
+order="$(grep -oE 'build encoder|pg_dump|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "build encoder,pull,run --rm migrate,up -d,ps --format," ]
 report $? "reihenfolge ohne sicherung bei erster installation" "$order"
+grep -q '^v=0.1.0 build encoder$' "$WORK/calls.log"
+report $? "encoder wird für 0.1.0 gebaut" "$(cat "$WORK/calls.log")"
+grep ' pull' "$WORK/calls.log" | grep -q -- '--ignore-buildable'
+report $? "pull lässt den gebauten encoder aus" "$(grep ' pull' "$WORK/calls.log")"
 [ "$(cat "$WORK/state/current-version")" = 0.1.0 ]
 report $? "aktuelle version 0.1.0 gemerkt"
 grep -q '"8040:8040"' "$WORK/ports.yaml" && grep -q '"8000:8000"' "$WORK/ports.yaml" \
@@ -62,15 +67,23 @@ report $? "altports 8040 und 8000 freigegeben" "$(cat "$WORK/ports.yaml")"
 : > "$WORK/calls.log"
 out="$(run deploy 0.2.0 2>&1)"; rc=$?
 report $rc "update auf 0.2.0 läuft durch" "$out"
-order="$(grep -oE 'pg_dump|pg_restore --list|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
-[ "$order" = "pg_dump,pg_restore --list,pull,run --rm migrate,up -d,ps --format," ]
-report $? "reihenfolge sicherung → prüfung → pull → migration → start → gesundheit" "$order"
+order="$(grep -oE 'build encoder|pg_dump|pg_restore --list|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "build encoder,pg_dump,pg_restore --list,pull,run --rm migrate,up -d,ps --format," ]
+report $? "reihenfolge bau → sicherung → prüfung → pull → migration → start → gesundheit" "$order"
 grep 'pg_dump' "$WORK/calls.log" | grep -q '^v=0.1.0 '
 report $? "sicherung läuft mit der alten version"
 ls "$WORK/state/backup/"radio-*-0.1.0.dump > /dev/null 2>&1
 report $? "sicherungsdatei mit version im namen"
 [ "$(cat "$WORK/state/previous-version")" = 0.1.0 ] && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
 report $? "vorige 0.1.0, aktuelle 0.2.0"
+
+# Bau des Encoders scheitert: keine Sicherung, kein Pull, keine Migration, Version unverändert.
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='build encoder' run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && ! grep -qE 'pg_dump| pull| migrate| up -d' "$WORK/calls.log" && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
+report $? "fehlgeschlagener bau bricht vor jeder änderung ab" "$out"
+printf '%s' "$out" | grep -q "Encoder für Version 0.3.0 ließ sich nicht bauen.*Tag v0.3.0.*Es läuft weiter 0.2.0"
+report $? "meldung nennt tag und laufende version" "$out"
 
 # Fehlgeschlagene Sicherung: kein Pull, keine Migration, Version unverändert.
 : > "$WORK/calls.log"
@@ -135,5 +148,14 @@ report $? "altport 443 wird abgelehnt" "$out"
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
 run render > /dev/null 2>&1 && grep -qx 'services: {}' "$WORK/ports.yaml"
 report $? "ohne altports bleibt die ergänzung leer"
+echo 'ENCODER_SOURCE=https://git.example/radio.git#main' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein"
+report $? "encoder-quelle mit # wird abgelehnt" "$out"
+echo 'ENCODER_SOURCE=/srv/quelltext' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_SOURCE muss"
+report $? "encoder-quelle ohne git-adresse wird abgelehnt" "$out"
+echo 'ENCODER_SOURCE=ssh://git.example/radio.git' >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "eigene encoder-quelle per ssh wird angenommen"
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

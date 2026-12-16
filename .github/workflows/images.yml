@@ -1,7 +1,9 @@
-# Baut die Abbilder einer Version und legt sie in GHCR ab: control, icecast und balancer öffentlich, encoder privat.
+# Baut die öffentlichen Abbilder einer Version und legt sie in GHCR ab: control, icecast und balancer.
 # Start durch release.yml (workflow_dispatch mit der neuen Version) oder durch ein Tag v*, das jemand mit eigenem Token setzt.
-# Das Encoder-Abbild enthält FDK-AAC und darf nicht öffentlich werden: Vor und nach dem Hochladen prüft der Lauf ohne
-# Anmeldung, ob das Paket abrufbar ist, und bricht dann ab.
+# Das Encoder-Abbild enthält FDK-AAC und wird nicht verteilt: deploy.sh baut es auf dem Server aus dem Quelltext der
+# Version. Ein Paket, das mit dem GITHUB_TOKEN eines öffentlichen Repositorys hochgeladen wird, ist selbst öffentlich.
+# Deshalb lädt kein Lauf den Encoder hoch (Wächter tests/guards/encoder-not-published.sh), und encoder-guard.yml prüft
+# nach jedem Lauf ohne Anmeldung, dass in GHCR kein Encoder-Abbild abrufbar ist.
 name: Abbilder bauen
 
 on:
@@ -86,49 +88,3 @@ jobs:
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
-
-  encoder:
-    needs: version
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 120
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/radio-platform-encoder
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prüfen, dass das Encoder-Paket privat ist (vorher)
-        run: |
-          if docker manifest inspect "$IMAGE:latest" > /dev/null 2>&1; then
-            echo "::error::Das Paket radio-platform-encoder ist ohne Anmeldung abrufbar. Stelle es in GitHub unter Packages auf privat, bevor eine neue Version hochgeladen wird."
-            exit 1
-          fi
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Encoder bauen und hochladen
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: encoder/Dockerfile
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ needs.version.outputs.version }}
-            ${{ env.IMAGE }}:latest
-          labels: |
-            org.opencontainers.image.version=${{ needs.version.outputs.version }}
-          cache-from: |
-            type=gha,scope=encoder-liquidsoap
-            type=gha,scope=encoder-runtime
-          cache-to: type=gha,scope=encoder-runtime,mode=max
-      - name: Prüfen, dass das Encoder-Paket privat ist (nachher)
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          docker logout ghcr.io
-          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
-            echo "::error::Das Encoder-Abbild $VERSION ist öffentlich abrufbar. Stelle das Paket radio-platform-encoder sofort in GitHub unter Packages auf privat."
-            exit 1
-          fi
-          echo "Das Encoder-Abbild ist nur mit Anmeldung abrufbar."

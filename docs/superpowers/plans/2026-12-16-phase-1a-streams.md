@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-radio-platform-design.md`
 
-**Öffentliches Repository:** Das Encoder-Image (Liquidsoap mit FDK-AAC) bleibt privat in GHCR, weil sich die Lizenz von FDK-AAC nicht mit der GPL von Liquidsoap verträgt. Die Images `control`, `icecast` und `balancer` sind öffentlich. Interne Angaben (Adressen der Server, Zugänge, Hörerzahlen) stehen nie im Repository.
+**Öffentliches Repository:** Das Encoder-Image (Liquidsoap mit FDK-AAC) wird nicht verteilt, weil sich die Lizenz von FDK-AAC nicht mit der GPL von Liquidsoap verträgt: `deploy.sh` baut es auf dem Server aus dem Quelltext der Version. Die Images `control`, `icecast` und `balancer` sind öffentlich. Interne Angaben (Adressen der Server, Zugänge, Hörerzahlen) stehen nie im Repository.
 
 **Abweichung vom Entwurf, bewusst:** In Phase 1a holt der Verteiler seine Zuordnungen per API von `control` und hält eine Kopie auf der Platte. Consul kommt erst in Phase 2 mit den Edges dazu. Das Verhalten ist dasselbe: Fällt `control` aus, verteilt der Verteiler mit dem letzten Stand weiter.
 
@@ -18,8 +18,13 @@
 
 - 16.12.2026: Phase 1a läuft ohne Valkey. Cache (`doctrine_dbal`), Sitzungen (`PdoSessionHandler`) und Messenger
   (Doctrine-Transport) liegen in PostgreSQL. Valkey kommt mit Phase 1b, wenn die Statistik schnelle Zähler braucht.
-- 16.12.2026: Das Repository ist öffentlich; die CI läuft auf GitHub-eigenen Rechnern (`vars.CI_RUNNER`). Das
-  Encoder-Abbild mit FDK-AAC bleibt privat in GHCR.
+- 16.12.2026: Das Repository ist öffentlich; die CI läuft auf GitHub-eigenen Rechnern (`vars.CI_RUNNER`).
+- 16.12.2026: Das Encoder-Abbild mit FDK-AAC liegt in keiner Registry. Ein Paket, das ein öffentliches Repository mit
+  dem `GITHUB_TOKEN` in GHCR hochlädt, ist selbst öffentlich; so lag das Abbild von 0.2.0 kurz öffentlich, bis die
+  Prüfung nach dem Hochladen den Lauf abbrach. Seitdem baut `deploy.sh` den Encoder auf dem Server aus dem Tag
+  `v<version>` in `ENCODER_SOURCE`, bevor es sichert und umschaltet. `images.yml` baut nur noch `control`, `icecast` und
+  `balancer`. Zwei Wächter halten das fest: `tests/guards/encoder-not-published.sh` (kein Workflow lädt den Encoder
+  hoch, läuft in der CI) und `encoder-guard.yml` (prüft ohne Anmeldung, dass GHCR kein Encoder-Abbild ausliefert).
 - 16.12.2026: Die Domain der Plattform steht noch nicht fest. Alle Adressen hängen an `PLATFORM_DOMAIN`, das
   Zertifikat ist ein Wildcard über DNS-01.
 - 16.12.2026: `control` läuft auf FrankenPHP (ein Abbild für Web, Worker und Migration) statt nginx + PHP-FPM.
