@@ -133,9 +133,23 @@
 .rp-row-actions { white-space: nowrap; text-align: right; }
 .rp-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .rp-inline-form > div { flex: 1 1 18rem; }
-.rp-progress { font-weight: 700; color: var(--bc-text-loud); }
+.rp-migration-progress { display: grid; gap: 6px; max-width: 34rem; }
+.rp-migration-progress__label { margin: 0; font-weight: 700; color: var(--bc-text-loud); }
 .rp-inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-left: 4px; }
 /* Domains und Adressen in Tabellen: Umbruch nur an den Stellen, die HostText vorgibt. */
 .rp-host { overflow-wrap: normal; word-break: normal; }
 @media (min-width: 640px) { .rp-col-wide { width: 40%; } }
-.rp-facts__note { margin: 4px 0 0; }
+
+/* Senderseite: mehrere Abschnitte in einem Reiter stehen untereinander, getrennt durch eine Linie. */
+.rp-tab-part + .rp-tab-part { border-top: 1px solid var(--bc-rule); }
+/* Auf schmalen Bildschirmen scrollt die Reiterleiste waagerecht, statt in mehrere Zeilen umzubrechen. */
+@media (max-width: 640px) {
+  /* Die Ränder laufen weich aus: So sieht man, dass links oder rechts noch Reiter folgen. */
+  .rp-station-tabs {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent);
+  }
+  .rp-station-tabs::-webkit-scrollbar { display: none; }
+  .rp-station-tabs li { flex: none; }
+  .rp-station-tabs a { white-space: nowrap; }
+}

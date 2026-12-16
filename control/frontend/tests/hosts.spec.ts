@@ -97,13 +97,31 @@ describe('Umbruch von Adressen', () => {
 describe('Umzug', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('zeigt Fortschritt, Zustände und DNS der eigenen Domains', async () => {
-    respond({ '/api/stations/visador/migration-items': migration, '/api/stations/visador/hosts': hosts })
+  it('zeigt Fortschritt als Balken und den Zustand jeder Stelle', async () => {
+    respond({ '/api/stations/visador/migration-items': migration })
     const wrapper = mount(MigrationTab, { props: { station, manage: true } })
     await flushPromises()
     expect(wrapper.get('[data-testid="migration-progress"]').text()).toBe('1 von 2 umgestellt')
+    const bar = wrapper.get('[role="progressbar"]')
+    expect(bar.attributes('aria-valuenow')).toBe('50')
+    expect(bar.attributes('aria-label')).toBe('1 von 2 umgestellt')
+    expect(bar.classes()).toContain('bc-progress--warn')
     expect(wrapper.findAll('tbody .rp-status--warn').length).toBe(1)
     expect(wrapper.findAll('tbody .rp-status--ok').length).toBe(1)
-    expect(wrapper.text()).toContain('DNS zeigt noch nicht auf die Plattform')
+    // Die DNS-Prüfung der eigenen Domains steht im selben Reiter direkt darüber und fragt der Umzug nicht noch einmal ab.
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('meldet einen Fehler beim Abhaken an der Liste, das Formular für neue Stellen bleibt ohne Meldung (#13)', async () => {
+    respond({ '/api/stations/visador/migration-items': migration })
+    const wrapper = mount(MigrationTab, { props: { station, manage: true } })
+    await flushPromises()
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'not_found', message: 'Diese Stelle gibt es nicht mehr. Lade die Seite neu.' } }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
+    await flushPromises()
+    const alerts = wrapper.findAll('.bc-alert')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]!.text()).toContain('Stelle nicht geändert')
+    expect(wrapper.get('form').find('.bc-alert').exists()).toBe(false)
   })
 })

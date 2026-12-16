@@ -15,6 +15,7 @@ const message = ref<string | null>(null)
 const empty = () => ({ stream: '', protocol: 'icecast' as 'icecast' | 'shoutcast', host: '', port: 8000, mount: '/live', username: 'source', password: '', label: '' })
 const form = ref(empty())
 const { busy, error, fields, run } = useForm()
+const rowAction = useForm()
 
 async function load(): Promise<void> {
   try {
@@ -45,13 +46,13 @@ async function create(): Promise<void> {
 }
 
 async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
-  const result = await run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
+  const result = await rowAction.run(() => api<RelayOutput>('PATCH', `/api/stations/${props.station.slug}/relays/${relay.id}`, { enabled }))
   if (result) Object.assign(relay, result)
 }
 
 async function remove(relay: RelayOutput): Promise<void> {
   if (!window.confirm(`Weitergabe an ${relay.host}:${relay.port} entfernen?`)) return
-  const result = await run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
+  const result = await rowAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/relays/${relay.id}`))
   if (!result) return
   message.value = result.message
   await load()
@@ -61,9 +62,11 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="bc-panel__body rp-stack">
+  <section class="bc-panel__body rp-stack" aria-labelledby="relays-title">
+    <h3 id="relays-title" class="rp-section-title">Weitergabe</h3>
     <p class="rp-hint">Die Plattform kann einen Stream zusätzlich an fremde Server schicken, etwa an einen bestehenden Shoutcast-Server eines Partners.</p>
-    <ErrorAlert :message="loadError ?? error" />
+    <ErrorAlert :message="loadError" />
+    <ErrorAlert title="Weitergabe nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
     <table v-if="relays.length" class="bc-table">
@@ -78,9 +81,9 @@ onMounted(load)
           </td>
           <td class="bc-hide-narrow">{{ streamName(relay.stream) }}</td>
           <td class="bc-hide-narrow">{{ relay.protocol === 'shoutcast' ? 'Shoutcast' : 'Icecast' }}</td>
-          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || busy" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
+          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || rowAction.busy.value" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
           <td>
-            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="busy" @click="remove(relay)">
+            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="rowAction.busy.value" @click="remove(relay)">
               <Trash2 aria-hidden="true" /><span class="bc-sr">Weitergabe an {{ relay.host }} entfernen</span>
             </button>
           </td>
@@ -90,7 +93,8 @@ onMounted(load)
     <p v-else-if="!loadError" class="rp-hint">Noch keine Weitergabe eingerichtet.</p>
 
     <form v-if="manage" class="rp-stack" @submit.prevent="create">
-      <h3 style="margin: 0">Neue Weitergabe</h3>
+      <h4 class="rp-subtitle">Neue Weitergabe</h4>
+      <ErrorAlert title="Weitergabe nicht angelegt" :message="error" />
       <div class="rp-grid-2">
         <div>
           <label for="relay-stream">Stream</label>
@@ -134,5 +138,5 @@ onMounted(load)
       </div>
       <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Weitergabe anlegen</button></div>
     </form>
-  </div>
+  </section>
 </template>
