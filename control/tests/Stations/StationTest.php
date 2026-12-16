@@ -63,6 +63,17 @@ final class StationTest extends ApiTestCase
         self::assertSame(128, $streams['mp3']['bitrate']);
     }
 
+    public function testPassthroughIsOnlyAllowedForMp3Templates(): void
+    {
+        $this->login($this->createUser());
+        $body = $this->json('PATCH', '/api/stream-templates/aac-high', ['passthrough_when_source_matches' => true]);
+        $this->assertStatus(422);
+        self::assertStringContainsString('nur bei MP3', $body['error']['message']);
+
+        $this->json('PATCH', '/api/stream-templates/mp3', ['passthrough_when_source_matches' => true, 'bitrate' => 192]);
+        $this->assertStatus(200);
+    }
+
     public function testMismatchDisablesPassthrough(): void
     {
         $station = $this->createStation();

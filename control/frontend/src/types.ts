@@ -114,3 +114,15 @@ export interface AuditEntry {
 }
 
 export type State = 'ok' | 'warn' | 'error' | 'off'
+
+export interface RelayOutput {
+  id: string
+  stream: string
+  protocol: 'icecast' | 'shoutcast'
+  host: string
+  port: number
+  mount: string | null
+  username: string | null
+  label: string | null
+  enabled: boolean
+}

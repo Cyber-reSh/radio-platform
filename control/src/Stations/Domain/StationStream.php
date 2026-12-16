@@ -79,11 +79,13 @@ class StationStream
     }
 
     /**
-     * Durchleitung: Die Vorlage erlaubt sie, die Quelle sendet denselben Codec, und es wurde keine Abweichung erkannt.
+     * Durchleitung: Die Vorlage erlaubt sie, Vorlage und Quelle sind MP3, und es wurde keine Abweichung erkannt.
+     * Nur MP3, weil der Encoder die Ersatzdatei für den durchgereichten Zweig im Format der Quelle erzeugt.
      */
     public function isPassthrough(): bool
     {
         return $this->template->passthroughWhenSourceMatches()
+            && $this->template->codec() === 'mp3'
             && $this->station->sourceCodec() === $this->template->codec()
             && !$this->station->sourceFormatMismatch();
     }

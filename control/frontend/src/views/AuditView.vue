@@ -24,6 +24,13 @@ const ACTIONS: Record<string, string> = {
   'station.updated': 'Sender geändert',
   'station.source_password_changed': 'Quell-Passwort erneuert',
   'station.stream_updated': 'Stream geändert',
+  'station.fallback_uploaded': 'Ersatzdatei hochgeladen',
+  'station.fallback_removed': 'Ersatzdatei entfernt',
+  'station.relay_created': 'Weitergabe angelegt',
+  'station.relay_updated': 'Weitergabe geändert',
+  'station.relay_deleted': 'Weitergabe entfernt',
+  'station.source_format_mismatch': 'Quelle sendet anderes Format',
+  'station.source_format_matches': 'Quelle sendet wieder das eingetragene Format',
   'stream_template.created': 'Vorlage angelegt',
   'stream_template.updated': 'Vorlage geändert',
 }

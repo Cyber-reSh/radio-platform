@@ -104,3 +104,15 @@
 .rp-rail-user .bc-logout { color: var(--bc-rail-text); }
 /* Technische Pfade in der leisen Zeile brechen an Schrägstrichen, nie mitten im Wort. */
 .bc-row-sub .rp-mono { overflow-wrap: normal; word-break: normal; }
+
+/* Ersatzdatei und Anleitungen auf der Seite „Quelle“. */
+.rp-rule { border: 0; border-top: 1px solid var(--bc-rule); margin: 24px 0; }
+.rp-file { display: flex; gap: 12px; align-items: flex-start; margin: 0; }
+.rp-file svg { flex: none; width: 24px; height: 24px; margin-top: 2px; }
+.rp-upload { cursor: pointer; display: inline-flex; gap: 8px; align-items: center; }
+.rp-upload svg { width: 18px; height: 18px; }
+.rp-upload:focus-within { outline: 3px solid var(--bc-focus); outline-offset: 2px; }
+.rp-guide { border: 1px solid var(--bc-rule); border-radius: 8px; padding: 8px 16px; }
+.rp-guide summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.rp-guide ol { margin: 8px 0 8px 20px; padding: 0; }
+.rp-guide li + li { margin-top: 6px; }

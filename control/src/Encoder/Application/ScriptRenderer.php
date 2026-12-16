@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Encoder\Application;
+
+use App\Encoder\Domain\RelayOutput;
+use App\Settings\Application\SettingsRegistry;
+use App\Shared\Infrastructure\Crypto;
+use App\Stations\Domain\Station;
+use App\Stations\Domain\StationStream;
+use App\Stations\Domain\StreamTemplate;
+use Doctrine\ORM\EntityManagerInterface;
+use Twig\Environment;
+
+/**
+ * Erzeugt das Liquidsoap-Skript eines Senders. Es enthält nur Daten des Senders; Geheimnisse der Plattform
+ * (Icecast-Passwort, Token für Ereignisse) liest Liquidsoap aus der Umgebung des Encoders.
+ */
+final readonly class ScriptRenderer
+{
+    /** Namen der Zeichensätze, wie Liquidsoap sie erwartet. */
+    private const CHARSETS = ['ISO-8859-1' => 'ISO-8859-1', 'UTF-8' => 'UTF-8', 'Windows-1252' => 'CP1252'];
+
+    /** AAC-Profile der Plattform und die Namen bei FDK-AAC. */
+    private const FDK_AOT = ['lc' => 'mpeg4_aac_lc', 'he' => 'mpeg4_he_aac', 'he_v2' => 'mpeg4_he_aac_v2'];
+
+    public function __construct(
+        private Environment $twig,
+        private SettingsRegistry $settings,
+        private Crypto $crypto,
+        private EntityManagerInterface $em,
+    ) {
+    }
+
+    public function render(Station $station): string
+    {
+        $streams = array_values(array_filter($station->streams(), static fn (StationStream $s) => $s->isEnabled()));
+        usort($streams, static fn (StationStream $a, StationStream $b) => [$a->template()->sort(), $a->template()->slug()] <=> [$b->template()->sort(), $b->template()->slug()]);
+
+        $outputs = [];
+        $passthroughFormat = null;
+        foreach ($streams as $stream) {
+            $template = $stream->template();
+            $passthrough = $stream->isPassthrough();
+            if ($passthrough) {
+                $passthroughFormat ??= ['bitrate' => $stream->effectiveBitrate(), 'samplerate' => $template->samplerate()];
+            }
+            $outputs[] = [
+                'id' => self::identifier($station->slug().'_'.$template->slug()),
+                'mount' => $stream->mount(),
+                'name' => $station->name(),
+                'description' => $passthrough ? sprintf('MP3 %d kbps', $stream->effectiveBitrate()) : $template->formatLabel(),
+                'content_type' => $template->contentType(),
+                'encoder' => $passthrough ? '%ffmpeg(format="mp3", %audio.copy)' : self::encoder($template),
+                'passthrough' => $passthrough,
+            ];
+        }
+
+        $relays = [];
+        /** @var list<RelayOutput> $relayOutputs */
+        $relayOutputs = $this->em->getRepository(RelayOutput::class)->findBy(['station' => $station, 'enabled' => true], ['id' => 'ASC']);
+        foreach ($relayOutputs as $index => $relay) {
+            $stream = $station->stream($relay->template()->slug());
+            $passthrough = $stream?->isPassthrough() ?? false;
+            $relays[] = [
+                'id' => self::identifier($station->slug().'_relay_'.($index + 1)),
+                'protocol' => $relay->protocol(),
+                'host' => $relay->host(),
+                'port' => $relay->port(),
+                'mount' => $relay->mount() ?? '/',
+                'user' => $relay->username() ?? 'source',
+                'password' => $this->crypto->decrypt($relay->passwordEncrypted()),
+                'name' => $station->name(),
+                'content_type' => $relay->template()->contentType(),
+                'encoder' => $passthrough ? '%ffmpeg(format="mp3", %audio.copy)' : self::encoder($relay->template()),
+                'passthrough' => $passthrough,
+            ];
+            if ($passthrough) {
+                $passthroughFormat ??= ['bitrate' => $stream->effectiveBitrate(), 'samplerate' => $relay->template()->samplerate()];
+            }
+        }
+
+        return $this->twig->render('encoder/station.liq.twig', [
+            'slug' => $station->slug(),
+            'mode' => $station->sourceMode(),
+            'icy' => $station->sourceProtocol() === Station::PROTOCOL_SHOUTCAST,
+            'harbor_port' => $station->harborPort(),
+            'pull_url' => $station->pullUrl(),
+            'source_password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
+            'icy_charset' => self::CHARSETS[$this->settings->string('encoder.icy_metadata_charset')] ?? 'ISO-8859-1',
+            'metadata_charset' => self::CHARSETS[$this->settings->string('encoder.metadata_charset')] ?? 'UTF-8',
+            'source_timeout' => $this->settings->int('encoder.source_timeout_seconds'),
+            'silence_after' => $this->settings->int('encoder.silence_after_seconds'),
+            'fallback_reload' => $this->settings->int('encoder.fallback_reload_seconds'),
+            'events_timeout' => $this->settings->int('encoder.events_timeout_seconds'),
+            'outputs' => $outputs,
+            'relays' => $relays,
+            'passthrough' => $passthroughFormat,
+        ]);
+    }
+
+    public static function hash(string $script): string
+    {
+        return hash('sha256', $script);
+    }
+
+    private static function encoder(StreamTemplate $template): string
+    {
+        if ($template->codec() === 'mp3') {
+            return sprintf('%%mp3(bitrate=%d, samplerate=%d, stereo=%s)', $template->bitrate(), $template->samplerate(), $template->channels() === 2 ? 'true' : 'false');
+        }
+
+        return sprintf(
+            '%%fdkaac(channels=%d, samplerate=%d, bitrate=%d, aot="%s", afterburner=true, transmux="adts")',
+            $template->channels(),
+            $template->samplerate(),
+            $template->bitrate(),
+            self::FDK_AOT[$template->aacProfile() ?? 'lc'],
+        );
+    }
+
+    /** Liquidsoap-Bezeichner für Ausgaben: Kleinbuchstaben, Ziffern, Unterstrich. */
+    private static function identifier(string $value): string
+    {
+        return (string) preg_replace('~[^a-z0-9_]~', '_', strtolower($value));
+    }
+}

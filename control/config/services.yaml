@@ -33,6 +33,10 @@ services:
                 balancer: '%env(INTERNAL_TOKEN_BALANCER)%'
                 traefik: '%env(INTERNAL_TOKEN_TRAEFIK)%'
 
+    App\Encoder\Application\FallbackFileProcessor:
+        arguments:
+            $ffmpegBinary: '%env(FFMPEG_BIN)%'
+
     App\Shared\Application\PlatformConfig:
         arguments:
             $platformDomain: '%env(PLATFORM_DOMAIN)%'

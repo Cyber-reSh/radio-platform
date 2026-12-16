@@ -106,6 +106,20 @@ class RelayOutput
         return $this->enabled;
     }
 
+    public function update(StreamTemplate $template, string $protocol, string $host, int $port, ?string $mount, ?string $username, ?string $passwordEncrypted, ?string $label): void
+    {
+        $this->template = $template;
+        $this->protocol = $protocol;
+        $this->host = $host;
+        $this->port = $port;
+        $this->mount = $mount;
+        $this->username = $username;
+        if ($passwordEncrypted !== null) {
+            $this->passwordEncrypted = $passwordEncrypted;
+        }
+        $this->label = $label;
+    }
+
     public function setEnabled(bool $enabled): void
     {
         $this->enabled = $enabled;

@@ -1,0 +1,108 @@
+# Liquidsoap-Skript für den Sender pull.
+# Die Steuerung (control) erzeugt es; Änderungen von Hand gehen beim nächsten Abgleich verloren.
+# Geheimnisse der Plattform kommen aus der Umgebung des Encoders.
+
+settings.log.stdout := true
+settings.log.file := false
+settings.log.level := 3
+settings.harbor.bind_addrs := ["0.0.0.0"]
+
+station_slug = "pull"
+events_url = environment.get("CONTROL_EVENTS_URL")
+events_token = environment.get("CONTROL_TOKEN")
+icecast_host = environment.get(default="icecast", "ICECAST_HOST")
+icecast_port = int_of_string(default=8000, environment.get(default="8000", "ICECAST_PORT"))
+icecast_password = environment.get("ICECAST_SOURCE_PASSWORD")
+fallback_dir = environment.get(default="/fallback", "ENCODER_FALLBACK_DIR")
+
+# Meldungen an die Steuerung laufen in einem eigenen Thread. Der Stream wartet nie auf die Antwort.
+def send_event(kind, data) =
+  if events_url != "" then
+    body = json.stringify(compact=true, {station=station_slug, type=kind, at=time(), data=data})
+    def post() =
+      try
+        response = http.post(
+          events_url,
+          headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
+          timeout=5.,
+          data=body
+        )
+        if response.status_code != 204 then
+          log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} mit Status #{response.status_code} abgelehnt.")
+        end
+      catch err do
+        log.important(label="steuerung", "Die Steuerung ist nicht erreichbar, Meldung #{kind} verworfen: #{err.message}")
+      end
+    end
+    thread.run(fast=false, post)
+  end
+end
+
+# Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
+live = input.http(id="quelle", "http://icecast:8000/test/mp3")
+
+live.on_metadata(fun (m) -> send_event("metadata", m))
+
+# Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
+decoded = ffmpeg.decode.audio(live)
+
+# Sendet die Quelle nur Stille, gilt sie nach 30 Sekunden als ausgefallen.
+program = blank.strip(id="programm", max_blank=30., decoded)
+
+# Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/pull, sonst Stille. Neue Dateien zählen ohne Neustart.
+fallback_file = playlist(id="ersatzdatei", mode="normal", reload_mode="seconds", reload=30, fallback_dir ^ "/" ^ station_slug)
+fallback_audio = fallback(id="ersatz", track_sensitive=false, [fallback_file, blank(id="stille")])
+main = fallback(id="sendung", track_sensitive=false, [program, fallback_audio])
+
+# Für den durchgereichten Zweig wird der Ersatz in Format und Bitrate der Quelle kodiert.
+fallback_encoded = ffmpeg.encode.audio(
+  %ffmpeg(format="mp3", %audio(codec="libmp3lame", b="112k", ar=44100, ac=2)),
+  fallback_audio
+)
+passthrough = switch(id="durchleitung", track_sensitive=false, [({program.is_ready()}, live), ({true}, fallback_encoded)])
+
+# Stream /pull/aac-low: HE-AAC v2 48 kbps.
+output.icecast(
+  %fdkaac(channels=2, samplerate=44100, bitrate=48, aot="mpeg4_he_aac_v2", afterburner=true, transmux="adts"),
+  id="pull_aac_low",
+  host=icecast_host,
+  port=icecast_port,
+  password=icecast_password,
+  mount="/pull/aac-low",
+  name="Holsender",
+  description="HE-AAC v2 48 kbps",
+  format="audio/aac",
+  icy_metadata="true",
+  main
+)
+
+# Stream /pull/aac-high: AAC-LC 128 kbps.
+output.icecast(
+  %fdkaac(channels=2, samplerate=44100, bitrate=128, aot="mpeg4_aac_lc", afterburner=true, transmux="adts"),
+  id="pull_aac_high",
+  host=icecast_host,
+  port=icecast_port,
+  password=icecast_password,
+  mount="/pull/aac-high",
+  name="Holsender",
+  description="AAC-LC 128 kbps",
+  format="audio/aac",
+  icy_metadata="true",
+  main
+)
+
+# Stream /pull/mp3: MP3 112 kbps, unverändert durchgereicht.
+output.icecast(
+  %ffmpeg(format="mp3", %audio.copy),
+  id="pull_mp3",
+  host=icecast_host,
+  port=icecast_port,
+  password=icecast_password,
+  mount="/pull/mp3",
+  name="Holsender",
+  description="MP3 112 kbps",
+  format="audio/mpeg",
+  icy_metadata="true",
+  passthrough
+)
+

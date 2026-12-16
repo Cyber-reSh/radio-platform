@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Encoder;
+
+use App\Encoder\Application\ScriptRenderer;
+use App\Encoder\Domain\RelayOutput;
+use App\Settings\Application\SettingsRegistry;
+use App\Shared\Infrastructure\Crypto;
+use App\Stations\Domain\Station;
+use App\Stations\Domain\StationStream;
+use App\Stations\Domain\StreamTemplate;
+use App\Tests\Support\ApiTestCase;
+
+final class ScriptRendererTest extends ApiTestCase
+{
+    public const FIXTURE_PASSWORD = 'fixture-source-password';
+
+    public function testPushScriptUsesHarborPortAndCharsetsFromSettings(): void
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('encoder.icy_metadata_charset', 'Windows-1252', null);
+        $settings->set('encoder.source_timeout_seconds', 25, null);
+        $settings->set('encoder.silence_after_seconds', 45, null);
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('port=8100,', $script);
+        self::assertStringContainsString('icy_metadata_charset="CP1252"', $script);
+        self::assertStringContainsString('metadata_charset="UTF-8"', $script);
+        self::assertStringContainsString('timeout=25.,', $script);
+        self::assertStringContainsString('max_blank=45.,', $script);
+        self::assertStringContainsString('icy=false', $script);
+        self::assertStringContainsString('login.user == "source"', $script);
+        self::assertStringContainsString('"'.self::FIXTURE_PASSWORD.'"', $script);
+        self::assertStringContainsString('environment.get("ICECAST_SOURCE_PASSWORD")', $script);
+        self::assertStringNotContainsString('INTERNAL_TOKEN', $script);
+    }
+
+    public function testShoutcastProtocolEnablesIcy(): void
+    {
+        $script = $this->render($this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST));
+
+        self::assertStringContainsString('icy=true', $script);
+        self::assertStringNotContainsString('login.user == "source"', $script);
+        self::assertStringContainsString('Shoutcast v1 auf Port 8111', $script);
+    }
+
+    public function testPullScriptUsesInputHttp(): void
+    {
+        $script = $this->render($this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'));
+
+        self::assertStringContainsString('input.http(id="quelle", "https://stream.example.org/live.mp3")', $script);
+        self::assertStringNotContainsString('input.harbor', $script);
+    }
+
+    public function testHeV2TemplateRendersFdkaacWithAot(): void
+    {
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('%fdkaac(channels=2, samplerate=44100, bitrate=48, aot="mpeg4_he_aac_v2", afterburner=true, transmux="adts")', $script);
+        self::assertStringContainsString('%fdkaac(channels=2, samplerate=44100, bitrate=128, aot="mpeg4_aac_lc", afterburner=true, transmux="adts")', $script);
+        self::assertStringContainsString('mount="/test/aac-low"', $script);
+        self::assertStringContainsString('format="audio/aac"', $script);
+    }
+
+    public function testMp3PassthroughUsesAudioCopyAndPassthroughFallback(): void
+    {
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('%ffmpeg(format="mp3", %audio.copy)', $script);
+        self::assertStringContainsString('decoded = ffmpeg.decode.audio(live)', $script);
+        self::assertStringContainsString('b="112k"', $script);
+        self::assertMatchesRegularExpression('~mount="/test/mp3",.*?\n\s+passthrough\n\)~s', $script);
+        self::assertStringContainsString('fallback_dir ^ "/" ^ station_slug', $script);
+    }
+
+    public function testMismatchRendersMp3AsEncodedStream(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $station->recordDetectedFormat('aac 64 kbps', true);
+        $script = $this->render($station);
+
+        self::assertStringNotContainsString('%audio.copy', $script);
+        self::assertStringNotContainsString('ffmpeg.decode.audio', $script);
+        self::assertStringContainsString('%mp3(bitrate=128, samplerate=44100, stereo=true)', $script);
+    }
+
+    public function testDisabledStreamIsLeftOut(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $station->stream('aac-high')?->setEnabled(false);
+        $script = $this->render($station);
+
+        self::assertStringNotContainsString('/test/aac-high', $script);
+        self::assertStringContainsString('/test/aac-low', $script);
+    }
+
+    public function testRelayOutputIsRendered(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $template = $this->em()->getRepository(StreamTemplate::class)->findOneBy(['slug' => 'aac-high']);
+        self::assertNotNull($template);
+        $crypto = $this->service(Crypto::class);
+        $this->em()->persist(new RelayOutput($station, $template, 'shoutcast', 'relay.example.org', 8000, null, null, $crypto->encrypt('relay"pass#{x}')));
+        $this->em()->flush();
+        $script = $this->render($station);
+
+        self::assertStringContainsString('output.shoutcast(', $script);
+        self::assertStringContainsString('host="relay.example.org"', $script);
+        self::assertStringContainsString('password=string.base64.decode("'.base64_encode('relay"pass#{x}').'")', $script);
+        self::assertStringNotContainsString('relay"pass', $script);
+    }
+
+    public function testStationNameCannotBreakOutOfString(): void
+    {
+        $script = $this->render($this->fixtureStation('test', "Böser \"Name\" #{exit()}\n", 8100));
+
+        self::assertStringNotContainsString('#{exit()}', $script);
+        self::assertStringContainsString('name=string.base64.decode(', $script);
+    }
+
+    public function testScriptHashChangesWhenStationChanges(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $before = ScriptRenderer::hash($this->render($station));
+        self::assertSame($before, ScriptRenderer::hash($this->render($station)));
+        $station->declareSourceFormat('mp3', 192);
+
+        self::assertNotSame($before, ScriptRenderer::hash($this->render($station)));
+    }
+
+    public function testGoldenFixturesAreUpToDate(): void
+    {
+        $dir = \dirname((string) static::getContainer()->getParameter('kernel.project_dir')).'/encoder/tests/fixtures';
+        $fixtures = [
+            'push-mp3' => $this->fixtureStation('test', 'Testsender', 8100),
+            'shoutcast-latin1' => $this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST),
+            'pull' => $this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'http://icecast:8000/test/mp3'),
+        ];
+        $update = getenv('UPDATE_ENCODER_FIXTURES') === '1';
+        foreach ($fixtures as $name => $station) {
+            $path = $dir.'/'.$name.'.liq';
+            $script = $this->render($station);
+            if ($update) {
+                is_dir($dir) || mkdir($dir, 0o775, true);
+                file_put_contents($path, $script);
+            }
+            self::assertFileExists($path, 'Erzeuge die Fixtures mit UPDATE_ENCODER_FIXTURES=1 php bin/phpunit --filter testGoldenFixturesAreUpToDate.');
+            self::assertSame((string) file_get_contents($path), $script, sprintf('Das Fixture %s ist veraltet. Erzeuge es mit UPDATE_ENCODER_FIXTURES=1 php bin/phpunit --filter testGoldenFixturesAreUpToDate.', $name));
+        }
+    }
+
+    private function render(Station $station): string
+    {
+        return $this->service(ScriptRenderer::class)->render($station);
+    }
+
+    /** Testsender mit festem Port und Passwort und einer MP3-Quelle mit 112 kbps, damit Durchleitung erkennbar ist. */
+    private function fixtureStation(string $slug, string $name, int $port, string $protocol = Station::PROTOCOL_ICECAST, string $mode = Station::SOURCE_PUSH, ?string $pullUrl = null): Station
+    {
+        $station = new Station($slug, $name, $port, new \DateTimeImmutable('2026-12-16 12:00:00'));
+        $station->setSourcePasswordEncrypted($this->service(Crypto::class)->encrypt(self::FIXTURE_PASSWORD));
+        $station->configureSource($mode, $protocol, $pullUrl);
+        $station->declareSourceFormat('mp3', 112);
+        /** @var list<StreamTemplate> $templates */
+        $templates = $this->em()->getRepository(StreamTemplate::class)->findBy(['addToNewStations' => true], ['sort' => 'ASC']);
+        foreach ($templates as $template) {
+            $station->addStream(new StationStream($station, $template));
+        }
+        $this->em()->persist($station);
+        $this->em()->flush();
+
+        return $station;
+    }
+}

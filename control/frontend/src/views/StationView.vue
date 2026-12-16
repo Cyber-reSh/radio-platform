@@ -12,6 +12,7 @@ import OverviewTab from './station/OverviewTab.vue'
 import SourceTab from './station/SourceTab.vue'
 import StreamsTab from './station/StreamsTab.vue'
 import TeamTab from './station/TeamTab.vue'
+import RelaysTab from './station/RelaysTab.vue'
 
 const route = useRoute()
 const station = ref<StationDetail | null>(null)
@@ -23,7 +24,7 @@ const tabs = computed(() => [
   { key: '', label: 'Übersicht', component: OverviewTab },
   { key: 'source', label: 'Quelle', component: SourceTab },
   { key: 'streams', label: 'Streams', component: StreamsTab },
-  ...(manage.value ? [{ key: 'team', label: 'Team', component: TeamTab }] : []),
+  ...(manage.value ? [{ key: 'relays', label: 'Weitergabe', component: RelaysTab }, { key: 'team', label: 'Team', component: TeamTab }] : []),
 ])
 const current = computed(() => tabs.value.find((t) => t.key === String(route.params.tab ?? '')) ?? tabs.value[0]!)
 
