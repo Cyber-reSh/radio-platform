@@ -47,7 +47,7 @@ final readonly class StationAccess
         $stations = array_map(static fn (Membership $m): Station => $m->station(), $user->memberships());
         usort($stations, static fn (Station $a, Station $b): int => strcmp($a->name(), $b->name()));
 
-        return array_values($stations);
+        return $stations;
     }
 
     public function manage(string $slug): Station
