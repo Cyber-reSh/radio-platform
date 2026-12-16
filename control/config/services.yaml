@@ -46,20 +46,3 @@ services:
             $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
             $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
             $fallbackDir: '%env(FALLBACK_DIR)%'
-
-when@test:
-    services:
-        App\Shared\Application\PlatformConfig:
-            public: true
-            arguments:
-                $platformDomain: '%env(PLATFORM_DOMAIN)%'
-                $platformHost: '%env(PLATFORM_HOST)%'
-                $appHost: '%env(APP_HOST)%'
-                $ingestHost: '%env(INGEST_HOST)%'
-                $originPublicUrl: '%env(ORIGIN_PUBLIC_URL)%'
-                $icecastInternalUrl: '%env(ICECAST_INTERNAL_URL)%'
-                $encoderAgentUrl: '%env(ENCODER_AGENT_URL)%'
-                $encoderPortRange: '%env(ENCODER_PORT_RANGE)%'
-                $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
-                $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
-                $fallbackDir: '%kernel.project_dir%/var/test-fallback'
