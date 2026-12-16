@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Sound;
 
 use App\Accounts\Domain\Membership;
+use App\Live\Domain\ListenerSample;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Domain\AuditEvent;
 use App\Sound\Application\SoundAgentException;
@@ -146,5 +147,81 @@ final class SoundControllerTest extends ApiTestCase
         $body = $this->json('GET', '/api/stations/wismar/sound/preview/stream');
         $this->assertStatus(409);
         self::assertSame('preview_not_running', $body['error']['code']);
+    }
+
+    public function testSwitchNowAndPlannedWithCancel(): void
+    {
+        $this->login($this->createUser());
+
+        $body = $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => true, 'mode' => 'now']);
+        $this->assertStatus(200);
+        self::assertTrue($body['sound']['enabled']);
+        self::assertTrue(FakeSoundAgent::call(0)[2]['active']);
+        self::assertNotNull($this->em()->getRepository(AuditEvent::class)->findOneBy(['action' => 'sound.enabled']));
+
+        $body = $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => true, 'mode' => 'now']);
+        $this->assertStatus(409);
+        self::assertSame('already_in_state', $body['error']['code']);
+
+        $at = (new \DateTimeImmutable('+2 hours'))->format(\DATE_ATOM);
+        $body = $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => false, 'mode' => 'at', 'run_at' => $at]);
+        $this->assertStatus(201);
+        self::assertSame('at', $body['sound']['plan']['mode']);
+        self::assertTrue($body['sound']['enabled'], 'Geplant heißt: noch nicht umgestellt.');
+
+        $body = $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => false, 'mode' => 'no_listeners', 'window_end' => (new \DateTimeImmutable('+3 hours'))->format(\DATE_ATOM), 'on_deadline' => 'cancel']);
+        $this->assertStatus(201);
+        self::assertSame('no_listeners', $body['sound']['plan']['mode']);
+        self::assertSame('cancel', $body['sound']['plan']['on_deadline']);
+
+        $body = $this->json('DELETE', '/api/stations/wismar/sound/plan');
+        $this->assertStatus(200);
+        self::assertNull($body['sound']['plan']);
+        $this->json('DELETE', '/api/stations/wismar/sound/plan');
+        $this->assertStatus(404);
+    }
+
+    public function testPlanningValidatesTimesAgainstTheSettings(): void
+    {
+        $this->login($this->createUser());
+        $this->service(SettingsRegistry::class)->set('planning.max_window_hours', 2, null);
+
+        $cases = [
+            [['enabled' => true, 'mode' => 'at', 'run_at' => (new \DateTimeImmutable('-1 hour'))->format(\DATE_ATOM)], 422, 'run_at'],
+            [['enabled' => true, 'mode' => 'at', 'run_at' => (new \DateTimeImmutable('+3 hours'))->format(\DATE_ATOM)], 422, 'run_at'],
+            [['enabled' => true, 'mode' => 'at', 'run_at' => 'morgen früh'], 422, 'run_at'],
+            [['enabled' => true, 'mode' => 'no_listeners'], 422, 'window_end'],
+            [['mode' => 'now'], 422, 'enabled'],
+        ];
+        foreach ($cases as [$payload, $status, $field]) {
+            $body = $this->json('POST', '/api/stations/wismar/sound/switch', $payload);
+            $this->assertStatus($status);
+            self::assertArrayHasKey($field, $body['error']['fields'], json_encode($payload, \JSON_THROW_ON_ERROR));
+        }
+        $body = $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => true, 'mode' => 'quietest', 'window_end' => (new \DateTimeImmutable('+1 hour'))->format(\DATE_ATOM)]);
+        $this->assertStatus(409);
+        self::assertSame('no_history', $body['error']['code']);
+    }
+
+    public function testSuggestionNeedsHistory(): void
+    {
+        $team = $this->createUser('team@example.org', false);
+        $this->addMember($team, $this->station, Membership::ROLE_STATION_TEAM);
+        $this->login($team);
+        $to = rawurlencode((new \DateTimeImmutable('+6 hours'))->format(\DATE_ATOM));
+
+        $body = $this->json('GET', '/api/stations/wismar/sound/plan/suggestion?to='.$to);
+        $this->assertStatus(200);
+        self::assertNull($body['suggestion']);
+
+        $this->em()->persist(new ListenerSample($this->station, new \DateTimeImmutable('-1 day +2 hours'), 4));
+        $this->em()->flush();
+        $body = $this->json('GET', '/api/stations/wismar/sound/plan/suggestion?to='.$to);
+        $this->assertStatus(200);
+        self::assertEquals(4, $body['suggestion']['expected_listeners']);
+        self::assertSame('all_days', $body['suggestion']['basis']);
+
+        $this->json('POST', '/api/stations/wismar/sound/switch', ['enabled' => true, 'mode' => 'now']);
+        $this->assertStatus(403);
     }
 }

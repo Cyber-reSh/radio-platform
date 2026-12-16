@@ -12,7 +12,9 @@ use App\Shared\Presentation\JsonInput;
 use App\Sound\Application\SoundAgent;
 use App\Sound\Application\SoundAgentException;
 use App\Sound\Application\SoundParameters;
+use App\Sound\Application\SoundPlans;
 use App\Sound\Application\SoundService;
+use App\Sound\Domain\SoundSwitchPlan;
 use App\Stations\Application\StationAccess;
 use App\Stations\Domain\Station;
 use App\Stations\Infrastructure\StationVoter;
@@ -37,6 +39,7 @@ final readonly class SoundController
         private EntityManagerInterface $em,
         private StationAccess $access,
         private SoundService $sound,
+        private SoundPlans $plans,
         private SoundAgent $agent,
         private AuditRecorder $audit,
         private SettingsRegistry $settings,
@@ -161,6 +164,82 @@ final readonly class SoundController
             'Cache-Control' => 'no-store',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    #[Route('/api/stations/{slug}/sound/switch', name: 'api_sound_switch', methods: ['POST'])]
+    public function switch(string $slug, Request $request, #[CurrentUser] User $actor): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $input = JsonInput::of($request);
+        if (!$input->has('enabled')) {
+            throw ApiException::invalid('Gib mit „enabled“ an, ob die Bearbeitung an- oder ausgehen soll.', ['enabled' => 'Bitte angeben.']);
+        }
+        $enabled = $input->bool('enabled', 'Bearbeitung an');
+        $mode = (string) $input->choice('mode', 'Zeitpunkt', SoundSwitchPlan::MODES);
+        if ($mode === SoundSwitchPlan::MODE_NOW) {
+            if ($station->isSoundEnabled() === $enabled) {
+                throw ApiException::conflict('already_in_state', $enabled ? 'Die Bearbeitung ist auf Sendung schon an.' : 'Die Bearbeitung ist auf Sendung schon aus.');
+            }
+            $this->plans->pending($station)?->finish(SoundSwitchPlan::STATUS_CANCELLED, 'Sofort umgestellt.', null, $this->clock->now());
+            $notice = $this->plans->switchNow($station, $enabled, $actor, 'Sofort umgestellt.');
+
+            return new JsonResponse(['sound' => $this->sound->state($station, true), 'notice' => $notice]);
+        }
+        $this->plans->plan($station, $enabled, $mode, [
+            'run_at' => $this->time($input, 'run_at', 'Uhrzeit'),
+            'window_start' => $this->time($input, 'window_start', 'Beginn des Zeitfensters'),
+            'window_end' => $this->time($input, 'window_end', 'Ende des Zeitfensters'),
+            'on_deadline' => (string) ($input->choice('on_deadline', 'Verhalten am Fristende', SoundSwitchPlan::ON_DEADLINE, false) ?? SoundSwitchPlan::ON_DEADLINE_RUN),
+            'early_when_empty' => $input->bool('early_when_empty', 'Früher umstellen, wenn niemand zuhört', true),
+        ], $actor);
+
+        return new JsonResponse(['sound' => $this->sound->state($station, true), 'notice' => null], 201);
+    }
+
+    #[Route('/api/stations/{slug}/sound/plan', name: 'api_sound_plan_cancel', methods: ['DELETE'])]
+    public function cancelPlan(string $slug, #[CurrentUser] User $actor): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $this->plans->cancel($station, $actor);
+
+        return new JsonResponse(['sound' => $this->sound->state($station, true)]);
+    }
+
+    #[Route('/api/stations/{slug}/sound/plan/suggestion', name: 'api_sound_plan_suggestion', methods: ['GET'])]
+    public function suggestion(string $slug, Request $request): JsonResponse
+    {
+        $station = $this->access->view($slug);
+        $now = $this->clock->now();
+        $input = JsonInput::fromArray($request->query->all());
+        $from = max($now, $this->time($input, 'from', 'Beginn') ?? $now);
+        $to = $this->time($input, 'to', 'Ende') ?? throw ApiException::invalid('Gib mit „to“ das Ende des Zeitfensters an.', ['to' => 'Gib das Ende des Zeitfensters an.']);
+        $latest = $now->modify(\sprintf('+%d hours', $this->settings->int('planning.max_window_hours')));
+        if ($to <= $from || $to > $latest) {
+            throw ApiException::invalid('Das Zeitfenster muss in der Zukunft liegen und darf höchstens so weit reichen, wie „planning.max_window_hours“ erlaubt.', ['to' => 'Wähle ein früheres Ende.']);
+        }
+        $suggestion = $this->plans->suggestion($station, $from, $to);
+
+        return new JsonResponse(['suggestion' => $suggestion === null ? null : [
+            'at' => $suggestion['at']->format(\DATE_ATOM),
+            'expected_listeners' => $suggestion['expected_listeners'],
+            'basis' => $suggestion['basis'],
+            'days' => $suggestion['days'],
+        ]]);
+    }
+
+    private function time(JsonInput $input, string $key, string $label): ?\DateTimeImmutable
+    {
+        $raw = $input->string($key, $label, false, 40);
+        if ($raw === null) {
+            return null;
+        }
+        $parsed = \DateTimeImmutable::createFromFormat(\DateTimeInterface::ATOM, $raw) ?: \DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s.vP', $raw);
+        if ($parsed === false) {
+            $message = sprintf('„%s“ muss ein Zeitpunkt mit Zeitzone sein, etwa 2026-12-16T22:00:00+01:00.', $label);
+            throw ApiException::invalid($message, [$key => $message]);
+        }
+
+        return $parsed;
     }
 
     private function respond(Station $station): JsonResponse

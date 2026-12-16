@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Live\Infrastructure;
 
+use App\Live\Application\ListenerSampler;
 use App\Live\Application\LivePoller;
 use App\Settings\Application\SettingsRegistry;
 use Psr\Cache\CacheItemPoolInterface;
@@ -21,6 +22,7 @@ final readonly class PollLiveHandler
 
     public function __construct(
         private LivePoller $poller,
+        private ListenerSampler $sampler,
         private SettingsRegistry $settings,
         private CacheItemPoolInterface $cache,
         private ClockInterface $clock,
@@ -37,6 +39,8 @@ final readonly class PollLiveHandler
             return false;
         }
         $this->poller->poll();
+        // Hörerproben für die Planung; die Abfrage selbst ist dann schon abgelegt.
+        $this->sampler->sample();
         $item->set($now);
         $this->cache->save($item);
 
