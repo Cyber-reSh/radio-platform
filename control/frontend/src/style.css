@@ -86,6 +86,10 @@
 .rp-dialog__items { margin: 0; padding-left: 1.2em; }
 
 /* Auswahl mit Übernehmen-Knopf: Knöpfe stehen neben dem Feld und rutschen bei wenig Platz darunter. */
+/* Feldfehler: im Formularraster in der Feldspalte, in gestapelten Feldern direkt unter dem Feld. */
+.bc :not(.bc-formgrid) > .bc-field-error { grid-column: auto; margin: 6px 0 0; }
+.bc-select[aria-invalid="true"],
+.bc-textarea[aria-invalid="true"] { border-color: var(--bc-pink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bc-pink) 18%, transparent); }
 .rp-apply-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rp-apply-select .bc-select { flex: 1 1 12rem; min-width: 0; }
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import CopyField from '@/components/CopyField.vue'
 import FallbackCard from './FallbackCard.vue'
@@ -106,7 +108,8 @@ onMounted(loadConnection)
         </div>
         <div v-else>
           <label for="source-url">Adresse des Streams</label>
-          <input id="source-url" v-model="form.pull_url" class="bc-input rp-mono" type="url" placeholder="https://…" :disabled="!manage" :aria-invalid="!!fields.pull_url" />
+          <input id="source-url" v-model="form.pull_url" class="bc-input rp-mono" type="url" placeholder="https://…" :disabled="!manage" :aria-invalid="!!fields.pull_url" :aria-describedby="describedBy(fields.pull_url, 'source-url')" />
+          <FieldError for-id="source-url" :message="fields.pull_url" />
         </div>
         <div class="rp-grid-2">
           <div>
@@ -118,7 +121,8 @@ onMounted(loadConnection)
           </div>
           <div>
             <label for="source-bitrate">Bitrate der Quelle</label>
-            <div class="bc-addon"><input id="source-bitrate" v-model.number="form.source_bitrate" class="bc-input" type="number" min="16" max="512" :disabled="!manage" :aria-invalid="!!fields.source_bitrate" /><span>kbps</span></div>
+            <div class="bc-addon"><input id="source-bitrate" v-model.number="form.source_bitrate" class="bc-input" type="number" min="16" max="512" :disabled="!manage" :aria-invalid="!!fields.source_bitrate" :aria-describedby="describedBy(fields.source_bitrate, 'source-bitrate')" /><span>kbps</span></div>
+            <FieldError for-id="source-bitrate" :message="fields.source_bitrate" />
           </div>
         </div>
         <p class="rp-hint">Sendet die Quelle MP3 in der Bitrate des MP3-Streams, reicht die Plattform sie unverändert durch.</p>

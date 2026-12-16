@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { ref } from 'vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import MailSentNotice from '@/components/MailSentNotice.vue'
@@ -57,7 +59,8 @@ async function save(): Promise<void> {
       <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Gespeichert</p><p>Die Angaben zum Sender sind übernommen.</p></div>
       <div class="bc-formgrid">
         <label for="station-name">Name</label>
-        <input id="station-name" v-model="name" class="bc-input" :disabled="!manage" required maxlength="120" :aria-invalid="!!fields.name" />
+        <input id="station-name" v-model="name" class="bc-input" :disabled="!manage" required maxlength="120" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'station-name')" />
+        <FieldError for-id="station-name" :message="fields.name" />
         <span class="bc-formgrid__label" id="station-enabled-label">Eingeschaltet</span>
         <div>
           <SwitchField v-model="enabled" label="Sender eingeschaltet" :disabled="!session.user?.is_operator" aria-labelledby="station-enabled-label" />
@@ -65,7 +68,8 @@ async function save(): Promise<void> {
         </div>
         <label for="station-alerts">Kontakte für Alarme</label>
         <div>
-          <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" aria-describedby="station-alerts-hint"></textarea>
+          <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" :aria-describedby="describedBy(fields.alert_emails, 'station-alerts', 'station-alerts-hint')"></textarea>
+          <FieldError for-id="station-alerts" :message="fields.alert_emails" />
           <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Quelle ausfällt und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.</p>
           <div v-if="manage" class="rp-inline-action">
             <button class="bc-button bc-button--secondary" type="button" :disabled="testForm.busy.value" data-testid="alert-test" @click="sendTestAlert">Testalarm schicken</button>

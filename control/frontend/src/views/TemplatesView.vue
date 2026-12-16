@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { Pencil } from '@lucide/vue'
 import PageTitle from '@/components/PageTitle.vue'
@@ -133,38 +135,45 @@ onMounted(load)
         <ErrorAlert title="Nicht gespeichert" :message="error" />
         <div class="bc-formgrid">
           <label for="tpl-name">Name</label>
-          <input id="tpl-name" v-model="draft.name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" />
+          <input id="tpl-name" v-model="draft.name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'tpl-name')" />
+          <FieldError for-id="tpl-name" :message="fields.name" />
           <label for="tpl-slug">Kürzel</label>
           <div>
-            <input id="tpl-slug" v-model="draft.slug" class="bc-input rp-mono" required maxlength="40" :disabled="!!editing" :aria-invalid="!!fields.slug" />
-            <p class="rp-hint">Teil der Stream-Adresse, zum Beispiel /visador/{{ draft.slug || 'aac-high' }}. Später nicht mehr änderbar.</p>
+            <input id="tpl-slug" v-model="draft.slug" class="bc-input rp-mono" required maxlength="40" :disabled="!!editing" :aria-invalid="!!fields.slug" :aria-describedby="describedBy(fields.slug, 'tpl-slug', 'tpl-slug-hint')" />
+            <FieldError for-id="tpl-slug" :message="fields.slug" />
+            <p id="tpl-slug-hint" class="rp-hint">Teil der Stream-Adresse, zum Beispiel /visador/{{ draft.slug || 'aac-high' }}. Später nicht mehr änderbar.</p>
           </div>
           <label for="tpl-codec">Codec</label>
           <select id="tpl-codec" v-model="draft.codec" class="bc-select"><option value="aac">AAC</option><option value="mp3">MP3</option></select>
           <template v-if="draft.codec === 'aac'">
             <label for="tpl-profile">AAC-Profil</label>
             <div>
-              <select id="tpl-profile" v-model="draft.aac_profile" class="bc-select">
+              <select id="tpl-profile" v-model="draft.aac_profile" class="bc-select" :aria-invalid="!!fields.aac_profile" :aria-describedby="describedBy(fields.aac_profile, 'tpl-profile')">
                 <option value="lc">AAC-LC: ab 96 kbps, beste Verträglichkeit</option>
                 <option value="he">HE-AAC: 48 bis 96 kbps</option>
                 <option value="he_v2">HE-AAC v2: bis 64 kbps, nur Stereo</option>
               </select>
+              <FieldError for-id="tpl-profile" :message="fields.aac_profile" />
             </div>
           </template>
           <label for="tpl-bitrate">Bitrate</label>
-          <div class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" /><span>kbps</span></div>
+          <div class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" :aria-describedby="describedBy(fields.bitrate, 'tpl-bitrate')" /><span>kbps</span></div>
+          <FieldError for-id="tpl-bitrate" :message="fields.bitrate" />
           <label for="tpl-samplerate">Abtastrate</label>
-          <select id="tpl-samplerate" v-model.number="draft.samplerate" class="bc-select">
+          <select id="tpl-samplerate" v-model.number="draft.samplerate" class="bc-select" :aria-invalid="!!fields.samplerate" :aria-describedby="describedBy(fields.samplerate, 'tpl-samplerate')">
             <option :value="22050">22,05 kHz</option><option :value="32000">32 kHz</option><option :value="44100">44,1 kHz</option><option :value="48000">48 kHz</option>
           </select>
+          <FieldError for-id="tpl-samplerate" :message="fields.samplerate" />
           <label for="tpl-channels">Kanäle</label>
-          <select id="tpl-channels" v-model.number="draft.channels" class="bc-select"><option :value="2">Stereo</option><option :value="1">Mono</option></select>
+          <select id="tpl-channels" v-model.number="draft.channels" class="bc-select" :aria-invalid="!!fields.channels" :aria-describedby="describedBy(fields.channels, 'tpl-channels')"><option :value="2">Stereo</option><option :value="1">Mono</option></select>
+          <FieldError for-id="tpl-channels" :message="fields.channels" />
           <label for="tpl-sort">Reihenfolge</label>
           <input id="tpl-sort" v-model.number="draft.sort" class="bc-input" type="number" min="0" max="1000" />
           <span class="bc-formgrid__label">Unverändert durchreichen</span>
           <div>
-            <SwitchField v-model="draft.passthrough_when_source_matches" label="Unverändert durchreichen" />
-            <p class="rp-hint">Hat die Quelle dasselbe Format, geht sie ohne neue Codierung hinaus. Das spart Rechenzeit und Qualität.</p>
+            <SwitchField v-model="draft.passthrough_when_source_matches" label="Unverändert durchreichen" :aria-describedby="describedBy(fields.passthrough_when_source_matches, 'tpl-passthrough', 'tpl-passthrough-hint')" />
+            <FieldError for-id="tpl-passthrough" :message="fields.passthrough_when_source_matches" />
+            <p id="tpl-passthrough-hint" class="rp-hint">Hat die Quelle dasselbe Format, geht sie ohne neue Codierung hinaus. Das spart Rechenzeit und Qualität.</p>
           </div>
           <span class="bc-formgrid__label">Für neue Sender</span>
           <SwitchField v-model="draft.add_to_new_stations" label="Für neue Sender" />

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import HostText from '@/components/HostText.vue'
 import { computed, onMounted, ref } from 'vue'
 import { RefreshCw, Trash2 } from '@lucide/vue'
@@ -149,7 +151,8 @@ onMounted(load)
         <form v-if="manage" class="rp-inline-form" @submit.prevent="addHost">
           <div>
             <label for="host-name">Neue Domain</label>
-            <input id="host-name" v-model="hostForm.host" class="bc-input rp-mono" required placeholder="listen.sender.de" :aria-invalid="!!hostAction.fields.value.host" />
+            <input id="host-name" v-model="hostForm.host" class="bc-input rp-mono" required placeholder="listen.sender.de" :aria-invalid="!!hostAction.fields.value.host" :aria-describedby="describedBy(hostAction.fields.value.host, 'host-name')" />
+            <FieldError for-id="host-name" :message="hostAction.fields.value.host" />
           </div>
           <button class="bc-button" type="submit" :disabled="hostAction.busy.value">Domain eintragen</button>
         </form>
@@ -190,21 +193,22 @@ onMounted(load)
           <div class="rp-grid-2">
             <div>
               <label for="alias-host">Domain</label>
-              <select id="alias-host" v-model="aliasForm.host" class="bc-select" :aria-invalid="!!aliasAction.fields.value.host">
+              <select id="alias-host" v-model="aliasForm.host" class="bc-select" :aria-invalid="!!aliasAction.fields.value.host" :aria-describedby="describedBy(aliasAction.fields.value.host, 'alias-host')">
                 <option value="">Jede Domain (nur mit Port)</option>
                 <option v-for="h in data.hosts" :key="h.id" :value="h.host">{{ h.host }}</option>
               </select>
             </div>
             <div>
               <label for="alias-port">Alter Port</label>
-              <select id="alias-port" v-model="aliasForm.port" class="bc-select" :aria-invalid="!!aliasAction.fields.value.port">
+              <select id="alias-port" v-model="aliasForm.port" class="bc-select" :aria-invalid="!!aliasAction.fields.value.port" :aria-describedby="describedBy(aliasAction.fields.value.port, 'alias-port')">
                 <option value="">Standard (80 und 443)</option>
                 <option v-for="p in data.legacy_ports" :key="p" :value="p">{{ p }}</option>
               </select>
             </div>
             <div>
               <label for="alias-path">Pfad</label>
-              <input id="alias-path" v-model="aliasForm.path" class="bc-input rp-mono" required placeholder="/sender.mp3" :aria-invalid="!!aliasAction.fields.value.path" aria-describedby="alias-path-hint" />
+              <input id="alias-path" v-model="aliasForm.path" class="bc-input rp-mono" required placeholder="/sender.mp3" :aria-invalid="!!aliasAction.fields.value.path" :aria-describedby="describedBy(aliasAction.fields.value.path, 'alias-path', 'alias-path-hint')" />
+              <FieldError for-id="alias-path" :message="aliasAction.fields.value.path" />
               <p id="alias-path-hint" class="rp-hint">Für alte Shoutcast-Adressen wie <span class="rp-mono">:8040/;</span> trägst du <span class="rp-mono">/</span> ein.</p>
             </div>
             <div>
@@ -216,7 +220,7 @@ onMounted(load)
             </div>
             <div v-if="aliasForm.target_kind === 'stream'">
               <label for="alias-stream">Stream</label>
-              <select id="alias-stream" v-model="aliasForm.stream" class="bc-select" :aria-invalid="!!aliasAction.fields.value.stream">
+              <select id="alias-stream" v-model="aliasForm.stream" class="bc-select" :aria-invalid="!!aliasAction.fields.value.stream" :aria-describedby="describedBy(aliasAction.fields.value.stream, 'alias-stream')">
                 <option v-for="s in streams" :key="s.template" :value="s.template">{{ s.name }}</option>
               </select>
             </div>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AuthFrame from '@/components/AuthFrame.vue'
@@ -33,19 +35,23 @@ async function submit(): Promise<void> {
         <form class="rp-stack" @submit.prevent="submit">
           <div>
             <label for="setup-code">Einrichtungscode</label>
-            <input id="setup-code" v-model="form.code" class="bc-input rp-mono" autocomplete="off" spellcheck="false" required :aria-invalid="!!fields.code" />
+            <input id="setup-code" v-model="form.code" class="bc-input rp-mono" autocomplete="off" spellcheck="false" required :aria-invalid="!!fields.code" :aria-describedby="describedBy(fields.code, 'setup-code')" />
+            <FieldError for-id="setup-code" :message="fields.code" />
           </div>
           <div>
             <label for="setup-name">Dein Name</label>
-            <input id="setup-name" v-model="form.name" class="bc-input" autocomplete="name" required :aria-invalid="!!fields.name" />
+            <input id="setup-name" v-model="form.name" class="bc-input" autocomplete="name" required :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'setup-name')" />
+            <FieldError for-id="setup-name" :message="fields.name" />
           </div>
           <div>
             <label for="setup-email">E-Mail-Adresse</label>
-            <input id="setup-email" v-model="form.email" class="bc-input" type="email" autocomplete="email" required :aria-invalid="!!fields.email" />
+            <input id="setup-email" v-model="form.email" class="bc-input" type="email" autocomplete="email" required :aria-invalid="!!fields.email" :aria-describedby="describedBy(fields.email, 'setup-email')" />
+            <FieldError for-id="setup-email" :message="fields.email" />
           </div>
           <div>
             <label for="setup-password">Passwort</label>
-            <input id="setup-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" aria-describedby="setup-password-hint" />
+            <input id="setup-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" :aria-describedby="describedBy(fields.password, 'setup-password', 'setup-password-hint')" />
+            <FieldError for-id="setup-password" :message="fields.password" />
             <p id="setup-password-hint" class="rp-hint">Die Mindestlänge legt die Einstellung „Mindestlänge für Passwörter“ fest.</p>
           </div>
           <button class="bc-button" type="submit" :disabled="busy">{{ busy ? 'Lege an …' : 'Konto anlegen und anmelden' }}</button>

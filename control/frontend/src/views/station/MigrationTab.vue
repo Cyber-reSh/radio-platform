@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { computed, onMounted, ref } from 'vue'
 import { ExternalLink, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -107,7 +109,8 @@ onMounted(load)
         <div class="rp-grid-2">
           <div>
             <label for="migration-label">Bezeichnung</label>
-            <input id="migration-label" v-model="form.label" class="bc-input" required maxlength="120" placeholder="z. B. radio.de" :aria-invalid="!!fields.label" />
+            <input id="migration-label" v-model="form.label" class="bc-input" required maxlength="120" placeholder="z. B. radio.de" :aria-invalid="!!fields.label" :aria-describedby="describedBy(fields.label, 'migration-label')" />
+            <FieldError for-id="migration-label" :message="fields.label" />
           </div>
           <div>
             <label for="migration-kind">Art</label>
@@ -117,7 +120,8 @@ onMounted(load)
           </div>
           <div>
             <label for="migration-url">Adresse (optional)</label>
-            <input id="migration-url" v-model="form.url" class="bc-input rp-mono" type="url" maxlength="500" placeholder="https://" :aria-invalid="!!fields.url" />
+            <input id="migration-url" v-model="form.url" class="bc-input rp-mono" type="url" maxlength="500" placeholder="https://" :aria-invalid="!!fields.url" :aria-describedby="describedBy(fields.url, 'migration-url')" />
+            <FieldError for-id="migration-url" :message="fields.url" />
           </div>
           <div>
             <label for="migration-note">Notiz (optional)</label>

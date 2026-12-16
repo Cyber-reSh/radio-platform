@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -115,7 +117,8 @@ onMounted(load)
     <MailSentNotice title="Einladung verschickt" :message="invited" />
     <div class="bc-formgrid">
       <label for="invite-email">E-Mail-Adresse</label>
-      <input id="invite-email" v-model="email" class="bc-input" type="email" required :aria-invalid="!!invite.fields.value.email" />
+      <input id="invite-email" v-model="email" class="bc-input" type="email" required :aria-invalid="!!invite.fields.value.email" :aria-describedby="describedBy(invite.fields.value.email, 'invite-email')" />
+      <FieldError for-id="invite-email" :message="invite.fields.value.email" />
       <label for="invite-role">Rolle</label>
       <div>
         <select id="invite-role" v-model="role" class="bc-select">

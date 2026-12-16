@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldError from '@/components/FieldError.vue'
+import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import { Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -118,7 +120,7 @@ onMounted(load)
       <div class="rp-grid-2">
         <div>
           <label for="relay-stream">Stream</label>
-          <select id="relay-stream" v-model="form.stream" class="bc-select" :aria-invalid="!!fields.stream">
+          <select id="relay-stream" v-model="form.stream" class="bc-select" :aria-invalid="!!fields.stream" :aria-describedby="describedBy(fields.stream, 'relay-stream')">
             <option v-for="s in streams" :key="s.template" :value="s.template">{{ s.name }}</option>
           </select>
         </div>
@@ -131,16 +133,19 @@ onMounted(load)
         </div>
         <div>
           <label for="relay-host">Server</label>
-          <input id="relay-host" v-model="form.host" class="bc-input rp-mono" required placeholder="stream.example.org" :aria-invalid="!!fields.host" />
+          <input id="relay-host" v-model="form.host" class="bc-input rp-mono" required placeholder="stream.example.org" :aria-invalid="!!fields.host" :aria-describedby="describedBy(fields.host, 'relay-host')" />
+          <FieldError for-id="relay-host" :message="fields.host" />
         </div>
         <div>
           <label for="relay-port">Port</label>
-          <input id="relay-port" v-model.number="form.port" class="bc-input" type="number" min="1" max="65535" required :aria-invalid="!!fields.port" />
+          <input id="relay-port" v-model.number="form.port" class="bc-input" type="number" min="1" max="65535" required :aria-invalid="!!fields.port" :aria-describedby="describedBy(fields.port, 'relay-port')" />
+          <FieldError for-id="relay-port" :message="fields.port" />
         </div>
         <template v-if="form.protocol === 'icecast'">
           <div>
             <label for="relay-mount">Mount</label>
-            <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" />
+            <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" :aria-describedby="describedBy(fields.mount, 'relay-mount')" />
+            <FieldError for-id="relay-mount" :message="fields.mount" />
           </div>
           <div>
             <label for="relay-user">Benutzer</label>
@@ -149,7 +154,8 @@ onMounted(load)
         </template>
         <div>
           <label for="relay-password">Passwort des Zielservers</label>
-          <input id="relay-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" />
+          <input id="relay-password" v-model="form.password" class="bc-input" type="password" autocomplete="new-password" required :aria-invalid="!!fields.password" :aria-describedby="describedBy(fields.password, 'relay-password')" />
+          <FieldError for-id="relay-password" :message="fields.password" />
         </div>
         <div>
           <label for="relay-label">Bezeichnung (optional)</label>
