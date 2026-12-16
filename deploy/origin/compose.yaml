@@ -149,7 +149,12 @@ services:
 
   encoder:
     <<: *restart
-    image: ${ENCODER_IMAGE:-ghcr.io/brightcolor/radio-platform-encoder}:${RADIO_VERSION}
+    # Das Abbild enthält FDK-AAC und wird nicht verteilt: deploy.sh baut es auf diesem Server aus dem Quelltext der
+    # Version (Tag v<version> in ENCODER_SOURCE) und nennt es ENCODER_IMAGE:<version>.
+    image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}
+    build:
+      context: ${ENCODER_SOURCE:-https://github.com/brightcolor/radio-platform.git}#v${RADIO_VERSION}
+      dockerfile: encoder/Dockerfile
     environment:
       CONTROL_URL: http://control:8080
       CONTROL_TOKEN: ${INTERNAL_TOKEN_ENCODER}

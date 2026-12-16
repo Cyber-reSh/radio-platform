@@ -1,0 +1,25 @@
+# Prüft ohne Anmeldung, dass in GHCR kein Encoder-Abbild abrufbar ist. Es enthält FDK-AAC und darf nicht verteilt werden;
+# der Encoder entsteht auf dem Server (deploy.sh). Läuft nach jedem Bau der Abbilder, täglich und von Hand.
+name: Encoder nicht öffentlich
+
+on:
+  workflow_run:
+    workflows: ['Abbilder bauen']
+    types: [completed]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ghcr:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    env:
+      PACKAGE: ${{ github.repository_owner }}/radio-platform-encoder
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prüfen, dass kein Encoder-Abbild öffentlich in GHCR liegt
+        run: bash tests/guards/encoder-not-public.sh "$PACKAGE"

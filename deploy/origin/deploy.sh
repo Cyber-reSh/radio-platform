@@ -2,7 +2,7 @@
 # Betrieb des Origin-Servers.
 #   deploy.sh status               Versionen, Dienste, letzte Sicherungen
 #   deploy.sh backup               Datenbank sichern und die Sicherung prüfen
-#   deploy.sh deploy <version>     Sichern, Abbilder holen, migrieren, starten, Gesundheit prüfen
+#   deploy.sh deploy <version>     Encoder bauen, sichern, Abbilder holen, migrieren, starten, Gesundheit prüfen
 #   deploy.sh rollback             Vorige Version starten (Datenbank bleibt, wie sie ist)
 #   deploy.sh restore <datei> --yes  Datenbank aus einer Sicherung zurückholen (vorher wird der jetzige Stand gesichert)
 #   deploy.sh render               compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
@@ -36,11 +36,14 @@ BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
 DB_USER="$(setting POSTGRES_USER radio)"
 DB_NAME="$(setting POSTGRES_DB radio)"
 HEALTH_POLL="$(setting DEPLOY_HEALTH_POLL_SECONDS 3)"
+ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/brightcolor/radio-platform.git)"
 
 [[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$HEALTH_TIMEOUT" -ge 10 ] && [ "$HEALTH_TIMEOUT" -le 3600 ] \
   || fail "DEPLOY_HEALTH_TIMEOUT muss eine Zahl von 10 bis 3600 sein (Sekunden), ist aber „$HEALTH_TIMEOUT“."
 [[ "$AUTO_ROLLBACK" =~ ^[01]$ ]] || fail "DEPLOY_AUTO_ROLLBACK muss 0 oder 1 sein, ist aber „$AUTO_ROLLBACK“."
 [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || fail "BACKUP_KEEP muss eine Zahl sein (0 behält alle Sicherungen), ist aber „$BACKUP_KEEP“."
+[[ "$ENCODER_SOURCE" =~ ^(https://|ssh://|git@)[^#[:space:]]+$ ]] \
+  || fail "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein (https://, ssh:// oder git@, ohne # und Leerzeichen), ist aber „$ENCODER_SOURCE“. Das Tag der Version hängt deploy.sh selbst an."
 
 mkdir -p "$BACKUP_DIR"
 current_version() { cat "$STATE_DIR/current-version" 2>/dev/null || true; }
@@ -136,14 +139,19 @@ deploy() {
     || fail "Gib die Version als MAJOR.MINOR.PATCH an, zum Beispiel „deploy.sh deploy 0.4.0“."
   previous="$(current_version)"
   render
+  # Der Encoder enthält FDK-AAC und wird nicht verteilt, deshalb entsteht er hier aus dem Quelltext der Version. Das
+  # Bauen kommt vor allem anderen: Bis es fertig ist, sendet die laufende Version unverändert weiter.
+  say "Baue den Encoder für Version $version aus $ENCODER_SOURCE (Tag v$version)."
+  compose "$version" build encoder \
+    || fail "Der Encoder für Version $version ließ sich nicht bauen. Prüfe, ob es das Tag v$version in $ENCODER_SOURCE gibt und ob der Server es erreicht. Es läuft weiter ${previous:-nichts}, nichts wurde geändert."
   LAST_BACKUP=""
   if [ -n "$previous" ]; then
     backup "$previous"
   else
     say "Erste Installation: Es gibt noch keine Datenbank zum Sichern."
   fi
-  compose "$version" pull \
-    || fail "Die Abbilder für Version $version ließen sich nicht holen. Prüfe die Version und „docker login ghcr.io“. Es läuft weiter ${previous:-nichts}."
+  compose "$version" pull --ignore-buildable \
+    || fail "Die Abbilder für Version $version ließen sich nicht holen. Prüfe die Version und die Verbindung zu ghcr.io. Es läuft weiter ${previous:-nichts}."
   compose "$version" run --rm migrate \
     || fail "Die Migration auf Version $version ist fehlgeschlagen. Es läuft weiter ${previous:-nichts}. Sicherung: ${LAST_BACKUP:-keine}."
   compose "$version" up -d --remove-orphans \

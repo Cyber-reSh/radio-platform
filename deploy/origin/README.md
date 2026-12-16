@@ -6,8 +6,9 @@ gestartet und aktualisiert.
 
 ## Kurz erklärt
 
-`deploy.sh deploy 0.4.0` sichert zuerst die Datenbank und prüft die Sicherung. Danach holt das Skript die Abbilder der
-Version, migriert die Datenbank, startet die Dienste und wartet, bis alle gesund sind. Läuft die neue Version nicht an,
+`deploy.sh deploy 0.4.0` baut zuerst den Encoder aus dem Quelltext der Version; die laufende Version sendet dabei
+weiter. Dann sichert das Skript die Datenbank und prüft die Sicherung. Danach holt es die übrigen Abbilder, migriert
+die Datenbank, startet die Dienste und wartet, bis alle gesund sind. Läuft die neue Version nicht an,
 startet es die vorige wieder. Die Sicherung bleibt liegen und lässt sich mit `deploy.sh restore` zurückholen.
 
 ## Server vorbereiten
@@ -20,14 +21,16 @@ startet es die vorige wieder. Die Sicherung bleibt liegen und lässt sich mit `d
    (`chmod 600 .env`). Alle Geheimnisse kommen aus dem Tresor.
 4. `traefik.env` mit den Zugangsdaten des DNS-Anbieters anlegen (`chmod 600`), bei Cloudflare:
    `CF_DNS_API_TOKEN=…` mit dem Recht „Zone DNS bearbeiten“ nur für die Zone der Plattform.
-5. `docker login ghcr.io` mit einem Token, das nur Pakete lesen darf. Das Encoder-Abbild enthält FDK-AAC und ist
-   deshalb privat.
+5. `git` installieren. Das Encoder-Abbild enthält FDK-AAC und wird nicht verteilt: Docker holt beim Ausrollen das Tag
+   `v<version>` aus `ENCODER_SOURCE` und baut den Encoder auf dem Server. Der erste Bau übersetzt Liquidsoap
+   vollständig, spätere Versionen nutzen den Zwischenspeicher von Docker. Die übrigen Abbilder sind öffentlich, ein
+   `docker login` braucht der Server nicht.
 6. DNS: `<domain>` und `*.<domain>` als A- und AAAA-Eintrag auf diesen Server.
 
 ## Ausrollen
 
 ```bash
-./deploy.sh deploy 0.4.0     # sichern, holen, migrieren, starten, prüfen
+./deploy.sh deploy 0.4.0     # encoder bauen, sichern, holen, migrieren, starten, prüfen
 ./deploy.sh status           # Version, Dienste, letzte Sicherungen
 ```
 
@@ -44,9 +47,13 @@ Mit dem Code legst du das erste Admin-Konto an. Danach ist die Einrichtung gesch
 
 | Lage | Befehl | Wirkung |
 |---|---|---|
+| Encoder lässt sich nicht bauen | passiert von selbst | Abbruch vor der Sicherung, die laufende Version bleibt unverändert |
 | Neue Version läuft nicht an | passiert von selbst (`DEPLOY_AUTO_ROLLBACK=1`) | vorige Version startet, Datenbank bleibt migriert |
 | Neue Version läuft, macht aber Ärger | `./deploy.sh rollback` | vorige Version startet, Datenbank bleibt, wie sie ist |
 | Alte Version verträgt das neue Schema nicht | `./deploy.sh restore <sicherung> --yes` | jetziger Stand wird gesichert, dann die Sicherung zurückgespielt |
+
+Der Encoder jeder ausgerollten Version bleibt als `ENCODER_IMAGE:<version>` auf dem Server liegen, der Rückweg braucht
+keinen neuen Bau. Fehlt das Abbild doch, baut Docker es beim Start aus dem Tag der Version neu.
 
 Sicherungen liegen unter `DEPLOY_STATE_DIR/backup` als `radio-<zeit>-<version>.dump` (Format `pg_dump -Fc`). Vor jedem
 Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle). Daten, die zwischen Sicherung und

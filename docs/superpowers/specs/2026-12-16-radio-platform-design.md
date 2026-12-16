@@ -79,8 +79,8 @@ Der Rust-Code nutzt Abhängigkeiten von 2020 (tokio 0.2, tonic 0.3, act-zero 0.3
 - **Lizenz von GRoSP:** Die Repos haben keine Lizenzdatei. Die Nutzung ist am 16.12.2026 mit peaceman geklärt,
   der Code darf übernommen werden.
 - **FDK-AAC:** HE-AAC gibt es frei nur über Fraunhofer FDK-AAC. Das Liquidsoap-Image wird mit FDK-AAC selbst gebaut
-  und liegt privat in der Registry: Die Lizenz von FDK-AAC verträgt sich nicht mit der GPL von Liquidsoap, ein gebautes
-  Image wird deshalb nicht weitergegeben. Das Dockerfile selbst ist öffentlich.
+  und nicht weitergegeben: Die Lizenz von FDK-AAC verträgt sich nicht mit der GPL von Liquidsoap. Das Dockerfile ist
+  öffentlich; jeder Server baut das Image selbst aus dem Quelltext (Nachtrag vom 16.12.2026, siehe Plan zu Phase 1a).
 - **DSGVO:** IP-Adressen werden nur im Moment der Verarbeitung genutzt (Region, Netzbetreiber, Hörer-Schlüssel) und
   nie gespeichert. Rohprotokolle auf den Servern werden nach einer einstellbaren Frist gelöscht.
 
@@ -324,7 +324,8 @@ Ersteinrichtung: Solange kein Administrator existiert, führt jeder Aufruf auf `
 
 - Ein Repository mit `control/` (Symfony und Vue), `services/` (Rust-Workspace: `balancer`, `eas`, `nss`), `encoder/`
   (Liquidsoap-Image, Steuerdienst, Vorlagen), `deploy/` (Compose für Origin, cloud-init für Edges), `docs/`.
-- Images in einer privaten Registry, gebaut von der CI. Versionen und Tags vergibt die CI beim Merge.
+- Images in GHCR, gebaut von der CI; das Encoder-Image baut der Server selbst. Versionen und Tags vergibt die CI beim
+  Merge.
 - Origin-Host: Compose mit Traefik (TLS), `control`, PostgreSQL, `encoder`, Origin-Icecast, `balancer`,
   Vector, Consul-Server.
 - Geheimnisse (API-Schlüssel für Hetzner und Cloudflare, Schlüssel der Knoten) kommen in die `.env` und in den Tresor.
