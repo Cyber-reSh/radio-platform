@@ -6,6 +6,8 @@ namespace App\Tests\Encoder;
 
 use App\Encoder\Application\ScriptRenderer;
 use App\Encoder\Domain\RelayOutput;
+use App\Encoder\Infrastructure\LiquidsoapExtension;
+use App\Sound\Domain\StationSound;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Infrastructure\Crypto;
 use App\Stations\Domain\Station;
@@ -140,6 +142,70 @@ final class ScriptRendererTest extends ApiTestCase
         $station->declareSourceFormat('mp3', 192);
 
         self::assertNotSame($before, ScriptRenderer::hash($this->render($station)));
+    }
+
+    public function testSoundValuesNeverChangeTheScript(): void
+    {
+        // Klangwerte kommen über den Steuer-Socket; stünden sie im Skript, startete jede Reglerbewegung den Sender neu.
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $before = ScriptRenderer::hash($this->render($station));
+        $sound = new StationSound($station, new \DateTimeImmutable('2026-12-16 12:00:00'));
+        $sound->setDraft([...$sound->draft(), 'input_gain' => 6.0, 'limiter_ceiling' => -3.0], new \DateTimeImmutable('2026-12-16 12:01:00'));
+        $sound->apply('Test', new \DateTimeImmutable('2026-12-16 12:02:00'));
+        $this->em()->persist($sound);
+        $this->em()->flush();
+
+        self::assertSame($before, ScriptRenderer::hash($this->render($station)));
+    }
+
+    public function testSoundProcessingReplacesPassthroughAndRestartsOnlyThen(): void
+    {
+        $renderer = $this->service(ScriptRenderer::class);
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        self::assertTrue($renderer->soundSwitchRestarts($station));
+        self::assertFalse($station->isSoundEnabled(), 'Die Prüfung lässt den Zustand des Senders unverändert.');
+
+        $station->setSoundEnabled(true);
+        $script = $this->render($station);
+        self::assertStringNotContainsString('%audio.copy', $script);
+        self::assertMatchesRegularExpression('~mount="/test/mp3",.*?\n\s+air\n\)~s', $script);
+
+        $aac = $this->fixtureStation('aacsrc', 'AAC-Sender', 8130);
+        $aac->declareSourceFormat('aac', 128);
+        self::assertFalse($renderer->soundSwitchRestarts($aac));
+    }
+
+    public function testSoundChainUsesSettingsPreviewPortAndNoLookahead(): void
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('sound.agc_range_db', 9, null);
+        $settings->set('sound.ramp_step_ms', 40, null);
+        $settings->set('sound.preview_bitrate', 160, null);
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        // ENCODER_PREVIEW_PORT_OFFSET ist im Test 20000.
+        self::assertStringContainsString('port=28100,', $script);
+        self::assertStringContainsString('mount="preview"', $script);
+        self::assertStringContainsString('%mp3(bitrate=160)', $script);
+        self::assertStringContainsString('sound_agc_gain_max = lin_of_dB(9.)', $script);
+        self::assertStringContainsString('sound_agc_gain_min = lin_of_dB(-9.)', $script);
+        self::assertStringContainsString('thread.run(every=0.04,', $script);
+        self::assertStringContainsString('("limiter_ceiling", (-6., 0.))', $script);
+        self::assertStringContainsString('sound_air_highpass_frequency = ref(40.)', $script);
+        self::assertStringNotContainsString('lookahead', $script);
+        // Gestapelte Hüllen aus amplify, clip, stereo.width oder normalize kosten in Liquidsoap 2.4.7 je Stufe das Doppelte.
+        $sound = substr($script, (int) strpos($script, '# Klangbearbeitung.'), (int) strpos($script, '# Vorhör-Stream') - (int) strpos($script, '# Klangbearbeitung.'));
+        self::assertDoesNotMatchRegularExpression('~(?<![.\w])(amplify|clip|stereo\.width|normalize|compress\.multiband)\(~', $sound);
+        self::assertStringContainsString('environment.get(default="", "ENCODER_CONTROL_SOCKET")', $script);
+    }
+
+    public function testFloatFilterWritesLiquidsoapFloats(): void
+    {
+        self::assertSame('40.', LiquidsoapExtension::float(40));
+        self::assertSame('-1.5', LiquidsoapExtension::float(-1.5));
+        self::assertSame('0.7071', LiquidsoapExtension::float(0.70710678));
+        self::assertSame('0.', LiquidsoapExtension::float(-0.0));
+        self::assertSame('-12.', LiquidsoapExtension::float(-12.0));
     }
 
     public function testGoldenFixturesAreUpToDate(): void

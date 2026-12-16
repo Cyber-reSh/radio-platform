@@ -50,6 +50,7 @@ services:
             $legacyListenerPorts: '%env(LEGACY_LISTENER_PORTS)%'
             $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
             $fallbackDir: '%env(FALLBACK_DIR)%'
+            $encoderPreviewPortOffset: '%env(ENCODER_PREVIEW_PORT_OFFSET)%'
 
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
 

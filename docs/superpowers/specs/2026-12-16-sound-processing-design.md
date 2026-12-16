@@ -53,11 +53,27 @@ durchreichen, startet das Ein- und Ausschalten den Sender einmal neu; diesen Mom
 
 - Ein Liquidsoap-Prozess je Sender, gesteuert vom encoder-agent (Bestand). Der Agent holt die Skripte alle
   `AGENT_SYNC_INTERVAL` und startet einen Sender neu, wenn sich der Hash seines Skripts ändert.
-- Liquidsoap 2.4.7 im Encoder-Bau mit `normalize`, `compress`, `compress.multiband`, `filter.iir.eq.*`,
-  `stereo.width`, `amplify`, `lufs`, `peak`. Alle Reglerwerte dieser Operatoren sind Getter und lassen sich zur
-  Laufzeit ändern (geprüft am 16.12.2026 im Abbild). `limit` hat keine Vorausschau; der Begrenzer ist deshalb ein
-  `compress` mit hoher Ratio und Vorausschau, dahinter `clip`.
-- Ein gestoppter Ausgang zieht seinen Zweig nicht; ein Vorhör-Zweig ohne Hörer kostet keine Rechenzeit (geprüft).
+- Liquidsoap 2.4.7 im Encoder-Bau mit `compress`, `filter.iir.eq.*`, `lufs`, `peak`, `add`, `switch` und den
+  Spuroperatoren `track.audio.stereo.width`, `track.audio.amplify`, `track.audio.clip`. Alle Reglerwerte dieser
+  Operatoren sind Getter und lassen sich zur Laufzeit ändern (geprüft am 16.12.2026 im Abbild).
+- `compress` mit Vorausschau (`lookahead`) liefert in 2.4.7 bei rund drei von vier Instanzen von Anfang an NaN, und
+  der Zweig bleibt danach stumm (gemessen am 16.12.2026: 44 von 60 Instanzen, ohne Vorausschau 0 von 60). Die Kette
+  nutzt deshalb nirgends `lookahead`. Der Begrenzer ist ein schneller `compress` im Spitzenmodus, dahinter ein
+  Clipper an der Obergrenze, wie in Sendeketten üblich.
+- Liquidsoap 2.4.7 rechnet jede Hülle aus `amplify`, `clip`, `stereo.width`, `normalize` oder `compress.multiband`
+  doppelt; gestapelt verdoppeln sich die Kosten mit jeder Stufe (gemessen am 16.12.2026: 10 gestapelte `amplify`
+  5 % eines Kerns, 14 Stufen 79 %). Die Kette nutzt deshalb `compress`, `filter.iir.eq.*`, `lufs` und `add` direkt,
+  setzt Verstärkungen über `compress` mit Verhältnis 1 und bündelt Breite und Clipper als Spuroperatoren
+  (`track.audio.*`) in einer einzigen Hülle am Ende. Gemessen mit Rauschen als Quelle: Klang aus 1 %, Klang an 8 %,
+  mit Pegelmessung 10 %, mit laufendem Vorhören 40 % eines Kerns.
+- `add(weights=…)` liefert in 2.4.7 Stille, sobald ein Zweig eine `delay_line` enthält (so `normalize`). Die Kette
+  enthält keine; der Regelverstärker folgt dem Muster von `normalize`, setzt die Verstärkung aber mit `compress`.
+- `compress` auf digitaler Stille liefert NaN, und Rechnen mit NaN kostet viel Rechenzeit. Der Clipper am Ende macht
+  daraus Stille.
+- Was hinter einem `switch` mit falscher Bedingung liegt, rechnet nicht (geprüft: 1 % statt 24 %). Ein gestoppter
+  Ausgang zieht seinen Zweig dagegen zum Teil weiter (7 %), ein `buffer` voll. Kette auf Sendung, Vorhören und
+  Pegelmessung stehen deshalb je hinter einem `switch`: Die Kette rechnet nur bei Klang an, das Vorhören nur bei
+  laufendem Vorhör-Stream, die Messung nur nach einer Abfrage (`sound.meter_hold_seconds`).
 - Icecast ist über den Origin-Host öffentlich und listet alle Mounts in `status-json.xsl`. Der Vorhör-Stream läuft
   deshalb über `output.harbor` im Encoder-Container auf einem unveröffentlichten Port.
 - Nichts fest im Code: Regler, Grenzen und Voreinstellungen stehen an einer Stelle (`SoundParameters`), Zeiten und
@@ -91,19 +107,29 @@ Quelle ─► dekodieren ─► Ersatz-Umschaltung (main) ─┬─► Kette „
                                                                               └─ main (Original)
 ```
 
-- Die Kette ist eine Funktion `sound_chain(prefix, values, source)` und entsteht zweimal mit eigenen Werten.
+- Die Kette ist ein Twig-Makro (`templates/encoder/_sound.liq.twig`) und entsteht zweimal: „sendung“ mit den Werten
+  auf Sendung, „vorhoeren“ mit dem Entwurf. Jeder Wert hat je Seite ein Ref für den aktuellen Wert und eines für das
+  Ziel; die Operatoren lesen ihre Werte in jedem Frame aus dem Ref.
 - Stufen der Kette, jede mit eigenem Schalter, der live wirkt:
-  1. Eingangspegel (`amplify`)
+  1. Eingangspegel (`compress` mit Verhältnis 1 und `pre_gain`)
   2. Trittschallfilter (`filter.iir.eq.high`)
-  3. Regelverstärker (`normalize` mit `lufs=true`)
+  3. Regelverstärker nach dem Muster von `normalize`: `lufs` misst, ein `on_frame` führt die Verstärkung mit den
+     Zeiten `agc_up`/`agc_down` zum Ziel, `compress` mit Verhältnis 1 setzt sie
   4. Equalizer: Bass, Präsenz, Höhen (`filter.iir.eq.peak`)
-  5. Mehrband-Kompressor mit vier Bändern (`compress.multiband`)
-  6. Stereobreite (`stereo.width`)
-  7. Begrenzer (`compress` mit Ratio 20 und Vorausschau), danach `clip`
-- Messpunkte: `lufs` und `peak` am Eingang (main) und am Ausgang jeder Kette; Verstärkung des Regelverstärkers und
-  Arbeit des Begrenzers aus deren `gain()`. Der Befehl liefert Werte in dB, Nicht-Zahlen und −∞ als `null`.
-- Ist die Bearbeitung aus, wählt der Umschalter `main`; der Zweig „Sendung“ läuft dann nicht mit. Das Ein- und
-  Ausschalten gleitet über eine kurze Überblendung.
+  5. Mehrband-Kompressor mit vier Bändern nach dem Muster von `compress.multiband`: `filter.iir.eq.low_high`, ein
+     `compress` je Band, `add`, Anteil über `add(weights=…)`
+  6. Begrenzer (`compress` mit Ratio 20, Attack 1 ms, Spitzenmodus)
+  7. Stereobreite und Clipper an der Obergrenze als Spuroperatoren in einer Hülle
+- Messpunkte auf eigenen Zweigen hinter einem `switch`: `lufs` und `peak` am Eingang (main), auf Sendung und im
+  Vorhören; Verstärkung des Regelverstärkers aus seinem Ref, Arbeit des Begrenzers aus `gain()`. Der Befehl liefert
+  Werte in dB, Nicht-Zahlen und −∞ als `null`, dazu `measuring_seconds` seit Beginn der Messung (unter 3 s ist der
+  Kurzzeitwert noch nicht voll).
+- Der Umschalter an/aus ist ein `add` mit zwei Gewichten, die über die Rampe gleiten: bearbeitet und unbearbeitet.
+  Bei Gewicht 0 kommt `main` unverändert durch, und die Kette ruht hinter ihrem `switch`.
+- Schalter einer Stufe setzt control in neutrale Werte um (Pegel 0 dB, `wet` 0, Breite 0, Trittschall 5 Hz).
+  Liquidsoap bekommt eine flache Liste von Zahlen. Jede Änderung startet eine Rampe mit fester Schrittzahl
+  (`ramp_ms` ÷ `sound.ramp_step_ms`); jeder Schritt legt ein gleiches Stück des Restwegs zurück, nach der letzten
+  Stufe steht der Wert genau auf dem Ziel. Der Entwurf gleitet mit `draft_ramp_ms`.
 - **Durchleitung:** Ist die Bearbeitung an, reicht kein Stream die Quelle mehr unverändert durch. Bei Sendern mit
   durchgereichten Streams oder Weitergaben ändert das Umschalten das Skript und startet den Sender einmal neu. Bei
   allen anderen Sendern bleibt das Skript gleich, und das Umschalten wirkt live.
@@ -118,9 +144,9 @@ Unix-Socket unter dem Pfad aus der Umgebungsvariablen `ENCODER_CONTROL_SOCKET` (
 
 | Befehl | Wirkung | Antwort |
 |---|---|---|
-| `sound.apply <json>` | setzt `on_air`, `draft`, `active`, `ramp_ms`; unbekannte oder ungültige Werte lehnt Liquidsoap mit `error …` ab | `ok` |
-| `sound.meters` | Messwerte als JSON | JSON |
-| `sound.preview start <s>` / `keepalive <s>` / `stop` / `listen original\|processed` | Vorhör-Ausgang | JSON mit `active`, `listen` |
+| `sound.apply <json>` | setzt `on_air`, `draft`, `active`, `ramp_ms`, `draft_ramp_ms`, `meter_window_ms`, `meter_hold_seconds`, `preview_idle_seconds`; unbekannte oder ungültige Werte lehnt Liquidsoap mit `error …` ab | `ok` |
+| `sound.meters` | Messwerte als JSON; jede Abfrage hält die Messung für `meter_hold_seconds` wach | JSON |
+| `sound.preview start` / `stop` / `status` / `original` / `processed` | Vorhör-Ausgang; ohne Hörer endet er nach `preview_idle_seconds` | JSON mit `active`, `clients`, `processed` |
 
 Beim Start liest das Skript die Werte aus `ENCODER_SOUND_FILE` (JSON, schreibt der Agent vor dem Start). Fehlt die
 Datei oder ein Wert, gelten die Vorgaben aus `SoundParameters`, die beim Erzeugen des Skripts eingesetzt werden.
@@ -143,7 +169,9 @@ Datei oder ein Wert, gelten die Vorgaben aus `SoundParameters`, die beim Erzeuge
 
 **Daten**
 
-- `station_sound` (eine Zeile je Sender): `enabled` (Bearbeitung auf Sendung an), `on_air` (JSON), `draft` (JSON),
+- `stations.sound_enabled`: Bearbeitung auf Sendung an. Die Spalte sitzt am Sender, weil sie Durchleitung und
+  Skript bestimmt.
+- `station_sounds` (eine Zeile je Sender, angelegt beim ersten Speichern): `on_air` (JSON), `draft` (JSON),
   `preset` (Name der Voreinstellung des Entwurfs oder `custom`), `updated_at`, `updated_by`.
 - `sound_switch_plans`: `station`, `target_enabled`, `mode` (`now`, `at`, `quietest`, `no_listeners`), `run_at`,
   `window_start`, `window_end`, `on_deadline` (`run`, `cancel`), `early_when_empty`, `status` (`pending`, `done`,
@@ -210,6 +238,9 @@ bleibt der Wert gespeichert, und die Antwort sagt, dass er mit dem nächsten Abg
 | `sound.meter_interval_ms` | 1000 | 250–5000 | Abstand, in dem die Oberfläche Messwerte holt |
 | `sound.draft_debounce_ms` | 150 | 0–2000 | Wartezeit nach einer Reglerbewegung, bevor der Entwurf gesendet wird |
 | `sound.apply_ramp_ms` | 500 | 0–5000 | Dauer, über die neue Werte auf Sendung gleiten |
+| `sound.draft_ramp_ms` | 100 | 0–2000 | Dauer, über die der Vorhör-Stream neuen Entwurfswerten folgt |
+| `sound.ramp_step_ms` | 50 | 10–200 | Schrittweite der Rampe im Encoder (Neustart aller Encoder) |
+| `sound.meter_hold_seconds` | 10 | 2–120 | so lange misst der Encoder nach der letzten Abfrage weiter |
 | `sound.preview_idle_seconds` | 60 | 15–600 | Vorhören endet ohne Lebenszeichen nach dieser Zeit |
 | `sound.preview_max_seconds` | 1800 | 60–7200 | längste Dauer eines Vorhör-Abrufs über control |
 | `sound.preview_bitrate` | 192 | 64–320 | Bitrate des Vorhör-Streams (kbps) |

@@ -9,4 +9,6 @@ export const SETTING_GROUPS: Record<string, string> = {
   alerts: 'Alarme',
   distribution: 'Verbreitungswege',
   delivery: 'Adressen und Domains',
+  sound: 'Klang',
+  planning: 'Geplante Umstellungen',
 }

@@ -15,6 +15,9 @@ final class SoundParameters
     /** Anzahl der Bänder des Mehrband-Kompressors. Liquidsoap braucht sie beim Start, sie ist deshalb Teil des Skripts. */
     public const BANDS = 4;
 
+    /** Name des Vorhör-Mounts im Encoder; control und Skript nutzen ihn beide. */
+    public const PREVIEW_MOUNT = 'preview';
+
     /** @var array<string, SoundParameter>|null */
     private static ?array $all = null;
 

@@ -6,7 +6,9 @@ namespace App\Encoder\Application;
 
 use App\Encoder\Domain\RelayOutput;
 use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\PlatformConfig;
 use App\Shared\Infrastructure\Crypto;
+use App\Sound\Application\SoundParameters;
 use App\Stations\Domain\Station;
 use App\Stations\Domain\StationStream;
 use App\Stations\Domain\StreamTemplate;
@@ -30,7 +32,27 @@ final readonly class ScriptRenderer
         private SettingsRegistry $settings,
         private Crypto $crypto,
         private EntityManagerInterface $em,
+        private PlatformConfig $platform,
     ) {
+    }
+
+    /**
+     * Startet das Ein- oder Ausschalten der Klangbearbeitung den Sender neu? Nur dann, wenn sich dabei das Skript ändert,
+     * also wenn ein Stream oder eine Weitergabe die Quelle ohne Bearbeitung unverändert durchreicht.
+     */
+    public function soundSwitchRestarts(Station $station): bool
+    {
+        $current = $station->isSoundEnabled();
+        try {
+            $station->setSoundEnabled(true);
+            $on = self::hash($this->render($station));
+            $station->setSoundEnabled(false);
+            $off = self::hash($this->render($station));
+        } finally {
+            $station->setSoundEnabled($current);
+        }
+
+        return $on !== $off;
     }
 
     public function render(Station $station): string
@@ -97,6 +119,16 @@ final readonly class ScriptRenderer
             'outputs' => $outputs,
             'relays' => $relays,
             'passthrough' => $passthroughFormat,
+            'sound' => [
+                'defaults' => SoundParameters::effective(SoundParameters::defaults()),
+                'bounds' => SoundParameters::bounds(),
+                'bands' => SoundParameters::BANDS,
+                'agc_range_db' => $this->settings->int('sound.agc_range_db'),
+                'ramp_step_ms' => $this->settings->int('sound.ramp_step_ms'),
+                'preview_bitrate' => $this->settings->int('sound.preview_bitrate'),
+                'preview_port' => $this->platform->previewPort($station->harborPort()),
+                'preview_mount' => SoundParameters::PREVIEW_MOUNT,
+            ],
         ]);
     }
 
