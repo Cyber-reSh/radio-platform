@@ -1,4 +1,5 @@
-# Gesamtlauf für die CI und lokal: control mit PostgreSQL und Worker, Encoder mit Agent, Icecast, Verteiler.
+# Gesamtlauf für die CI und lokal: control mit PostgreSQL und Worker, Encoder mit Agent, Icecast, Verteiler, dazu
+# Traefik mit Zugriffsprotokoll und Vector mit der Konfiguration des Origins für die Hörerstatistik.
 # Alle Zugangsdaten hier gelten nur für diesen Lauf. Start über tests/e2e/streams.sh.
 name: radio-e2e
 
@@ -106,7 +107,53 @@ services:
     depends_on:
       - control
 
+  traefik:
+    image: ${TRAEFIK_IMAGE:-traefik:v3.6}
+    command:
+      - --entrypoints.web.address=:80
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --ping=true
+      # Zugriffsprotokoll mit denselben Einstellungen wie deploy/origin/compose.yaml.
+      - --accesslog=true
+      - --accesslog.filepath=/logs/access.log
+      - --accesslog.format=json
+      - --accesslog.filters.statuscodes=200-299
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.User-Agent=keep
+      - --accesslog.fields.headers.names.Referer=keep
+    volumes:
+      - ./traefik.yml:/etc/traefik/dynamic.yml:ro
+      - traefik-logs:/logs
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 2s
+      retries: 30
+    depends_on:
+      - balancer
+      - icecast
+
+  vector:
+    image: ${VECTOR_IMAGE:-timberio/vector:0.64.0-alpine}
+    command: ["--config", "/etc/vector/vector.yaml"]
+    environment:
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: 'true'
+      NODE_NAME: origin
+      INGEST_TOKEN: e2e-ingest-token-0123456789abcdef0123456
+      CONTROL_INGEST_URL: http://control:8080/api/ingest/access-log
+      VECTOR_BUFFER_MAX_BYTES: '268435488'
+      VECTOR_BATCH_MAX_EVENTS: '1000'
+      VECTOR_LOG: warn
+    volumes:
+      - ../origin/vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - traefik-logs:/logs:ro
+      - vector-data:/var/lib/vector
+    depends_on:
+      - traefik
+      - control
+
 volumes:
+  traefik-logs:
+  vector-data:
   fallback:
   control-var:
   encoder-data:
