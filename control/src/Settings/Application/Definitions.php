@@ -150,6 +150,8 @@ final class Definitions
                 'Ein Sender kann höchstens so viele Sendungen im Sendeplan anlegen.', 1, 2000, 'Sendungen'),
             new SettingDefinition('programme.max_slots_per_show', 'Sendezeiten je Sendung', SettingDefinition::TYPE_INT, 50,
                 'Eine Sendung kann höchstens so viele regelmäßige Sendezeiten haben.', 1, 500, 'Sendezeiten'),
+            new SettingDefinition('stats.period_close_delay', 'Frist bis zum Abschluss eines Monats', SettingDefinition::TYPE_INT, 7,
+                'So viele Tage nach Monatsende friert die Plattform die Kennzahlen des Monats als Fassung ein und löscht den Schlüssel der Hörer-Schlüssel. Bis dahin kommen lange Sitzungen und nachgelieferte Daten an.', 1, 90, 'Tage'),
             new SettingDefinition('stats.max_query_days', 'Längster Zeitraum einer Auswertung', SettingDefinition::TYPE_INT, 400,
                 'Längere Zeiträume lehnt die Statistik mit einer Meldung ab, damit eine Abfrage den Server nicht lange belegt.', 1, 3700, 'Tage'),
         ];

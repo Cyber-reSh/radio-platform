@@ -256,10 +256,17 @@ Focus“ (Daten nach dem Abschluss) gehört zu Aufgabe 8.
 - Neu: `POST /api/operator/stats/{slug}/{period}/versions` (neue Fassung, nur Betrieb, Audit)
 - Test: `control/tests/Stats/PeriodCloserTest.php`
 
-- [ ] Schritt 1: Tests `testMonthClosesAfterDelay` (auch mit Frist 3 Tage), `testLateDataDoesNotChangeVersion`,
-  `testNewVersionIsMarkedAndOldStaysReadable`, `testListenerKeyIsDeletedOnClose`.
-- [ ] Schritt 2: Umsetzen.
-- [ ] Schritt 3: Commit.
+**Umgesetzt (Entscheidung von Claude):** Der Abschluss prüft stündlich. Eine Fassung enthält Gesamtwerte, Vormonat,
+Vorjahr und die Gruppierungen Tag, Wochenraster, Region, Stadt, Weg, Stream, Player, Gerät und Sendung. Der Regelstand
+nennt eigene Prüfnetze nur als Anzahl, weil Berichte an Werbekunden gehen. Eine neue Fassung kann nach den aktuellen
+Regeln neu zählen (`recount`): Mindestdauer, Bot-Muster, fehlender User-Agent und Netzbetreiber; Ausschlüsse über
+Prüfnetze bleiben (keine Adressen gespeichert), eine geänderte Lücke gilt für neue Daten. Lesen:
+`GET …/stats/versions` (mit `late_data`) und `GET …/stats/versions/{period}?version=`.
+
+- [x] Schritt 1: Tests `testMonthClosesAfterDelay` (auch mit Frist 3 Tage), `testLateDataDoesNotChangeVersion`,
+  `testNewVersionIsMarkedAndOldStaysReadable`, `testListenerKeyIsDeletedOnClose`, dazu Rechte und offener Monat (409).
+- [x] Schritt 2: Umsetzen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 9: Mediadaten, PDF und Freigaben
 

@@ -52,6 +52,25 @@ final readonly class Classifier
 
     private function excluded(ParsedAccess $access, GeoResult $geo, string $agent): ?string
     {
+        $reason = $this->excludedByAgentOrAsn($agent, $geo->asn);
+        if ($reason !== null) {
+            return $reason;
+        }
+        $networks = $this->settings->list('stats.excluded_networks');
+        if ($networks !== [] && IpUtils::checkIp($access->ip, $networks)) {
+            return self::EXCLUDED_NETWORK;
+        }
+
+        return null;
+    }
+
+    /**
+     * Filter, die sich ohne IP-Adresse prüfen lassen: Bots am User-Agent und Netzbetreiber. Für das Neurechnen einer
+     * Fassung aus gespeicherten Sitzungen.
+     */
+    public function excludedByAgentOrAsn(?string $userAgent, ?int $asn): ?string
+    {
+        $agent = mb_strtolower($userAgent ?? '');
         if ($agent === '' && $this->settings->get('stats.exclude_missing_user_agent') === true) {
             return self::EXCLUDED_BOT;
         }
@@ -60,12 +79,8 @@ final readonly class Classifier
                 return self::EXCLUDED_BOT;
             }
         }
-        if ($geo->asn !== null && \in_array((string) $geo->asn, $this->settings->list('stats.excluded_asns'), true)) {
+        if ($asn !== null && \in_array((string) $asn, $this->settings->list('stats.excluded_asns'), true)) {
             return self::EXCLUDED_ASN;
-        }
-        $networks = $this->settings->list('stats.excluded_networks');
-        if ($networks !== [] && IpUtils::checkIp($access->ip, $networks)) {
-            return self::EXCLUDED_NETWORK;
         }
 
         return null;
