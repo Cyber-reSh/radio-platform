@@ -17,8 +17,10 @@ class Membership
 {
     public const ROLE_STATION_ADMIN = 'station_admin';
     public const ROLE_STATION_TEAM = 'station_team';
-    public const ROLES = [self::ROLE_STATION_ADMIN, self::ROLE_STATION_TEAM];
-    public const ROLE_LABELS = [self::ROLE_STATION_ADMIN => 'Sender-Admin', self::ROLE_STATION_TEAM => 'Sender-Team'];
+    /** Werbekunde: sieht nur die Mediadaten (Fassungen abgeschlossener Monate) dieses Senders. */
+    public const ROLE_ADVERTISER = 'advertiser';
+    public const ROLES = [self::ROLE_STATION_ADMIN, self::ROLE_STATION_TEAM, self::ROLE_ADVERTISER];
+    public const ROLE_LABELS = [self::ROLE_STATION_ADMIN => 'Sender-Admin', self::ROLE_STATION_TEAM => 'Sender-Team', self::ROLE_ADVERTISER => 'Werbekunde'];
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

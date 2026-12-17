@@ -158,6 +158,9 @@ final class SettingsRegistry implements ResetInterface
                 if ($d->allowed !== null && !\in_array($value, $d->allowed, true)) {
                     throw new SettingValidationError(sprintf('Für „%s“ sind nur diese Werte erlaubt: %s.', $label, implode(', ', $d->allowed)), $d->key);
                 }
+                if ($d->itemPattern !== null && !preg_match($d->itemPattern, $value)) {
+                    throw new SettingValidationError(sprintf('„%s“ hat nicht die erwartete Form. %s', $label, $d->itemHint), $d->key);
+                }
 
                 return $value;
 

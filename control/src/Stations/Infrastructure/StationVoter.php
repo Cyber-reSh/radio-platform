@@ -12,7 +12,8 @@ use Symfony\Component\Security\Core\Authorization\Voter\Vote;
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
 /**
- * Rechte an einem Sender: Betrieb immer, Sender-Admin sehen und ändern, Sender-Team nur sehen.
+ * Rechte an einem Sender: Betrieb immer, Sender-Admin sehen und ändern, Sender-Team nur sehen. Werbekunden sehen nur
+ * die Mediadaten (REPORTS), sonst nichts vom Sender.
  *
  * @extends Voter<string, Station>
  */
@@ -20,10 +21,11 @@ final class StationVoter extends Voter
 {
     public const VIEW = 'STATION_VIEW';
     public const MANAGE = 'STATION_MANAGE';
+    public const REPORTS = 'STATION_REPORTS';
 
     protected function supports(string $attribute, mixed $subject): bool
     {
-        return \in_array($attribute, [self::VIEW, self::MANAGE], true) && $subject instanceof Station;
+        return \in_array($attribute, [self::VIEW, self::MANAGE, self::REPORTS], true) && $subject instanceof Station;
     }
 
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token, ?Vote $vote = null): bool
@@ -37,7 +39,11 @@ final class StationVoter extends Voter
         }
         foreach ($user->memberships() as $membership) {
             if ($membership->station()->id()->equals($subject->id())) {
-                return $attribute === self::VIEW || $membership->role() === Membership::ROLE_STATION_ADMIN;
+                return match ($attribute) {
+                    self::REPORTS => true,
+                    self::VIEW => $membership->role() !== Membership::ROLE_ADVERTISER,
+                    default => $membership->role() === Membership::ROLE_STATION_ADMIN,
+                };
             }
         }
 

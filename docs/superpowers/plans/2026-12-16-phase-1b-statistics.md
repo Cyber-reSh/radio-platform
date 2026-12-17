@@ -280,10 +280,23 @@ Prüfnetze bleiben (keine Adressen gespeichert), eine geänderte Lücke gilt fü
 - Ändern: `Station` um `logo` (Datei, geprüft auf PNG/SVG bis `reports.logo_max_bytes`) und `brand_color`
 - Test: `control/tests/Reports/MediaReportTest.php`, `ReportShareTest.php`
 
-- [ ] Schritt 1: Tests `testEveryFigureNamesItsDefinition`, `testShareExpires`, `testAdvertiserSeesOnlyGrantedStations`,
-  `testGuessedIdOfOtherStationIs404`, `testPdfHasLogoAndEveryPage` (PDF nach Bild, jede Seite angesehen).
-- [ ] Schritt 2: Umsetzen.
-- [ ] Schritt 3: Commit.
+**Umgesetzt (Entscheidung von Claude):** Werbekunden sind Mitglieder eines Senders mit der Rolle `advertiser`; eine
+eigene Tabelle `advertiser_access` entfällt, weil die Mitgliedschaft je Sender schon besteht. Sie sehen nur
+Mediadaten (`STATION_REPORTS`), keine Live-Statistik, keine Senderdaten und keine Freigaben; fremde Sender antworten
+mit 404. Logo und Farbe liegen in `station_brandings`, damit das Logo nicht mit jedem Sender geladen wird. Ein SVG-Logo
+darf keine Skripte, Ereignis-Attribute, Entitäten oder Verweise nach außen enthalten und wird mit
+`Content-Security-Policy: sandbox` ausgeliefert. Freigabelinks zeigen immer die aktuelle Fassung des Monats, gelten
+`reports.share_default_days` Tage (höchstens `reports.share_max_days`), lassen sich zurückziehen und stehen nur in der
+Antwort beim Anlegen; gespeichert ist der Hash. Öffentlich unter `GET /api/shared/{token}`, `…/report.pdf`, `…/logo`.
+Neue Einstellungen: `reports.default_brand_color`, `reports.top_rows`, `reports.logo_max_bytes`,
+`reports.share_default_days`, `reports.share_max_days`. Die Schrift auf der Senderfarbe wählt der Bericht nach dem
+höheren Kontrast (Tinte oder Weiß).
+
+- [x] Schritt 1: Tests `testEveryFigureNamesItsDefinition`, `testShareExpires`, `testAdvertiserSeesOnlyGrantedStations`,
+  `testGuessedIdOfOtherStationIs404`, `testPdfHasLogoAndEveryPage` (PDF nach Bild, jede Seite angesehen), dazu
+  Logo-Prüfung, Grenzen der Freigabe, Zurückziehen und Rechte des Teams.
+- [x] Schritt 2: Umsetzen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 10: Oberfläche Statistik und Mediadaten
 

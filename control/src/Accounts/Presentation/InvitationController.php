@@ -29,7 +29,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 final readonly class InvitationController
 {
     public const ROLE_OPERATOR = 'operator';
-    private const ROLE_LABELS = [self::ROLE_OPERATOR => 'Betrieb', Membership::ROLE_STATION_ADMIN => 'Sender-Admin', Membership::ROLE_STATION_TEAM => 'Sender-Team'];
+    private const ROLE_LABELS = [self::ROLE_OPERATOR => 'Betrieb', Membership::ROLE_STATION_ADMIN => 'Sender-Admin', Membership::ROLE_STATION_TEAM => 'Sender-Team', Membership::ROLE_ADVERTISER => 'Werbekunde'];
 
     public function __construct(
         private EntityManagerInterface $em,
