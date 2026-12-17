@@ -319,12 +319,14 @@ Beschreibung und die Werte als aufklappbare Tabelle.
 - [x] Schritt 2: Umsetzen, hell und dunkel, Tabellen auf dem Handy zweizeilig, Diagramme mit Textalternative.
 - [x] Schritt 3: Bilder hell, dunkel und mobil mit Vorführdaten, Kontrastlauf über sechs Seiten hell und dunkel ohne
   Befund, keine Seite breiter als das Handy.
-- [ ] Schritt 4: Commit, Pull Request „Statistik und Mediadaten“ (`--label minor`), Auto-fix, mergen bei grüner CI.
+- [x] Schritt 4: Commit, Pull Request „Statistik und Mediadaten“ (`--label minor`), Auto-fix, mergen bei grüner CI.
 
 ### Aufgabe 11: Gesamtlauf und Ausrollen
 
-- [ ] Schritt 1: `tests/e2e/streams.sh` um Hörer erweitern: drei Abrufe mit `?src=`, Abbruch, Vector liefert, Sitzungen
+- [x] Schritt 1: `tests/e2e/streams.sh` um Hörer erweitern: drei Abrufe mit `?src=`, Abbruch, Vector liefert, Sitzungen
   und Kennzahlen stimmen mit den erwarteten Werten.
+  Umgesetzt in PR #21: Traefik und Vector laufen im Gesamtlauf mit; die Mindestdauer einer Sitzung steht dort auf
+  2 Sekunden, weil die Testhörer nur 3 bis 8 Sekunden hören.
 - [ ] Schritt 2: Ausrollen nach `deploy/origin/README.md` mit Sicherung vorher, Prüfung danach, Eintrag im
   Serverprotokoll.
 - [ ] Schritt 3: Ab dem Tag, an dem Visador und wismar.fm auf die Plattform zeigen, einen vollen Monat messen; Phase 1b

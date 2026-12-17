@@ -36,7 +36,7 @@ BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
 DB_USER="$(setting POSTGRES_USER radio)"
 DB_NAME="$(setting POSTGRES_DB radio)"
 HEALTH_POLL="$(setting DEPLOY_HEALTH_POLL_SECONDS 3)"
-ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/brightcolor/radio-platform.git)"
+ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/Cyber-reSh/radio-platform.git)"
 
 [[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$HEALTH_TIMEOUT" -ge 10 ] && [ "$HEALTH_TIMEOUT" -le 3600 ] \
   || fail "DEPLOY_HEALTH_TIMEOUT muss eine Zahl von 10 bis 3600 sein (Sekunden), ist aber „$HEALTH_TIMEOUT“."

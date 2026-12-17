@@ -129,7 +129,7 @@ services:
       retries: 30
 
   migrate:
-    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
     command: migrate
     environment: *control-env
     volumes:
@@ -141,7 +141,7 @@ services:
 
   control:
     <<: *restart
-    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION}
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
     environment: *control-env
     volumes:
       - fallback:/fallback
@@ -153,7 +153,7 @@ services:
 
   worker:
     <<: *restart
-    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-control:${RADIO_VERSION}
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
     command: worker
     environment: *control-env
     # Der Worker hat keinen Webserver; die Prüfung des Abbilds (/healthz) gilt nur für control.
@@ -168,7 +168,7 @@ services:
 
   icecast:
     <<: *restart
-    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-icecast:${RADIO_VERSION}
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt in .env}
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt in .env}
@@ -184,7 +184,7 @@ services:
     # Version (Tag v<version> in ENCODER_SOURCE) und nennt es ENCODER_IMAGE:<version>.
     image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}
     build:
-      context: ${ENCODER_SOURCE:-https://github.com/brightcolor/radio-platform.git}#v${RADIO_VERSION}
+      context: ${ENCODER_SOURCE:-https://github.com/Cyber-reSh/radio-platform.git}#v${RADIO_VERSION}
       dockerfile: encoder/Dockerfile
     environment:
       CONTROL_URL: http://control:8080
@@ -206,7 +206,7 @@ services:
 
   balancer:
     <<: *restart
-    image: ${IMAGE_REGISTRY:-ghcr.io/brightcolor}/radio-platform-balancer:${RADIO_VERSION}
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-balancer:${RADIO_VERSION}
     environment:
       PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
       CONTROL_URL: http://control:8080
