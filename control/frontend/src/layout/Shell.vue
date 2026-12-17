@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { AudioLines, Bell, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun } from '@lucide/vue'
+import { AudioLines, Bell, FileChartColumn, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun } from '@lucide/vue'
 import logo from '@/assets/bc/logo/bc-logo-light-noclaim.svg'
 import { api } from '@/api'
-import { session, setUser } from '@/session'
+import { isAdvertiserOnly, session, setUser } from '@/session'
 import { currentTheme, setTheme, type Theme } from '@/theme'
 import { pageCrumbs } from '@/lib/crumbs'
 import { useOverview } from '@/lib/overview'
@@ -25,10 +25,14 @@ const bellLabel = computed(() => {
 })
 
 const navigation = computed(() => {
-  const items = [
-    { to: '/', label: 'Übersicht', icon: LayoutDashboard, match: (p: string) => p === '/' },
-    { to: '/stations', label: 'Sender', icon: Radio, match: (p: string) => p.startsWith('/stations') },
-  ]
+  const reports = { to: '/reports', label: 'Mediadaten', icon: FileChartColumn, match: (p: string) => p.startsWith('/reports') }
+  const items = isAdvertiserOnly()
+    ? [reports]
+    : [
+        { to: '/', label: 'Übersicht', icon: LayoutDashboard, match: (p: string) => p === '/' },
+        { to: '/stations', label: 'Sender', icon: Radio, match: (p: string) => p.startsWith('/stations') },
+        reports,
+      ]
   const operator = session.user?.is_operator
     ? [
         { to: '/templates', label: 'Stream-Vorlagen', icon: AudioLines, match: (p: string) => p.startsWith('/templates') },

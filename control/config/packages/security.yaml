@@ -19,6 +19,12 @@ security:
             provider: app_users
             custom_authenticators:
                 - App\Shared\Infrastructure\InternalTokenAuthenticator
+        # Knoten liefern das Zugriffsprotokoll mit ihrem Token aus INGEST_TOKENS. Erreichbar auch für Edges von außen.
+        ingest:
+            pattern: ^/api/ingest/
+            stateless: true
+            custom_authenticators:
+                - App\Stats\Infrastructure\IngestTokenAuthenticator
         main:
             lazy: true
             provider: app_users
@@ -30,8 +36,10 @@ security:
 
     access_control:
         - { path: ^/api/internal/, roles: ROLE_INTERNAL }
+        - { path: ^/api/ingest/, roles: ROLE_INGEST }
         - { path: ^/api/(setup|login|meta)$, roles: PUBLIC_ACCESS }
         - { path: ^/api/password/, roles: PUBLIC_ACCESS }
+        - { path: '^/api/shared/[a-f0-9]{64}(/report\.pdf|/logo)?$', roles: PUBLIC_ACCESS, methods: [GET] }
         - { path: ^/api/invitations/[^/]+(/accept)?$, roles: PUBLIC_ACCESS, methods: [GET, POST] }
         - { path: ^/api/, roles: ROLE_USER }
 

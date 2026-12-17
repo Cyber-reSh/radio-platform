@@ -1,0 +1,49 @@
+# Liefert das Zugriffsprotokoll von Traefik an control (POST /api/ingest/access-log).
+# Jede Zeile geht als {"node": "<NODE_NAME>", "line": "<Zeile>"}; control erkennt doppelte Lieferungen am Inhalt der
+# Zeile. Antwortet control nicht, puffert Vector auf der Platte bis VECTOR_BUFFER_MAX_BYTES und liefert nach.
+# Werte kommen aus der Umgebung (compose.yaml, Vorgaben in .env.example). Vector 0.64 setzt sie nur mit
+# VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true ein; compose.yaml setzt das.
+data_dir: /var/lib/vector
+
+sources:
+  access_log:
+    type: file
+    # Aktuelle und gedrehte Dateien; Vector erkennt eine umbenannte Datei am Anfang ihres Inhalts und liest sie zu Ende.
+    include:
+      - /logs/access.log*
+    read_from: beginning
+    fingerprint:
+      strategy: checksum
+      lines: 1
+
+transforms:
+  shape:
+    type: remap
+    inputs: [access_log]
+    source: |
+      . = {"node": "${NODE_NAME}", "line": string!(.message)}
+
+sinks:
+  control:
+    type: http
+    inputs: [shape]
+    uri: "${CONTROL_INGEST_URL}"
+    method: post
+    auth:
+      strategy: bearer
+      token: "${INGEST_TOKEN}"
+    # Der JSON-Codec schickt jede Lieferung als Array der Ereignisse.
+    encoding:
+      codec: json
+    batch:
+      max_events: ${VECTOR_BATCH_MAX_EVENTS}
+      timeout_secs: 5
+    request:
+      # Ohne Obergrenze: Zeilen gehen erst verloren, wenn der Puffer voll ist.
+      retry_attempts: 9223372036854775807
+      retry_max_duration_secs: 60
+      timeout_secs: 30
+    buffer:
+      type: disk
+      max_size: ${VECTOR_BUFFER_MAX_BYTES}
+      when_full: block

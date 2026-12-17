@@ -26,6 +26,26 @@ services:
         arguments:
             $base64Key: '%env(APP_ENCRYPTION_KEY)%'
 
+    App\Stats\Application\GeoLookup: '@App\Stats\Infrastructure\DbIpGeoLookup'
+
+    App\Stats\Infrastructure\DbIpGeoLookup:
+        arguments:
+            $directory: '%env(resolve:GEOIP_DIR)%'
+            $cityFile: '%env(GEOIP_CITY_FILE)%'
+            $asnFile: '%env(GEOIP_ASN_FILE)%'
+
+    App\Stats\Infrastructure\GeoIpUpdater:
+        arguments:
+            $directory: '%env(resolve:GEOIP_DIR)%'
+            $cityFile: '%env(GEOIP_CITY_FILE)%'
+            $asnFile: '%env(GEOIP_ASN_FILE)%'
+            $cityUrl: '%env(GEOIP_CITY_URL)%'
+            $asnUrl: '%env(GEOIP_ASN_URL)%'
+
+    App\Stats\Infrastructure\IngestTokenAuthenticator:
+        arguments:
+            $tokens: '%env(INGEST_TOKENS)%'
+
     App\Shared\Infrastructure\InternalTokenAuthenticator:
         arguments:
             $tokens:

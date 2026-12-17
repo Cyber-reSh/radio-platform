@@ -138,8 +138,8 @@ Mediadaten, Video später auf derselben Plattform.
 
 - Nimmt die Mounts von Liquidsoap an und liefert in Phase 1 alle Hörer selbst aus.
 - In Phase 2 holen die Edge-Server die Mounts als Relay vom Origin.
-- Schreibt das Zugriffsprotokoll (`access.log`). Icecast schreibt je beendeter Verbindung eine Zeile mit IP,
-  Pfad samt Parametern, Referer, User-Agent und Dauer in Sekunden.
+- Schreibt ein Zugriffsprotokoll (`access.log`), das die Statistik nicht nutzt: Icecast 2.4.4 steht hinter Traefik,
+  wertet `X-Forwarded-For` nicht aus und lässt die Parameter der Adresse weg (siehe „Rohquelle der Statistik“).
 
 ### Verteiler (`balancer`, aus `grosp-bps`)
 
@@ -206,9 +206,27 @@ Mediadaten, Video später auf derselben Plattform.
 
 ## Statistik und Mediadaten
 
+### Rohquelle der Statistik (Entscheidung von Claude, 17.12.2026)
+
+Gemessen mit Icecast 2.4.4 aus Debian trixie hinter Traefik:
+
+- Icecast schreibt als Adresse des Hörers die von Traefik. `<x-forwarded-for>` mit der Adresse von Traefik ändert
+  daran nichts; die Einstellung kennt erst eine spätere Fassung von Icecast.
+- Icecast schreibt den Pfad ohne Parameter: aus `/test.mp3?src=radiode` wird `/test.mp3`. Der Verbreitungsweg ginge
+  verloren.
+- Traefik schreibt je Anfrage eine JSON-Zeile mit Adresse des Hörers, Pfad samt Parametern, Referer, User-Agent,
+  Status, Bytes, Beginn und Dauer, auch für einen Stream, der Minuten läuft (Zeile beim Ende der Verbindung).
+
+Die Statistik liest deshalb das Zugriffsprotokoll von Traefik. Jede Hörer-Adresse läuft über Traefik, auch die
+Altports (etwa `:8040`): Traefik bekommt dafür je Altport einen Eingang, der Verteiler erfährt den ursprünglichen Port
+aus `X-Forwarded-Port`. Weiterleitungen (302) des Verteilers zählen nicht als Verbindung; die Verbindung ist die
+Anfrage an den Origin, die den Parameter `src` aus der Weiterleitung mitbringt. Bei Durchleitung ist es die Anfrage an
+den Verteiler. In Phase 2 bekommen die Edges denselben Eingang.
+
 ### Datenweg
 
-1. Icecast schreibt `access.log` auf Origin und Edges.
+1. Traefik schreibt das Zugriffsprotokoll als JSON auf Origin und Edges; Kopfzeilen außer Referer und User-Agent
+   fallen weg.
 2. Vector liest die Datei, puffert auf der Platte und schickt die Zeilen mit einem Schlüssel je Knoten an
    `control` (`POST /api/ingest/access-log`). Ist `control` nicht erreichbar, wartet Vector und liefert nach. Das
    Hören läuft davon unberührt weiter.
@@ -221,7 +239,7 @@ Mediadaten, Video später auf derselben Plattform.
 
 | Begriff | Bedeutung | Einstellung (Vorgabe) |
 |---|---|---|
-| Verbindung | eine Zeile im Zugriffsprotokoll: Beginn = Zeitstempel minus Dauer | – |
+| Verbindung | eine Zeile im Zugriffsprotokoll von Traefik mit Status 200 zu einem Stream: Beginn und Dauer aus der Zeile | – |
 | Sitzung | Verbindungen desselben Hörers zum selben Sender mit Lücke bis zur Schwelle, zusammengefasst | `stats.session_merge_gap` (30 s) |
 | gezählte Sitzung | Sitzung ab Mindestdauer; nur sie fließt in Mediadaten | `stats.min_session_duration` (60 s) |
 | Hörer-Schlüssel | HMAC aus IP und User-Agent mit einem Schlüssel, der je Zeitraum wechselt und danach gelöscht wird | `stats.listener_key_period` (Kalendermonat) |
@@ -369,7 +387,7 @@ Ersteinrichtung: Solange kein Administrator existiert, führt jeder Aufruf auf `
 ## Entscheidungen von Claude (zum Gegenlesen)
 
 - Symfony 7.4 mit Vue 3 für `control`, wie im Invoicer, damit die Werkbank-Bausteine direkt passen
-- Statistik aus dem Zugriffsprotokoll von Icecast über Vector, damit die Streams unabhängig von der Statistik laufen
+- Statistik aus dem Zugriffsprotokoll von Traefik über Vector, damit die Streams unabhängig von der Statistik laufen
 - Durchleitung der Quelle, wenn Format und Bitrate zum Stream passen
 - Statusadressen im alten Format und Umzugsliste je Sender ab Phase 1a
 - Abbau eines Edge erst bei fast leerem Knoten, danach zeigt sein Name eine Frist lang auf den Verteiler

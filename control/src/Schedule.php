@@ -8,6 +8,10 @@ use App\Delivery\Infrastructure\RecheckDnsMessage;
 use App\Live\Infrastructure\PollLiveMessage;
 use App\Settings\Application\SettingsRegistry;
 use App\Sound\Infrastructure\CheckSoundPlansMessage;
+use App\Stats\Infrastructure\AggregateStatsMessage;
+use App\Stats\Infrastructure\ClosePeriodsMessage;
+use App\Stats\Infrastructure\EnsurePartitionsMessage;
+use App\Stats\Infrastructure\UpdateGeoIpMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule as SymfonySchedule;
@@ -38,6 +42,10 @@ class Schedule implements ScheduleProviderInterface
             ->processOnlyLastMissedRun(true)
             ->add(RecurringMessage::every(\sprintf('%d seconds', $liveTick), new PollLiveMessage()))
             ->add(RecurringMessage::every(\sprintf('%d seconds', $dnsTick), new RecheckDnsMessage()))
-            ->add(RecurringMessage::every(\sprintf('%d seconds', $planTick), new CheckSoundPlansMessage()));
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $planTick), new CheckSoundPlansMessage()))
+            ->add(RecurringMessage::every(\sprintf('%d seconds', $this->settings->int('stats.aggregate_interval_seconds')), new AggregateStatsMessage()))
+            ->add(RecurringMessage::every('1 hour', new ClosePeriodsMessage()))
+            ->add(RecurringMessage::every('1 day', new EnsurePartitionsMessage()))
+            ->add(RecurringMessage::every('1 day', new UpdateGeoIpMessage()));
     }
 }

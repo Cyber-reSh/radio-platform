@@ -24,7 +24,7 @@ case "$args" in
   *" pg_restore --list"*) cat > /dev/null ;;
   *" pg_restore "*) cat > /dev/null ;;
   *" ps --format "*)
-    for s in traefik postgres control icecast encoder balancer; do
+    for s in traefik postgres control icecast encoder balancer logrotate vector; do
       if [ "${MOCK_UNHEALTHY:-}" = "$version" ] && [ "$s" = control ]; then echo "$s running unhealthy"; else echo "$s running healthy"; fi
     done
     echo "worker running " ;;
@@ -41,6 +41,7 @@ DEPLOY_HEALTH_POLL_SECONDS=5
 LEGACY_LISTENER_PORTS=8040, 8000
 ENCODER_PORT_RANGE=8100-8299
 BACKUP_KEEP=2
+INGEST_TOKEN=0123456789abcdef0123456789abcdef
 ENV
 
 run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" bash "$SCRIPT" "$@"; }
@@ -62,6 +63,10 @@ report $? "aktuelle version 0.1.0 gemerkt"
 grep -q '"8040:8040"' "$WORK/ports.yaml" && grep -q '"8000:8000"' "$WORK/ports.yaml" \
   && grep -q 'BALANCER_LISTEN: "0.0.0.0:8080,0.0.0.0:8040,0.0.0.0:8000"' "$WORK/ports.yaml"
 report $? "altports 8040 und 8000 freigegeben" "$(cat "$WORK/ports.yaml")"
+# Die Altports gibt Traefik frei, damit jede Hörerverbindung im Zugriffsprotokoll steht.
+[ "$(sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -c '"80[04]0:80[04]0"')" = 2 ] \
+  && ! sed -n '/^  balancer:/,$p' "$WORK/ports.yaml" | grep -q 'ports:'
+report $? "altports liegen bei traefik, nicht beim verteiler" "$(cat "$WORK/ports.yaml")"
 
 # Update: Sicherung zuerst, mit alter Version; Prüfung der Sicherung; dann neue Version.
 : > "$WORK/calls.log"
@@ -157,5 +162,21 @@ report $? "encoder-quelle ohne git-adresse wird abgelehnt" "$out"
 echo 'ENCODER_SOURCE=ssh://git.example/radio.git' >> "$WORK/.env"
 run render > /dev/null 2>&1
 report $? "eigene encoder-quelle per ssh wird angenommen"
+
+# Einstellungen der Statistik: andere Werte als die Vorgabe werden angenommen, Werte außerhalb der Grenzen erklärt.
+printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYTES=536870912 VECTOR_BATCH_MAX_EVENTS=200 >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "eigene werte für rotation, aufbewahrung und vector werden angenommen"
+echo 'LOG_RETENTION_DAYS=0' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "LOG_RETENTION_DAYS muss eine ganze Zahl von 1 bis 90 sein"
+report $? "aufbewahrung 0 wird erklärt" "$out"
+echo 'LOG_RETENTION_DAYS=7' >> "$WORK/.env"
+echo 'VECTOR_BATCH_MAX_EVENTS=6000' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "VECTOR_BATCH_MAX_EVENTS muss eine ganze Zahl von 1 bis 5000 sein"
+report $? "zu große lieferung wird erklärt" "$out"
+echo 'VECTOR_BATCH_MAX_EVENTS=1000' >> "$WORK/.env"
+echo 'INGEST_TOKEN=kurz' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen"
+report $? "zu kurzes ingest-token wird erklärt" "$out"
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

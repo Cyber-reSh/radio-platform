@@ -11,6 +11,8 @@ framework:
             failed: 'doctrine://default?queue_name=failed&auto_setup=1'
         routing:
             App\Alerts\Infrastructure\CheckSourceDownMessage: async
+            App\Stats\Infrastructure\ProcessIngestBatchMessage: async
+            App\Stats\Infrastructure\AggregateStatsMessage: async
 
 when@test:
     framework:

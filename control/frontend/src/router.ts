@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { setUnauthorizedHandler } from './api'
-import { loadSession, session } from './session'
+import { isAdvertiserOnly, loadSession, session } from './session'
 import Shell from './layout/Shell.vue'
 import { pageCrumbs } from './lib/crumbs'
 import { legacyStationTabPath, LEGACY_STATION_TABS } from './lib/stationTabs'
@@ -20,6 +20,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/password/forgot', component: () => import('./views/ForgotPasswordView.vue'), meta: { public: true, title: 'Passwort vergessen' } },
   { path: '/password/reset/:token', component: () => import('./views/ResetPasswordView.vue'), meta: { public: true, title: 'Neues Passwort' } },
   { path: '/invite/:token', component: () => import('./views/InvitationView.vue'), meta: { public: true, title: 'Einladung annehmen' } },
+  { path: '/shared/:token', component: () => import('./views/SharedReportView.vue'), meta: { public: true, title: 'Mediadaten' } },
   {
     path: '/',
     component: Shell,
@@ -31,6 +32,8 @@ export const routes: RouteRecordRaw[] = [
         redirect: (to) => legacyStationTabPath(String(to.params.slug), String(to.params.tab)) ?? '/stations',
       },
       { path: 'stations/:slug/:tab?', component: () => import('./views/StationView.vue'), meta: { title: 'Sender' } },
+      { path: 'reports', component: () => import('./views/AdvertiserView.vue'), meta: { title: 'Mediadaten' } },
+      { path: 'reports/:slug/:period(\\d{4}-\\d{2})', component: () => import('./views/ReportView.vue'), meta: { title: 'Mediadaten' } },
       { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Vorlagen', operator: true } },
       { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
       { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Protokoll', operator: true } },
@@ -48,6 +51,8 @@ router.beforeEach(async (to, from) => {
   if (to.meta.public) return true
   if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }
   if (to.meta.operator && !session.user.is_operator) return { path: '/' }
+  // Werbekunden sehen nur Mediadaten; Übersicht und Senderseiten führen sie dorthin.
+  if (isAdvertiserOnly() && !to.path.startsWith('/reports')) return { path: '/reports' }
 
   return true
 })

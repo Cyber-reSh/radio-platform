@@ -24,6 +24,7 @@ const roleChange = ref<string | null>(null)
 const roleOptions: { value: MembershipRole; label: string }[] = [
   { value: 'station_admin', label: 'Sender-Admin' },
   { value: 'station_team', label: 'Sender-Team' },
+  { value: 'advertiser', label: 'Werbekunde' },
 ]
 
 async function load(): Promise<void> {
@@ -128,6 +129,7 @@ onMounted(load)
         <select id="invite-role" v-model="role" class="bc-select">
           <option value="station_team">Sender-Team: sieht Streams, Daten und Statistik</option>
           <option value="station_admin">Sender-Admin: verwaltet zusätzlich Quelle, Streams und Team</option>
+          <option value="advertiser">Werbekunde: sieht nur die abgeschlossenen Mediadaten</option>
         </select>
       </div>
     </div>

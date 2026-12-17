@@ -78,7 +78,7 @@ abstract class ApiTestCase extends WebTestCase
     }
 
     /**
-     * @param array<string, mixed>|null $body
+     * @param array<array-key, mixed>|null $body
      * @param array<string, string>     $headers
      */
     protected function json(string $method, string $uri, ?array $body = null, array $headers = []): mixed
@@ -118,8 +118,8 @@ abstract class ApiTestCase extends WebTestCase
         return $this->client->getResponse()->getStatusCode();
     }
 
-    protected function assertStatus(int $expected): void
+    protected function assertStatus(int $expected, string $why = ''): void
     {
-        self::assertSame($expected, $this->responseStatus(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($expected, $this->responseStatus(), trim($why.' '.(string) $this->client->getResponse()->getContent()));
     }
 }

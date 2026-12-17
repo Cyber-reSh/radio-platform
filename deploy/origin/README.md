@@ -61,7 +61,24 @@ Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle
 
 ## Altadressen und eigene Domains
 
-- Alte Ports wie `:8040` trägt `LEGACY_LISTENER_PORTS` ein; `deploy.sh` erzeugt daraus `compose.ports.yaml`. Ein Port
-  im Bereich der Sendeprogramme oder 80, 443, 8080 wird mit Meldung abgelehnt.
+- Alte Ports wie `:8040` trägt `LEGACY_LISTENER_PORTS` ein; `deploy.sh` erzeugt daraus `compose.ports.yaml`. Traefik
+  nimmt die Ports an und reicht sie an denselben Port des Verteilers weiter, damit auch diese Hörer im
+  Zugriffsprotokoll stehen. Ein Port im Bereich der Sendeprogramme oder 80, 443, 8080 wird mit Meldung abgelehnt.
 - Eigene Domains der Sender (etwa `listen.sender.de`) legt der Sender in der Oberfläche an. Traefik bekommt sie erst,
   wenn die DNS-Prüfung bestanden ist, und holt dann ein Zertifikat per HTTP-01.
+
+## Zugriffsprotokoll für die Statistik
+
+- Traefik schreibt je Hörerverbindung eine JSON-Zeile nach `/logs/access.log` (Volume `traefik-logs`), beim Ende der
+  Verbindung. Die Oberfläche steht nicht darin; von den Kopfzeilen bleiben nur User-Agent und Referer.
+- `logrotate` dreht die Datei alle `LOG_ROTATE_INTERVAL` Sekunden und entfernt gedrehte Dateien nach
+  `LOG_RETENTION_DAYS` Tagen. Nur diese Dateien enthalten IP-Adressen; control speichert keine.
+- `vector` liefert jede Zeile an control (`INGEST_TOKEN`). Antwortet control nicht, puffert Vector bis
+  `VECTOR_BUFFER_MAX_BYTES` im Volume `vector-data` und liefert nach. Prüfen: `docker compose logs vector`.
+- Test: `bash vector/tests/vector.test.sh` (Lieferung mit 503 und 202, Drehen, Aufbewahrung).
+- control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
+  Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in
+  den Einstellungen unter „Statistik“.
+- Region und Netzbetreiber kommen aus DB-IP Lite im Volume `geoip`. `migrate` lädt die Datenbanken, der Worker prüft
+  täglich auf neue. Von Hand: `docker compose exec control php bin/console app:geoip:update --force`. Fehlen sie,
+  bleiben Region und Netzbetreiber leer, gezählt wird trotzdem.

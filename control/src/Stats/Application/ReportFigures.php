@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Stats\Application;
+
+use App\Settings\Application\SettingsRegistry;
+
+/**
+ * Stellt die Kennzahlen eines Monats und den Regelstand für eine Fassung zusammen.
+ */
+final readonly class ReportFigures
+{
+    /** Gruppierungen, die eine Fassung enthält. */
+    public const GROUPS = ['day', 'weekday', 'region', 'city', 'channel', 'stream', 'player', 'device', 'show'];
+
+    public function __construct(private KpiQuery $kpis, private SettingsRegistry $settings)
+    {
+    }
+
+    /** Erster Tag des Monats „JJJJ-MM“ in Ortszeit. */
+    public static function monthStart(string $period): \DateTimeImmutable
+    {
+        $start = \DateTimeImmutable::createFromFormat('!Y-m-d', $period.'-01', new \DateTimeZone(date_default_timezone_get()));
+        if ($start === false || $start->format('Y-m') !== $period) {
+            throw new \InvalidArgumentException(\sprintf('Der Zeitraum „%s“ hat nicht die Form JJJJ-MM.', $period));
+        }
+
+        return $start;
+    }
+
+    /** @return array<string, mixed> */
+    public function figures(string $stationId, string $period): array
+    {
+        $from = self::monthStart($period);
+        $filter = new StatsFilter($stationId, $from, $from->modify('+1 month'));
+        $rows = [];
+        foreach (self::GROUPS as $group) {
+            $rows[$group] = $this->kpis->rows($filter, $group);
+        }
+
+        return [
+            'period' => $period,
+            'from' => $from->format('Y-m-d'),
+            'to' => $from->modify('last day of this month')->format('Y-m-d'),
+            'timezone' => $from->getTimezone()->getName(),
+            'totals' => $this->kpis->totals($filter),
+            'previous_month' => $this->kpis->totals(new StatsFilter($stationId, $from->modify('-1 month'), $from)),
+            'previous_year' => $this->kpis->totals($filter->previousYear()),
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Regelstand, nach dem gezählt wurde. Eigene Prüfnetze stehen nur als Anzahl darin, weil Berichte an Werbekunden
+     * gehen.
+     *
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            'min_session_duration_seconds' => $this->settings->int('stats.min_session_duration'),
+            'session_merge_gap_seconds' => $this->settings->int('stats.session_merge_gap'),
+            'bot_patterns' => $this->settings->list('stats.bot_patterns'),
+            'exclude_missing_user_agent' => $this->settings->get('stats.exclude_missing_user_agent') === true,
+            'excluded_asns' => $this->settings->list('stats.excluded_asns'),
+            'excluded_networks_count' => \count($this->settings->list('stats.excluded_networks')),
+            'platform_patterns' => $this->settings->list('stats.platform_patterns'),
+            'default_channel' => $this->settings->string('stats.default_channel'),
+        ];
+    }
+}
