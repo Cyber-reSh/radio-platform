@@ -175,6 +175,9 @@ report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
 # jede beendete Verbindung ins Zugriffsprotokoll, Vector liefert sie an control, der Worker bildet Sitzungen und
 # verdichtet. Die Weiterleitung des Verteilers (302) zählt nicht, nur das Hören am Origin. Der mp3-Mount steht hier
 # schon auf Durchleitung und würde endlos streamen, deshalb fragt der Aufruf den aac-low-Mount an.
+# Die Testhörer bleiben 3 bis 8 Sekunden; die Vorgabe von 60 Sekunden Mindestdauer würde sie alle ausblenden.
+api PATCH /api/settings/stats.min_session_duration '{"value":2}' >/dev/null
+report $? "mindestdauer einer sitzung auf 2 sekunden gestellt"
 tools sh -c '
   listen() { curl -s -o /dev/null --max-time "$1" -A "$2" -H "Host: origin.radio.test" "http://traefik$3"; }
   curl -s -o /dev/null --max-time 5 -H "Host: stream.radio.test" "http://traefik/e2e/aac-low?src=web"
