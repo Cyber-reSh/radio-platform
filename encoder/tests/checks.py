@@ -25,10 +25,18 @@ def fail(name, detail):
     sys.exit(1)
 
 
+# Demuxer von FFmpeg je Content-Type des Streams. Der Mitschnitt beginnt mitten in einem Frame; ohne Vorgabe rät
+# FFmpeg das Format und hält MP3 dann gelegentlich für ein Bild- oder Videoformat (Probe mit Wert 25,
+# „misdetection possible“).
+DEMUXERS = {"audio/mpeg": "mp3", "audio/aac": "aac", "audio/aacp": "aac"}
+
+
 def read_stream(url, seconds, skip=0.0, headers=None):
-    """Liest einen Stream; die ersten `skip` Sekunden (Burst beim Verbinden) werden verworfen."""
+    """Liest einen Stream; die ersten `skip` Sekunden (Burst beim Verbinden) werden verworfen.
+    Liefert Daten, gelesene Sekunden und den Demuxer passend zum Content-Type (None, wenn unbekannt)."""
     request = urllib.request.Request(url, headers={"User-Agent": "radio-platform-integration", **(headers or {})})
     with urllib.request.urlopen(request, timeout=15) as response:
+        content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         start = time.monotonic()
         data = bytearray()
         while True:
@@ -40,22 +48,27 @@ def read_stream(url, seconds, skip=0.0, headers=None):
                 data += chunk
             if now >= skip + seconds:
                 break
-    return bytes(data), time.monotonic() - start - skip
+    return bytes(data), time.monotonic() - start - skip, DEMUXERS.get(content_type)
 
 
-def probe(path):
+def demuxer_args(demuxer):
+    return ["-f", demuxer] if demuxer else []
+
+
+def probe(path, demuxer=None):
+    """Erster Audiostrom per ffprobe; bei leerem Ergebnis steht die Meldung von ffprobe unter „error“."""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                          "stream=codec_name,profile,sample_rate,channels", "-of", "json", path],
+                          "stream=codec_name,profile,sample_rate,channels", "-of", "json", *demuxer_args(demuxer), path],
                          capture_output=True, text=True)
     streams = json.loads(out.stdout or "{}").get("streams", [])
-    return streams[0] if streams else {}
+    return streams[0] if streams else {"error": out.stderr.strip()[-300:]}
 
 
-def packet_kbps(path):
+def packet_kbps(path, demuxer=None):
     """Bitrate aus Paketgröße und Spieldauer der Pakete. Unabhängig davon, wie schnell Icecast liefert
     (Puffer beim Verbinden, Aufholen nach einer Verzögerung)."""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                          "packet=size,duration_time", "-of", "json", path], capture_output=True, text=True)
+                          "packet=size,duration_time", "-of", "json", *demuxer_args(demuxer), path], capture_output=True, text=True)
     size, duration = 0, 0.0
     for packet in json.loads(out.stdout or "{}").get("packets", []):
         try:
@@ -71,16 +84,18 @@ def mount(args):
     url, codec, profile, kbps = args[0], args[1], args[2], int(args[3])
     name = "mount %s" % url.rsplit("8000", 1)[-1]
     try:
-        data, _ = read_stream(url, 8, skip=4)
+        data, _, demuxer = read_stream(url, 8, skip=4)
     except OSError as err:
         fail(name, "Stream nicht abrufbar (%s)" % err)
     if not data:
         fail(name, "Stream liefert keine Daten")
     with tempfile.NamedTemporaryFile(suffix=".bin", dir=WORK, delete=False) as fh:
         fh.write(data)
-    info = probe(fh.name)
-    measured = packet_kbps(fh.name)
+    info = probe(fh.name, demuxer)
+    measured = packet_kbps(fh.name, demuxer)
     details = "codec=%s profile=%s rate=%s ch=%s %.0f kbps" % (info.get("codec_name"), info.get("profile"), info.get("sample_rate"), info.get("channels"), measured)
+    if info.get("error"):
+        details += " (ffprobe: %s)" % info["error"]
     if info.get("codec_name") != codec:
         fail(name, "erwartet Codec %s, gefunden %s" % (codec, details))
     if profile != "-" and info.get("profile") != profile:
@@ -94,7 +109,7 @@ def passthrough(args):
     """passthrough URL QUELLDATEI: 8 KB aus dem Mitschnitt stehen Byte für Byte in der (geschleiften) Quelldatei."""
     url, source = args
     name = "durchleitung %s" % url.rsplit("8000", 1)[-1]
-    data, _ = read_stream(url, 10, skip=2)
+    data, _, _ = read_stream(url, 10, skip=2)
     if len(data) < 32768:
         fail(name, "zu wenig Daten im Mitschnitt (%d Bytes)" % len(data))
     # Die Quelle läuft in Schleife: Ein Ausschnitt kann über das Dateiende reichen, darum zweimal aneinander.
@@ -113,14 +128,14 @@ def audible(args, headers=None, name=None):
     seconds = int(args[1]) if len(args) > 1 else 5
     name = name or "ton %s" % url.rsplit("8000", 1)[-1]
     try:
-        data, measured = read_stream(url, seconds, skip=2, headers=headers)
+        data, measured, demuxer = read_stream(url, seconds, skip=2, headers=headers)
     except OSError as err:
         fail(name, "Stream nicht abrufbar (%s)" % err)
     if measured < seconds * 0.8 or not data:
         fail(name, "Stream bricht nach %.1f s ab" % measured)
     with tempfile.NamedTemporaryFile(suffix=".bin", dir=WORK, delete=False) as fh:
         fh.write(data)
-    out = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", fh.name, "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+    out = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", *demuxer_args(demuxer), "-i", fh.name, "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
     mean = None
     for line in out.stderr.splitlines():
         if "mean_volume:" in line:
