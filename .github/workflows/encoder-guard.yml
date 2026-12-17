@@ -22,4 +22,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Prüfen, dass kein Encoder-Abbild öffentlich in GHCR liegt
-        run: bash tests/guards/encoder-not-public.sh "$PACKAGE"
+        # GHCR führt Pakete in Kleinbuchstaben.
+        run: bash tests/guards/encoder-not-public.sh "${PACKAGE,,}"

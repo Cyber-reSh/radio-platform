@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Wächter: Prüft ohne Anmeldung, ob GHCR ein Encoder-Abbild ausliefert. Es enthält FDK-AAC und darf nicht verteilt werden.
-#   encoder-not-public.sh <besitzer/paket>   zum Beispiel brightcolor/radio-platform-encoder
+#   encoder-not-public.sh <besitzer/paket>   zum Beispiel cyber-resh/radio-platform-encoder
 # Exit 0: nicht abrufbar. Exit 1: öffentlich abrufbar. Exit 2: GHCR hat nicht verwertbar geantwortet.
 set -uo pipefail
-package="${1:?Gib das Paket an, zum Beispiel brightcolor/radio-platform-encoder.}"
+package="${1:?Gib das Paket an, zum Beispiel cyber-resh/radio-platform-encoder.}"
 registry="${GHCR_URL:-https://ghcr.io}"
 body="$(mktemp)"; trap 'rm -f "$body"' EXIT
 
