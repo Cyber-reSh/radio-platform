@@ -73,12 +73,18 @@ final class AccessLogProcessorTest extends ApiTestCase
         self::assertSame('bot', $this->row('203.0.113.12')['excluded_reason']);
         self::assertNull($this->row('198.51.100.7')['excluded_reason'], 'AS 64501 steht nicht in der Vorgabe');
         self::assertSame(0, $this->db()->fetchOne('SELECT count(*) FROM ingest_batches'));
+        // Jede Adresse ist ein eigener Hörer: sechs Sitzungen, gezählt ohne curl.
+        self::assertSame(6, $this->db()->fetchOne('SELECT count(*) FROM stats_sessions'));
+        self::assertSame(5, $this->db()->fetchOne('SELECT count(*) FROM stats_sessions WHERE counted'));
     }
 
     public function testIpIsNeverStored(): void
     {
         $this->ingest($this->fixture());
-        $dump = implode("\n", $this->db()->fetchFirstColumn('SELECT row_to_json(c)::text FROM stats_connections c'));
+        $dump = implode("\n", [
+            ...$this->db()->fetchFirstColumn('SELECT row_to_json(c)::text FROM stats_connections c'),
+            ...$this->db()->fetchFirstColumn('SELECT row_to_json(s)::text FROM stats_sessions s'),
+        ]);
         self::assertNotSame('', $dump);
         foreach (['203.0.113.', '2001:db8', '198.51.100.', '"ClientHost"'] as $needle) {
             self::assertStringNotContainsString($needle, $dump);

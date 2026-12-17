@@ -9,7 +9,7 @@ use Psr\Clock\ClockInterface;
 
 /**
  * Macht aus einer Lieferung Verbindungen: lesen, Sender und Stream zuordnen, Region und Netzbetreiber, Weg, Player,
- * Gerät, Filter, Hörer-Schlüssel. Danach wird die Lieferung gelöscht; mit ihr gehen die IP-Adressen. Alles in einer
+ * Gerät, Filter, Hörer-Schlüssel, Sitzungen. Danach wird die Lieferung gelöscht; mit ihr gehen die IP-Adressen. Alles in einer
  * Transaktion, damit eine Lieferung ganz oder gar nicht verarbeitet ist.
  */
 final readonly class AccessLogProcessor
@@ -24,6 +24,7 @@ final readonly class AccessLogProcessor
         private GeoLookup $geo,
         private Classifier $classifier,
         private ListenerKeys $keys,
+        private SessionBuilder $sessions,
         private ClockInterface $clock,
     ) {
     }
@@ -68,6 +69,7 @@ final readonly class AccessLogProcessor
             foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
                 $ids = [...$ids, ...$this->insert($db, $chunk)];
             }
+            $this->sessions->mergeAll($ids);
             $db->executeStatement('DELETE FROM ingest_batches WHERE id = ?', [$batchId]);
 
             return new ProcessResult(\count($ids), \count($rows) - \count($ids), $ignored, $excluded, $ids);

@@ -155,10 +155,11 @@ weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker l
 - [x] Schritt 4: Messung: 1 Mio. Zeilen gegen PostgreSQL im Test-Compose, Durchsatz je Worker festhalten. Reichen zwei
   Worker nicht für das Zehnfache der erwarteten Spitze (Annahme: 5000 gleichzeitige Hörer, eine Zeile je Abbruch),
   Plan anhalten und Valkey als Puffer vorschlagen.
-  Gemessen am 17.12.2026 mit `STATS_THROUGHPUT_LINES=50000` (`AccessLogProcessorTest::testThroughput`, Lieferungen zu
-  1000 Zeilen, PostgreSQL 17 im Container): 1825 Zeilen je Sekunde mit einem Worker. Die zehnfache Spitze
-  (50.000 Hörer) erzeugt bei einem Sammelabbruch 50.000 Zeilen; ein Worker arbeitet sie ab, Vector puffert so lange.
-  Valkey ist nicht nötig.
+  Gemessen am 17.12.2026 mit `STATS_THROUGHPUT_LINES` (`AccessLogProcessorTest::testThroughput`, Lieferungen zu
+  1000 Zeilen, PostgreSQL 17 im Container auf dem Entwicklungsrechner): 1825 Zeilen je Sekunde ohne Sitzungen,
+  501 bis 538 Zeilen je Sekunde mit Sitzungen (Aufgabe 5). Die zehnfache Spitze (50.000 Hörer, Sitzungen um 30 Minuten)
+  ergibt rund 30 Zeilen je Sekunde; ein Sammelabbruch von 50.000 Zeilen puffert Vector, bis ein Worker ihn abgearbeitet
+  hat. Valkey ist nicht nötig.
 - [x] Schritt 5: Commit.
 
   Abweichungen: `maxmind-db/reader` statt `geoip2/geoip2` (liest dasselbe Format ohne Zusatzpakete);
@@ -181,12 +182,17 @@ weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker l
   Senders an, deren Ende höchstens `stats.session_merge_gap` zurückliegt, sonst neue Sitzung; setzt `counted` nach
   `stats.min_session_duration`).
 
-- [ ] Schritt 1: Tests `testGapBelowThresholdMerges`, `testGapAboveThresholdSplits`, `testStreamChangeStaysOneSession`,
+- [x] Schritt 1: Tests `testGapBelowThresholdMerges`, `testGapAboveThresholdSplits`, `testStreamChangeStaysOneSession`,
   `testShortSessionIsNotCounted`, `testOutOfOrderConnectionsMergeTheSame` (Zeilen in vertauschter Reihenfolge), jeweils
   auch mit `stats.session_merge_gap` = 120.
-- [ ] Schritt 2: Umsetzen mit Sperre je Hörer-Schlüssel (`SELECT … FOR UPDATE`), damit zwei Worker nicht zwei
+- [x] Schritt 2: Umsetzen mit Sperre je Hörer-Schlüssel (`SELECT … FOR UPDATE`), damit zwei Worker nicht zwei
   Sitzungen anlegen. Test mit zwei Verbindungen in parallelen Transaktionen gegen PostgreSQL.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 3: Commit.
+
+  Umgesetzt: `SessionBuilder::mergeAll(list<int>)` läuft in der Transaktion der Verarbeitung; je Hörer und Sender eine
+  Sperre `pg_advisory_xact_lock` (statt `FOR UPDATE`, weil eine neue Sitzung noch keine Zeile zum Sperren hat), eine
+  Abfrage der berührten Sitzungen und das Zusammenfügen im Speicher. Neue Einstellungen `stats.session_merge_gap`
+  (30 s, 0 bis 3600) und `stats.min_session_duration` (60 s, 0 bis 3600).
 
 ### Aufgabe 6: Verdichtung und Kennzahlen
 

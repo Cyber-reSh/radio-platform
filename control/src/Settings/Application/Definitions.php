@@ -134,6 +134,10 @@ final class Definitions
             new SettingDefinition('stats.excluded_networks', 'Ausgeschlossene Adressen', SettingDefinition::TYPE_LIST, [],
                 'Abrufe aus diesen Netzen zählen nicht, etwa eigene Prüfadressen. Schreibweise mit Präfix, zum Beispiel 192.0.2.0/24.', 0, 500, 'Einträge',
                 itemPattern: '~^[0-9a-f:.]{2,39}(/[0-9]{1,3})?$~i', itemHint: 'Jeder Eintrag ist eine Adresse oder ein Netz, zum Beispiel 192.0.2.0/24 oder 2001:db8::/32.'),
+            new SettingDefinition('stats.session_merge_gap', 'Lücke innerhalb einer Sitzung', SettingDefinition::TYPE_INT, 30,
+                'Verbindungen desselben Hörers zum selben Sender mit höchstens dieser Pause gelten als eine Sitzung, etwa nach einem Funkloch oder Streamwechsel.', 0, 3600, 'Sekunden'),
+            new SettingDefinition('stats.min_session_duration', 'Mindestdauer einer Sitzung', SettingDefinition::TYPE_INT, 60,
+                'Kürzere Sitzungen stehen in der Statistik, zählen aber nicht in den Mediadaten.', 0, 3600, 'Sekunden'),
             new SettingDefinition('stats.partitions_ahead_months', 'Sitzungsablage im Voraus', SettingDefinition::TYPE_INT, 2,
                 'Für so viele kommende Monate legt die Plattform die Ablage der Hörsitzungen im Voraus an.', 1, 24, 'Monate'),
         ];
