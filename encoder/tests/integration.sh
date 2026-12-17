@@ -51,7 +51,9 @@ check() {
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
 # Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
 wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
-logs_contain() { docker logs ${3:+--since "$3"} "$RUN-$1" 2>&1 | grep -q "$2"; }
+# grep liest das ganze Protokoll: Mit „grep -q“ endet grep beim ersten Treffer, docker logs stirbt an SIGPIPE, und
+# pipefail meldet den Treffer als Fehlschlag.
+logs_contain() { docker logs ${3:+--since "$3"} "$RUN-$1" 2>&1 | grep -- "$2" >/dev/null; }
 restarts() { docker inspect -f '{{.RestartCount}}' "$RUN-$1" 2>/dev/null; }
 restarted_at_least() { [ "$(restarts "$1")" -ge "$2" ]; }
 # Aussetzer: Die Sendung fiel auf die Ersatzquelle zurück, obwohl die Quelle verbunden blieb.
