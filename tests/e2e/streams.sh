@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gesamtlauf: control → encoder-agent → Liquidsoap → Icecast → balancer. Legt über die API einen Betreiber und einen
-# Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank
-# und den Neustart nach einer Änderung.
+# Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank,
+# die Hörerstatistik über Traefik und Vector sowie den Neustart nach einer Änderung.
 # Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen).
 set -uo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
@@ -19,7 +19,7 @@ PASSWORD='E2E-Pruefung-mit-langem-Satz'
 
 cleanup() {
   if [ "$FAILURES" -gt 0 ]; then
-    for service in control worker encoder balancer; do
+    for service in control worker encoder balancer traefik vector; do
       echo "--- Protokoll $service (Ende)"
       "${COMPOSE[@]}" logs --no-color --tail 40 "$service" 2>&1 | sed 's/^/    /'
     done
@@ -59,8 +59,8 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 # Gewartet wird auf die Dienste, die dauerhaft laufen; migrate endet nach der Migration von selbst.
-out="$("${COMPOSE[@]}" up -d --wait --wait-timeout 180 control worker encoder icecast balancer 2>&1)"
-report $? "stack startet (control, worker, encoder, icecast, balancer)" "$out"
+out="$("${COMPOSE[@]}" up -d --wait --wait-timeout 180 control worker encoder icecast balancer traefik vector 2>&1)"
+report $? "stack startet (control, worker, encoder, icecast, balancer, traefik, vector)" "$out"
 docker volume create --label "rp-e2e=$PROJECT" "$PROJECT-work" >/dev/null
 
 tools sh -c 'ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=40:c=pink:a=0.2:seed=7" -f lavfi -i "sine=frequency=440:duration=40" \
@@ -170,6 +170,37 @@ report $? "statusseite 7.html über den alten port" "$out"
 out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
 [ "$out" = '{"http":{"routers":{}}}' ]
 report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
+
+# Hörerstatistik: drei Hörer mit eigenem Player und Verbreitungsweg über Traefik, einer bricht früh ab. Traefik schreibt
+# jede beendete Verbindung ins Zugriffsprotokoll, Vector liefert sie an control, der Worker bildet Sitzungen und
+# verdichtet. Die Weiterleitung des Verteilers (302) zählt nicht, nur das Hören am Origin. Der mp3-Mount steht hier
+# schon auf Durchleitung und würde endlos streamen, deshalb fragt der Aufruf den aac-low-Mount an.
+# Die Testhörer bleiben 3 bis 8 Sekunden; die Vorgabe von 60 Sekunden Mindestdauer würde sie alle ausblenden.
+api PATCH /api/settings/stats.min_session_duration '{"value":2}' >/dev/null
+report $? "mindestdauer einer sitzung auf 2 sekunden gestellt"
+tools sh -c '
+  listen() { curl -s -o /dev/null --max-time "$1" -A "$2" -H "Host: origin.radio.test" "http://traefik$3"; }
+  curl -s -o /dev/null --max-time 5 -H "Host: stream.radio.test" "http://traefik/e2e/aac-low?src=web"
+  listen 8 "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" "/e2e/aac-high?src=web" &
+  listen 8 "RadioApp/2.1 (Android 14)" "/e2e/mp3?src=app" &
+  listen 3 "VLC/3.0.20 LibVLC/3.0.20" "/e2e/aac-low?src=tunein" &
+  wait'
+report 0 "drei hörer über traefik (8 s, 8 s, abbruch nach 3 s)"
+sessions_ready() { [ "$(sql "select count(*) from stats_sessions")" -ge 3 ] && [ "$(sql "select count(*) from stats_dirty_hours")" -eq 0 ]; }
+wait_for 60 sessions_ready
+report $? "vector liefert, worker bildet sitzungen" "$(sql "select count(*) from stats_sessions") sitzungen, $(sql "select count(*) from stats_connections") verbindungen"
+[ "$(sql "select count(*) from ingest_batches")" -eq 0 ] && [ "$(sql "select count(*) from stats_connections")" -ge 3 ] && [ "$(sql "select count(*) from stats_connections where listener_key !~ '^[0-9a-f]{64}$'")" -eq 0 ] \
+  && [ "$(sql "select count(*) from information_schema.columns where table_name like 'stats_%' and column_name ~ '(^|_)(ip|client|address)'")" -eq 0 ]
+report $? "datenbank: rohzeilen nach der verarbeitung gelöscht, keine adresse gespeichert"
+today="$("${COMPOSE[@]}" exec -T control php -r 'echo date("Y-m-d");' | tr -d '\r')"
+stats="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=channel")"
+printf '%s' "$stats" | json 'd["totals"]["sessions"] == 3 and 16 <= d["totals"]["listening_seconds"] <= 24 and d["totals"]["peak_concurrent"] >= 1' | grep -qx True
+report $? "kennzahlen: 3 sitzungen, rund 19 sekunden hördauer" "$(printf '%s' "$stats" | json 'd["totals"]')"
+printf '%s' "$stats" | json 'sorted((r["channel"], r["sessions"]) for r in d["rows"]) == [("app", 1), ("tunein", 1), ("web", 1)]' | grep -qx True
+report $? "verbreitungswege aus ?src=: app, tunein, web" "$(printf '%s' "$stats" | json 'd["rows"]')"
+players="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=player")"
+printf '%s' "$players" | json 'len(d["rows"]) == 3' | grep -qx True
+report $? "drei player erkannt" "$(printf '%s' "$players" | json '[(r.get("player"), r["sessions"]) for r in d["rows"]]')"
 
 api PATCH /api/stations/e2e '{"source_bitrate":96}' >/dev/null
 out="$(wait_status 's.get("e2e", {}).get("restarts", 0) >= 1 and s["e2e"]["state"] == "running"' 30)"

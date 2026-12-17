@@ -1,0 +1,21 @@
+# Router des Gesamtlaufs: nur HTTP, ohne Zertifikate. Namen und Ziele wie in deploy/origin/traefik/dynamic.yml,
+# damit das Zugriffsprotokoll dieselben Zeilen schreibt wie auf dem Origin.
+http:
+  routers:
+    stream-http:
+      rule: Host(`stream.radio.test`)
+      entryPoints: [web]
+      service: balancer
+    origin-http:
+      rule: Host(`origin.radio.test`) && !PathPrefix(`/admin`)
+      entryPoints: [web]
+      service: icecast
+  services:
+    balancer:
+      loadBalancer:
+        servers:
+          - url: http://balancer:8080
+    icecast:
+      loadBalancer:
+        servers:
+          - url: http://icecast:8000
