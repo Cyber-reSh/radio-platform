@@ -173,10 +173,11 @@ report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
 
 # Hörerstatistik: drei Hörer mit eigenem Player und Verbreitungsweg über Traefik, einer bricht früh ab. Traefik schreibt
 # jede beendete Verbindung ins Zugriffsprotokoll, Vector liefert sie an control, der Worker bildet Sitzungen und
-# verdichtet. Die Weiterleitung des Verteilers (302) zählt nicht, nur das Hören am Origin.
+# verdichtet. Die Weiterleitung des Verteilers (302) zählt nicht, nur das Hören am Origin. Der mp3-Mount steht hier
+# schon auf Durchleitung und würde endlos streamen, deshalb fragt der Aufruf den aac-low-Mount an.
 tools sh -c '
   listen() { curl -s -o /dev/null --max-time "$1" -A "$2" -H "Host: origin.radio.test" "http://traefik$3"; }
-  curl -s -o /dev/null -H "Host: stream.radio.test" "http://traefik/e2e/mp3?src=web"
+  curl -s -o /dev/null --max-time 5 -H "Host: stream.radio.test" "http://traefik/e2e/aac-low?src=web"
   listen 8 "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" "/e2e/aac-high?src=web" &
   listen 8 "RadioApp/2.1 (Android 14)" "/e2e/mp3?src=app" &
   listen 3 "VLC/3.0.20 LibVLC/3.0.20" "/e2e/aac-low?src=tunein" &
