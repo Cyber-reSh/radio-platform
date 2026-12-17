@@ -234,9 +234,17 @@ Zeitraum `stats.max_query_days` (400 Tage). `group=show` folgt mit Aufgabe 7.
   Hörer je Titel aus `track_plays` (`GET …/stats/tracks`)
 - Test: `control/tests/Programme/ShowScheduleTest.php`
 
-- [ ] Schritt 1: Tests `testSlotAcrossMidnight`, `testExceptionReplacesSlot`, `testListenersPerTrackUseOverlap`.
-- [ ] Schritt 2: Umsetzen.
-- [ ] Schritt 3: Commit.
+**Umgesetzt (Entscheidung von Claude):** Eine Ausnahme nennt den ausfallenden Tag, einen Termin oder beides
+(verschoben). Sendungen und Titel werden direkt an den Sitzungen gemessen (`OverlapQuery`), weil ihre Grenzen nicht auf
+Viertelstunden fallen; die Suche begrenzt den Beginn mit der längsten Sitzung im Zeitraum, damit sie den Index nutzt.
+Hörer je Titel: neueste zuerst, höchstens `stats.track_rows_max` (500). Grenzen des Sendeplans: `programme.max_shows`
+(200), `programme.max_slots_per_show` (50). Ansicht der Termine: `GET …/programme?from=&to=`. Prüfpunkt 4 aus „Review
+Focus“ (Daten nach dem Abschluss) gehört zu Aufgabe 8.
+
+- [x] Schritt 1: Tests `testSlotAcrossMidnight`, `testExceptionReplacesSlot`, `testListenersPerTrackUseOverlap`, dazu
+  Kennzahlen je Sendung, Rechte (Team sieht, Admin ändert, fremder Sender 404) und Prüfung der Sendezeiten.
+- [x] Schritt 2: Umsetzen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 8: Abschluss von Zeiträumen und Fassungen
 

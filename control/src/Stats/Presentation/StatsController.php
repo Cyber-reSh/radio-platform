@@ -10,6 +10,7 @@ use App\Stations\Application\StationAccess;
 use App\Stations\Domain\Station;
 use App\Stats\Application\KpiQuery;
 use App\Stats\Application\StatsFilter;
+use App\Stats\Application\TrackStats;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -28,12 +29,15 @@ final readonly class StatsController
         'city' => 'Stadt', 'channel' => 'Verbreitungsweg', 'stream' => 'Stream', 'player' => 'Player', 'device' => 'Gerät',
         'sessions' => 'Sitzungen', 'listening_seconds' => 'Hörstunden', 'average_duration_seconds' => 'Durchschnittliche Hördauer (Minuten)',
         'average_concurrent' => 'Gleichzeitige Hörer im Durchschnitt', 'peak_concurrent' => 'Gleichzeitige Hörer in der Spitze',
-        'share_percent' => 'Anteil an den Hörstunden (%)',
+        'share_percent' => 'Anteil an den Hörstunden (%)', 'show' => 'Sendung', 'occurrences' => 'Termine',
+        'average_listeners' => 'Hörer je Termin im Durchschnitt', 'played_at' => 'Beginn', 'artist' => 'Interpret',
+        'title' => 'Titel', 'raw_title' => 'Titel wie gesendet', 'listeners' => 'Hörer',
     ];
 
     public function __construct(
         private StationAccess $access,
         private KpiQuery $kpis,
+        private TrackStats $tracks,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
     ) {
@@ -68,8 +72,37 @@ final readonly class StatsController
     {
         $station = $this->access->view($slug);
         [$filter, $group] = $this->filter($station, $request);
-        $rows = $this->kpis->rows($filter, $group);
 
+        return $this->csvResponse($this->kpis->rows($filter, $group), $station, $filter, $group);
+    }
+
+    #[Route('/api/stations/{slug}/stats/tracks', name: 'api_stats_tracks', methods: ['GET'])]
+    public function tracks(string $slug, Request $request): JsonResponse
+    {
+        $station = $this->access->view($slug);
+        [$filter] = $this->filter($station, $request);
+
+        return new JsonResponse([
+            'station' => $station->slug(),
+            'from' => $filter->from->format('Y-m-d'),
+            'to' => $filter->to->modify('-1 day')->format('Y-m-d'),
+            'limit' => $this->settings->int('stats.track_rows_max'),
+            'rows' => $this->tracks->rows($filter),
+        ]);
+    }
+
+    #[Route('/api/stations/{slug}/stats/tracks.csv', name: 'api_stats_tracks_csv', methods: ['GET'])]
+    public function tracksCsv(string $slug, Request $request): Response
+    {
+        $station = $this->access->view($slug);
+        [$filter] = $this->filter($station, $request);
+
+        return $this->csvResponse($this->tracks->rows($filter), $station, $filter, 'titel');
+    }
+
+    /** @param list<array<string, string|int|float|null>> $rows */
+    private function csvResponse(array $rows, Station $station, StatsFilter $filter, string $suffix): Response
+    {
         $columns = [];
         foreach ($rows[0] ?? [] as $column => $value) {
             if (isset(self::CSV_COLUMNS[$column])) {
@@ -77,14 +110,13 @@ final readonly class StatsController
             }
         }
         if ($columns === []) {
-            $columns = array_keys(array_intersect_key(self::CSV_COLUMNS, array_flip(['sessions', 'listening_seconds'])));
+            $columns = ['sessions', 'listening_seconds'];
         }
         $lines = [implode(';', array_map(static fn (string $c): string => self::cell(self::CSV_COLUMNS[$c]), $columns))];
         foreach ($rows as $row) {
             $lines[] = implode(';', array_map(static fn (string $c): string => self::cell(self::csvValue($c, $row[$c] ?? null)), $columns));
         }
-
-        $name = \sprintf('statistik-%s-%s-%s-%s.csv', $station->slug(), $filter->from->format('Y-m-d'), $filter->to->modify('-1 day')->format('Y-m-d'), $group);
+        $name = \sprintf('statistik-%s-%s-%s-%s.csv', $station->slug(), $filter->from->format('Y-m-d'), $filter->to->modify('-1 day')->format('Y-m-d'), $suffix);
 
         return new Response("\u{FEFF}".implode("\r\n", $lines)."\r\n", 200, [
             'Content-Type' => 'text/csv; charset=utf-8',
@@ -158,8 +190,10 @@ final readonly class StatsController
             'average_duration_seconds' => number_format((int) $value / 60, 1, ',', ''),
             'average_concurrent', 'share_percent' => number_format((float) $value, $column === 'share_percent' ? 1 : 2, ',', ''),
             'weekday' => self::WEEKDAYS[(int) $value] ?? (string) $value,
+            'played_at' => (new \DateTimeImmutable((string) $value))->format('d.m.Y H:i:s'),
+            'average_listeners' => number_format((float) $value, 1, ',', ''),
             'hour' => \sprintf('%02d:00', (int) $value),
-            'country', 'region', 'city', 'channel', 'stream', 'player', 'device' => $value === '' ? 'unbekannt' : (string) $value,
+            'country', 'region', 'city', 'channel', 'stream', 'player', 'device', 'artist', 'title' => $value === '' ? 'unbekannt' : (string) $value,
             default => (string) $value,
         };
     }

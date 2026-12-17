@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stats\Application;
 
+use App\Programme\Application\ShowSchedule;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
 
@@ -18,16 +19,22 @@ use Psr\Clock\ClockInterface;
  * - Gleichzeitige Hörer im Durchschnitt: Hörsekunden geteilt durch die verstrichene Zeit des Zeitraums.
  * - Spitze: höchster Stand gleichzeitiger Hörer in einer Viertelstunde.
  * - Einzelne Hörer: Durchschnitt über die Tage, Wochen und Monate mit Hörern, die im Zeitraum beginnen.
+ * - Sendungen: Termine aus dem Sendeplan, gemessen direkt an den Sitzungen; Hörer je Termin im Durchschnitt.
  * - Player, Gerät und Stadt kommen aus den Sitzungen selbst (Aufbewahrung stats.session_retention), alles andere aus
  *   den Stundenwerten.
  */
 final readonly class KpiQuery
 {
-    public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'city'];
+    public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'city', 'show'];
     private const SESSION_GROUPS = ['player' => ['player'], 'device' => ['device'], 'city' => ['country', 'region', 'city']];
     private const HOURLY_GROUPS = ['region' => ['country', 'region'], 'channel' => ['channel'], 'stream' => ['stream_id']];
 
-    public function __construct(private Connection $db, private ClockInterface $clock)
+    public function __construct(
+        private Connection $db,
+        private ClockInterface $clock,
+        private ShowSchedule $schedule,
+        private OverlapQuery $overlap,
+    )
     {
     }
 
@@ -71,8 +78,52 @@ final readonly class KpiQuery
             'weekday' => $this->weekdays($filter),
             'region', 'channel', 'stream' => $this->hourlyBreakdown($filter, self::HOURLY_GROUPS[$group]),
             'player', 'device', 'city' => $this->sessionBreakdown($filter, self::SESSION_GROUPS[$group]),
+            'show' => $this->shows($filter),
             default => throw new \InvalidArgumentException(\sprintf('Unbekannte Gruppierung „%s“.', $group)),
         };
+    }
+
+    /**
+     * Kennzahlen je Sendung. Termine über die Grenze des Zeitraums zählen mit dem Teil, der in ihn fällt.
+     *
+     * @return list<array<string, string|int|float|null>>
+     */
+    private function shows(StatsFilter $filter): array
+    {
+        $occurrences = $this->schedule->occurrences($filter->stationId, $filter->from, $filter->to);
+        $windows = array_map(static fn ($o): array => [
+            max($o->start->getTimestamp(), $filter->from->getTimestamp()),
+            min($o->end->getTimestamp(), $filter->to->getTimestamp()),
+        ], $occurrences);
+        $measured = $this->overlap->measure($filter, $windows);
+        $shows = [];
+        foreach ($occurrences as $index => $occurrence) {
+            $show = $shows[$occurrence->showId] ?? ['show' => $occurrence->name, 'occurrences' => 0, 'sessions' => 0, 'seconds' => 0, 'listeners' => 0, 'elapsed' => 0];
+            ++$show['occurrences'];
+            $show['sessions'] += $measured[$index]['sessions'];
+            $show['seconds'] += $measured[$index]['seconds'];
+            $show['listeners'] += $measured[$index]['listeners'];
+            $show['elapsed'] += $this->elapsedSeconds((new \DateTimeImmutable())->setTimestamp($windows[$index][0]), (new \DateTimeImmutable())->setTimestamp($windows[$index][1]));
+            $shows[$occurrence->showId] = $show;
+        }
+        $total = array_sum(array_column($shows, 'seconds'));
+        $rows = [];
+        foreach ($shows as $id => $show) {
+            $rows[] = [
+                'show_id' => (string) $id,
+                'show' => $show['show'],
+                'occurrences' => $show['occurrences'],
+                'sessions' => $show['sessions'],
+                'listening_seconds' => $show['seconds'],
+                'average_duration_seconds' => $show['sessions'] > 0 ? intdiv($show['seconds'], $show['sessions']) : null,
+                'average_concurrent' => $show['elapsed'] > 0 ? round($show['seconds'] / $show['elapsed'], 2) : null,
+                'average_listeners' => round($show['listeners'] / $show['occurrences'], 1),
+                'share_percent' => $total > 0 ? round(100 * $show['seconds'] / $total, 1) : null,
+            ];
+        }
+        usort($rows, static fn (array $a, array $b): int => [$b['listening_seconds'], $a['show']] <=> [$a['listening_seconds'], $b['show']]);
+
+        return $rows;
     }
 
     /** @return list<array<string, string|int|float|null>> */

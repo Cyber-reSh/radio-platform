@@ -144,6 +144,12 @@ final class Definitions
                 'Nach jeder Lieferung rechnet der Worker die berührten Stunden sofort neu. Zusätzlich prüft er in diesem Abstand, ob noch Stunden warten. Gilt nach einem Neustart des Workers.', 10, 3600, 'Sekunden'),
             new SettingDefinition('stats.aggregate_batch_hours', 'Stunden je Verdichtungslauf', SettingDefinition::TYPE_INT, 500,
                 'So viele wartende Stunden rechnet ein Lauf der Verdichtung höchstens; der Rest folgt im nächsten Lauf.', 10, 10000, 'Stunden'),
+            new SettingDefinition('stats.track_rows_max', 'Titel je Auswertung', SettingDefinition::TYPE_INT, 500,
+                'So viele Titel zeigt die Auswertung „Hörer je Titel“ höchstens, die neuesten zuerst. Für ältere Titel den Zeitraum verkürzen.', 10, 5000, 'Titel'),
+            new SettingDefinition('programme.max_shows', 'Sendungen je Sender', SettingDefinition::TYPE_INT, 200,
+                'Ein Sender kann höchstens so viele Sendungen im Sendeplan anlegen.', 1, 2000, 'Sendungen'),
+            new SettingDefinition('programme.max_slots_per_show', 'Sendezeiten je Sendung', SettingDefinition::TYPE_INT, 50,
+                'Eine Sendung kann höchstens so viele regelmäßige Sendezeiten haben.', 1, 500, 'Sendezeiten'),
             new SettingDefinition('stats.max_query_days', 'Längster Zeitraum einer Auswertung', SettingDefinition::TYPE_INT, 400,
                 'Längere Zeiträume lehnt die Statistik mit einer Meldung ab, damit eine Abfrage den Server nicht lange belegt.', 1, 3700, 'Tage'),
         ];
