@@ -23,6 +23,14 @@ export function setUser(user: Me | null): void {
   session.loaded = true
 }
 
+/** Hat die Person nur Zugang als Werbekunde, also keinen Betrieb und keine andere Rolle? */
+export function isAdvertiserOnly(): boolean {
+  const user = session.user
+  if (!user || user.is_operator || user.memberships.length === 0) return false
+
+  return user.memberships.every((m) => m.role === 'advertiser')
+}
+
 /** Darf die angemeldete Person diesen Sender verwalten? */
 export function canManage(slug: string): boolean {
   const user = session.user

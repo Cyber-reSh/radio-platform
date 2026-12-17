@@ -1,4 +1,4 @@
-export type MembershipRole = 'station_admin' | 'station_team'
+export type MembershipRole = 'station_admin' | 'station_team' | 'advertiser'
 
 export interface Me {
   id: string

@@ -307,10 +307,18 @@ höheren Kontrast (Tinte oder Weiß).
 - Neu: Seite für Werbekunden `views/AdvertiserView.vue` und öffentliche Seite `views/SharedReportView.vue`
 - Test: `control/frontend/tests/stats.spec.ts`, `reports.spec.ts`
 
-- [ ] Schritt 1: Tests für Filter, leere Zeiträume („Für diesen Zeitraum gibt es noch keine Hördaten.“), Hinweis auf
+**Umgesetzt (Entscheidung von Claude):** Der Sendeplan ist ein Reiter des Senders (`views/station/ProgrammeTab.vue`)
+und keine eigene Seite, weil er wie Statistik und Mediadaten zu genau einem Sender gehört. Dazu kam
+`views/ReportView.vue` (`/reports/:slug/:period`), damit Team und Werbekunden eine Fassung im Browser lesen, bevor sie
+das PDF laden; Bildschirm, Freigabeseite und PDF zeigen dieselben Diagramme aus `SvgChart`. Werbekunden landen nach
+der Anmeldung auf `/reports` und sehen in der Leiste nur „Mediadaten“. Diagramme haben `role="img"`, Titel,
+Beschreibung und die Werte als aufklappbare Tabelle.
+
+- [x] Schritt 1: Tests für Filter, leere Zeiträume („Für diesen Zeitraum gibt es noch keine Hördaten.“), Hinweis auf
   neue Fassung.
-- [ ] Schritt 2: Umsetzen, hell und dunkel, Tabellen auf dem Handy zweizeilig, Diagramme mit Textalternative.
-- [ ] Schritt 3: Bilder hell, dunkel und mobil neben der Musterseite der Werkbank, Kontrastlauf ohne Befund.
+- [x] Schritt 2: Umsetzen, hell und dunkel, Tabellen auf dem Handy zweizeilig, Diagramme mit Textalternative.
+- [x] Schritt 3: Bilder hell, dunkel und mobil mit Vorführdaten, Kontrastlauf über sechs Seiten hell und dunkel ohne
+  Befund, keine Seite breiter als das Handy.
 - [ ] Schritt 4: Commit, Pull Request „Statistik und Mediadaten“ (`--label minor`), Auto-fix, mergen bei grüner CI.
 
 ### Aufgabe 11: Gesamtlauf und Ausrollen

@@ -11,4 +11,7 @@ export const SETTING_GROUPS: Record<string, string> = {
   delivery: 'Adressen und Domains',
   sound: 'Klang',
   planning: 'Geplante Umstellungen',
+  stats: 'Statistik',
+  programme: 'Sendeplan',
+  reports: 'Mediadaten und Freigaben',
 }
