@@ -208,11 +208,21 @@ weil sich Spitzen nicht über Stunden und Merkmale addieren lassen. Der Worker l
   Monat), Spitze und Durchschnitt gleichzeitiger Hörer je Viertelstunde, Verteilung nach Stunde und Wochentag,
   Vergleich mit Vorzeitraum und Vorjahr.
 
-- [ ] Schritt 1: Tests mit erfundenen Sitzungen und von Hand gerechneten Werten (eine Tabelle im Test), auch über
+**Umgesetzt (Entscheidung von Claude):** Die Sitzungsbildung trägt berührte Stunden in `stats_dirty_hours` ein
+(sortiert in einer Anweisung, damit zwei Worker nicht übers Kreuz warten). Die Verdichtung nimmt sie mit
+`FOR UPDATE SKIP LOCKED` und rechnet jede Stunde vollständig neu; sie läuft nach jeder Lieferung
+(`AggregateStatsMessage`) und im Abstand `stats.aggregate_interval_seconds`, höchstens `stats.aggregate_batch_hours`
+Stunden je Lauf. Sekundengenau: Beginn auf die Sekunde abgerundet, Ende = Beginn + Dauer, damit die Summe über alle
+Stunden genau die Hördauer ergibt. Eine Sitzung zählt als Sitzung in der Stunde ihres Beginns und beim Stream, mit dem
+sie begann. Durchschnitt gleichzeitiger Hörer = Hörsekunden geteilt durch verstrichene Zeit. Player, Gerät und Stadt
+kommen aus den Sitzungen; einzelne Hörer mit Filter ebenfalls (live), ohne Filter aus `stats_uniques`. Längster
+Zeitraum `stats.max_query_days` (400 Tage). `group=show` folgt mit Aufgabe 7.
+
+- [x] Schritt 1: Tests mit erfundenen Sitzungen und von Hand gerechneten Werten (Tabelle in `StatsFixtures`), auch über
   Mitternacht und Monatsgrenze.
-- [ ] Schritt 2: Test `testTeamSeesOwnStationOnly`, `testCsvUsesSemicolonAndGermanDecimal`.
-- [ ] Schritt 3: Umsetzen.
-- [ ] Schritt 4: Commit.
+- [x] Schritt 2: Test `testTeamSeesOwnStationOnly`, `testCsvUsesSemicolonAndGermanDecimal`.
+- [x] Schritt 3: Umsetzen.
+- [x] Schritt 4: Commit.
 
 ### Aufgabe 7: Sendeplan und Titel
 

@@ -140,6 +140,12 @@ final class Definitions
                 'Kürzere Sitzungen stehen in der Statistik, zählen aber nicht in den Mediadaten.', 0, 3600, 'Sekunden'),
             new SettingDefinition('stats.partitions_ahead_months', 'Sitzungsablage im Voraus', SettingDefinition::TYPE_INT, 2,
                 'Für so viele kommende Monate legt die Plattform die Ablage der Hörsitzungen im Voraus an.', 1, 24, 'Monate'),
+            new SettingDefinition('stats.aggregate_interval_seconds', 'Abstand der Verdichtung', SettingDefinition::TYPE_INT, 60,
+                'Nach jeder Lieferung rechnet der Worker die berührten Stunden sofort neu. Zusätzlich prüft er in diesem Abstand, ob noch Stunden warten. Gilt nach einem Neustart des Workers.', 10, 3600, 'Sekunden'),
+            new SettingDefinition('stats.aggregate_batch_hours', 'Stunden je Verdichtungslauf', SettingDefinition::TYPE_INT, 500,
+                'So viele wartende Stunden rechnet ein Lauf der Verdichtung höchstens; der Rest folgt im nächsten Lauf.', 10, 10000, 'Stunden'),
+            new SettingDefinition('stats.max_query_days', 'Längster Zeitraum einer Auswertung', SettingDefinition::TYPE_INT, 400,
+                'Längere Zeiträume lehnt die Statistik mit einer Meldung ab, damit eine Abfrage den Server nicht lange belegt.', 1, 3700, 'Tage'),
         ];
 
         $byKey = [];

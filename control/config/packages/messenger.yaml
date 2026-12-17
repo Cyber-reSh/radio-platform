@@ -12,6 +12,7 @@ framework:
         routing:
             App\Alerts\Infrastructure\CheckSourceDownMessage: async
             App\Stats\Infrastructure\ProcessIngestBatchMessage: async
+            App\Stats\Infrastructure\AggregateStatsMessage: async
 
 when@test:
     framework:
