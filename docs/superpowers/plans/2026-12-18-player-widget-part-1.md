@@ -31,15 +31,15 @@ Rust (Verteiler), Traefik 3.6.
 ## Prüfschwerpunkte
 
 1. Sender ohne Titeldaten (nur Jingles, Titel leer oder „Sendername - Live“): Player zeigt Sendername und Logo, kein
-   leeres Cover, kein „undefined“. Test in Aufgabe 2 und 5.
+   leeres Cover, kein „undefined“. Test in Aufgabe 2 und 6.
 2. Stream fällt aus oder Browser kann AAC nicht: Player wechselt auf den Ersatz (MP3) und zeigt nach der eingestellten
-   Zahl Fehlversuche einen verständlichen Hinweis statt endlos zu drehen. Test in Aufgabe 5.
+   Zahl Fehlversuche einen verständlichen Hinweis statt endlos zu drehen. Test in Aufgabe 6.
 3. Browser liefert keine Tondaten (AnalyserNode liest nur Nullen bei laufendem Ton): Umschalten auf Pegel vom Server
-   nach der eingestellten Wartezeit. Test in Aufgabe 5.
+   nach der eingestellten Wartezeit. Test in Aufgabe 6.
 4. Gelöschter oder abgeschalteter Player, falsche ID, fremder Out-Host: `/player/<id>.json` antwortet 404 mit
-   deutscher Meldung; das Script zeigt dann einen Link „Radio hören“ auf die Hörer-Adresse. Test in Aufgabe 3 und 5.
+   deutscher Meldung; das Script zeigt dann einen Link „Radio hören“ auf die Hörer-Adresse. Test in Aufgabe 3 und 6.
 5. Eigene Farben mit zu wenig Kontrast: Baukasten warnt mit Wert und Mindestwert, speichern bleibt möglich,
-   der Player setzt die Schrift automatisch auf Hell oder Dunkel. Test in Aufgabe 5 und 6.
+   der Player setzt die Schrift automatisch auf Hell oder Dunkel. Test in Aufgabe 6 und 7.
 
 ---
 
@@ -166,7 +166,59 @@ Rust (Verteiler), Traefik 3.6.
 - [ ] **Schritt 4:** PHP-Tests, phpstan, `traefik.test.sh` grün.
 - [ ] **Schritt 5:** Commit „Öffentliche Player-Pfade auf der Hörer-Adresse“.
 
-### Aufgabe 4: Verteiler sendet CORS-Kopfzeilen
+### Aufgabe 4: Eigene Domains mit TLS nach Wahl
+
+Heute: Ein Sender trägt eigene Hosts ein (`CustomHost`), `DnsCheck` prüft CNAME auf `PLATFORM_HOST` oder die Adressen,
+`TraefikConfig` legt für geprüfte Hosts Router an, TLS über den Resolver `custom-domains` (HTTP-01). Neu: TLS-Weg
+je Host wählbar, Prüfung der DNS-Einträge für den gewählten Weg, Player-Pfade auch auf eigenen Hosts.
+
+**Dateien:**
+- Ändern: `control/src/Delivery/Domain/CustomHost.php`, `control/src/Delivery/Application/DnsCheck.php`,
+  `control/src/Delivery/Application/TraefikConfig.php`, `control/src/Delivery/Presentation/HostController.php`,
+  `control/src/Delivery/Infrastructure/RecheckDnsHandler.php`, `control/src/Shared/Application/PlatformConfig.php`,
+  `deploy/origin/compose.yaml`, `deploy/origin/.env.example`, `deploy/origin/README.md`, Oberfläche der eigenen Domains
+  (`control/frontend/src/views/station/*Hosts*.vue`)
+- Neu: `control/migrations/Version20261219000003.php`
+- Test: `control/tests/Delivery/DnsCheckTest.php`, `control/tests/Delivery/TraefikConfigTest.php`,
+  `control/tests/Delivery/HostControllerTest.php`, `deploy/origin/tests/deploy.test.sh`
+
+**Schnittstellen:**
+- `CustomHost` bekommt `tlsMethod` http|dns-alias (Vorgabe http) und `tlsCheckOk ?bool`, `tlsCheckMessage ?string`.
+- Einstellungen fürs Ausrollen: `ACME_ALIAS_DOMAIN` (Zone der Plattform für Alias-Einträge, etwa `acme.<PLATFORM_DOMAIN>`;
+  leer = Weg „dns-alias“ aus, mit Hinweis in der Oberfläche); der Resolver `custom-domains-dns` nutzt
+  `ACME_DNS_PROVIDER`. Lego folgt dem CNAME von `_acme-challenge` von selbst und legt den TXT-Eintrag in der Zone der
+  Plattform an; der Sender braucht dafür keinen Zugang zu seinem DNS bei uns.
+- `PlatformConfig::acmeAliasTargetFor(string $host): string` = `<host mit Punkten als Bindestrichen>.<ACME_ALIAS_DOMAIN>`.
+- `DnsCheck::checkTls(CustomHost): DnsCheckResult`:
+  - http: Host zeigt auf die Plattform (bestehende Prüfung). Meldung bei Erfolg „Zertifikat kommt über HTTP. Port 80
+    muss dafür von außen erreichbar sein.“
+  - dns-alias: `_acme-challenge.<host>` ist CNAME auf `acmeAliasTargetFor(host)`. Fehlt er: „Für das Zertifikat fehlt
+    der Eintrag _acme-challenge.<host> als CNAME auf <ziel>. Lege ihn beim Anbieter der Domain an und prüfe dann erneut.“
+    Zeigt er woanders hin: Ist- und Sollwert in der Meldung.
+- `TraefikConfig::build()`: Router nur für Hosts mit `dnsOk` und `tlsCheckOk`; `tls.certResolver` = `custom-domains`
+  (http) oder `custom-domains-dns` (dns-alias); je Host zusätzlich die Player-Router (Pfade aus Aufgabe 3) mit
+  `priority: 100` auf control. Ohne Router liefert der Aufbau `{}` (behebt Issue 41 im berührten Code).
+- API: `PATCH /api/stations/{slug}/hosts/{id}` nimmt `tls_method`; Antwort und `POST …/recheck` liefern beide
+  Prüfungen mit Meldung; die Oberfläche zeigt die nötigen DNS-Einträge zum Kopieren (Host, Typ, Ziel).
+- Einbettungscode (Aufgabe 7): Hat der Sender einen geprüften eigenen Host, ist er im Baukasten als Adresse wählbar.
+- `deploy.sh render`: `ACME_ALIAS_DOMAIN` muss, wenn gesetzt, ein gültiger Name und Teil einer Zone sein, die
+  `ACME_DNS_PROVIDER` verwaltet (Prüfung: Endung auf `PLATFORM_DOMAIN` oder ausdrücklich `ACME_ALIAS_DOMAIN_EXTERNAL=1`).
+
+- [ ] **Schritt 1: Failing Tests**
+  - `testDnsAliasNeedsChallengeCname`: ohne CNAME → nicht ok mit Ziel `radio-kunde-de.acme.radio.localhost` in der
+    Meldung; falscher CNAME → Ist und Soll in der Meldung; richtiger → ok.
+  - `testDnsAliasOffWithoutSetting`: `ACME_ALIAS_DOMAIN` leer → PATCH `tls_method=dns-alias` 422 `tls_method_off`.
+  - `testRouterUsesResolverOfMethod`: http-Host → `custom-domains`, dns-alias-Host → `custom-domains-dns`, Host mit
+    `tlsCheckOk=false` → kein Router.
+  - `testPlayerRoutersOnCustomHost`: geprüfter Host bekommt Router auf control für `/player.js` usw.
+  - `testEmptyConfigIsEmptyObject`: ohne Hosts liefert `build()` `{}`.
+  - `deploy.test.sh`: `ACME_ALIAS_DOMAIN=acme.radio.test` ok, `ACME_ALIAS_DOMAIN=foo` abgelehnt mit Meldung.
+- [ ] **Schritt 2:** rot.
+- [ ] **Schritt 3:** Umsetzen; `compose.yaml` bekommt den zweiten Resolver `custom-domains-dns`.
+- [ ] **Schritt 4:** PHP-Tests, phpstan, Frontend-Tests, `deploy.test.sh`, `traefik.test.sh` grün.
+- [ ] **Schritt 5:** Commit „Eigene Domains: TLS über HTTP oder DNS-Alias, mit Prüfung“.
+
+### Aufgabe 5: Verteiler sendet CORS-Kopfzeilen
 
 **Dateien:** Ändern `services/balancer/src/http.rs`; Test `services/balancer/tests/http.rs`
 
@@ -182,7 +234,7 @@ Rust (Verteiler), Traefik 3.6.
 - [ ] **Schritt 4:** `cargo test`, `cargo fmt --check`, `cargo clippy -D warnings` grün.
 - [ ] **Schritt 5:** Commit „Verteiler: CORS für den Player“.
 
-### Aufgabe 5: Der Player (Web Component)
+### Aufgabe 6: Der Player (Web Component)
 
 **Dateien:**
 - Neu: `control/frontend/src/player/element.ts` (Custom Element `radio-player`, Shadow DOM),
@@ -228,7 +280,7 @@ Rust (Verteiler), Traefik 3.6.
 - [ ] **Schritt 4:** `npm test`, `vue-tsc -b`, `npm run build`, `npm run size:player` (≤ 30 KB gzip) grün.
 - [ ] **Schritt 5:** Commit „Player als Web Component“.
 
-### Aufgabe 6: Baukasten in der Oberfläche
+### Aufgabe 7: Baukasten in der Oberfläche
 
 **Dateien:**
 - Neu: `control/frontend/src/views/station/PlayersTab.vue`, `control/frontend/src/components/PlayerEmbedCode.vue`
@@ -236,7 +288,7 @@ Rust (Verteiler), Traefik 3.6.
 - Test: `control/frontend/tests/players.spec.ts`
 
 **Schnittstellen:**
-- Konsumiert: API aus Aufgabe 1; `<radio-player>` aus Aufgabe 5 (Import von `@/player/element`, Eigenschaft `config`).
+- Konsumiert: API aus Aufgabe 1; `<radio-player>` aus Aufgabe 6 (Import von `@/player/element`, Eigenschaft `config`).
 - Reiter „Player“: Liste der Player (Name, `src`, Form, Zustand als Icon), „Player anlegen“, Formular in Gruppen
   Aussehen (Stil, Form, Ecke, Abstand, Hell/Dunkel, Farben, Logo, Cover, Pegelanzeige) – Inhalt (Stream, Ersatz,
   Verlauf und Länge, Hörerzahl, Knopftext, Startlautstärke) – Statistik (`src`).
@@ -254,7 +306,7 @@ Rust (Verteiler), Traefik 3.6.
 - [ ] **Schritt 2:** rot. **Schritt 3:** Umsetzen. **Schritt 4:** `npm test`, `vue-tsc -b` grün.
 - [ ] **Schritt 5:** Commit „Baukasten für Player“.
 
-### Aufgabe 7: Gesamtlauf, Bilder, Doku
+### Aufgabe 8: Gesamtlauf, Bilder, Doku
 
 **Dateien:** `tests/e2e/streams.sh`, `deploy/test/compose.yaml`, `README.md`, `deploy/origin/README.md`
 
