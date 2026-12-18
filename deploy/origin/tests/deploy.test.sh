@@ -228,6 +228,19 @@ printf '%s\n' FRONT_PROXY_NETWORK= LEGACY_LISTENER_PORTS= 'SERVICE_MEMORY_LIMITS
 out="$(run render 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "nennt encoder zweimal"
 report $? "doppelter dienst bricht ab" "$out"
+# Jeder Dienst bekommt seine Grenze genau einmal, auch worker und migrate.
+echo 'SERVICE_MEMORY_LIMITS=traefik=1g,postgres=1g,control=1g,worker=1g,icecast=1g,encoder=1g,balancer=1g,logrotate=1g,vector=1g,migrate=1g' >> "$WORK/.env"
+run render > /dev/null 2>&1
+dupes="$(grep -E '^  [a-z]+:$' "$WORK/ports.yaml" | sort | uniq -d)"
+[ -z "$dupes" ] && [ "$(grep -c 'mem_limit: 1g' "$WORK/ports.yaml")" = 10 ]
+report $? "alle dienste mit grenze stehen je einmal in der datei" "doppelt: $dupes $(cat "$WORK/ports.yaml")"
+# render lässt compose die Dateien prüfen; lehnt compose sie ab, bricht render mit dessen Meldung ab.
+echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
+out="$(MOCK_FAIL='config --quiet' run render 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "compose kann die Einstellungen nicht lesen"
+report $? "abgelehnte compose-dateien brechen render ab" "$out"
+grep -q 'v=0.0.0 config --quiet' "$WORK/calls.log" || grep -q 'config --quiet' "$WORK/calls.log"
+report $? "render ruft die prüfung von compose auf" "$(tail -3 "$WORK/calls.log")"
 echo 'SERVICE_MEMORY_LIMITS=datenbank=1g' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“"
 report $? "unbekannter dienst bei speichergrenzen wird erklärt" "$out"
