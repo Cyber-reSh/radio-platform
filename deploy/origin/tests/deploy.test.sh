@@ -194,6 +194,21 @@ echo 'ENCODER_PORTS_PUBLIC=ja' >> "$WORK/.env"
 out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_PORTS_PUBLIC muss 0"
 report $? "ungültiger schalter für encoder-ports wird erklärt" "$out"
 echo 'ENCODER_PORTS_PUBLIC=0' >> "$WORK/.env"
+# Zone für Zertifikate eigener Domains über DNS-Alias.
+echo 'ACME_ALIAS_DOMAIN=acme.radio.test' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?
+report $rc "ACME_ALIAS_DOMAIN unter PLATFORM_DOMAIN wird angenommen" "$out"
+echo 'ACME_ALIAS_DOMAIN=foo' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ACME_ALIAS_DOMAIN „foo“ ist kein gültiger Domainname"
+report $? "ungültige alias-zone wird erklärt" "$out"
+echo 'ACME_ALIAS_DOMAIN=acme.example.net' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "liegt nicht unter PLATFORM_DOMAIN (radio.test)"
+report $? "fremde alias-zone braucht die ausdrückliche freigabe" "$out"
+echo 'ACME_ALIAS_DOMAIN_EXTERNAL=1' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?
+report $rc "fremde alias-zone mit ACME_ALIAS_DOMAIN_EXTERNAL=1" "$out"
+echo 'ACME_ALIAS_DOMAIN=' >> "$WORK/.env"
+echo 'ACME_ALIAS_DOMAIN_EXTERNAL=0' >> "$WORK/.env"
 # 8300 ist der Shoutcast-Port des letzten Senders (8299 + 1) und deshalb belegt.
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=8040/' "$WORK/.env"
 for bad in 443 8150 8300 8040 abc; do

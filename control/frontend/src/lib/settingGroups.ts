@@ -13,5 +13,6 @@ export const SETTING_GROUPS: Record<string, string> = {
   planning: 'Geplante Umstellungen',
   stats: 'Statistik',
   programme: 'Sendeplan',
+  player: 'Player zum Einbetten',
   reports: 'Mediadaten und Freigaben',
 }

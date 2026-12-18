@@ -198,12 +198,25 @@ export interface RelayOutput {
   enabled: boolean
 }
 
+export type TlsMethod = 'http' | 'dns-alias'
+
+export interface DnsRecord {
+  name: string
+  type: string
+  value: string
+}
+
 export interface CustomHost {
   id: string
   host: string
   dns_ok: boolean | null
   dns_message: string | null
   dns_checked_at: string | null
+  tls_method: TlsMethod
+  tls_ok: boolean | null
+  tls_message: string | null
+  ready: boolean
+  records: DnsRecord[]
 }
 
 export type StatusFormat = 'shoutcast-7' | 'shoutcast-stats' | 'currentsong' | 'icecast-json' | 'played-html'
@@ -225,6 +238,7 @@ export interface HostsResponse {
   platform_host: string
   platform_ips: string[]
   status_formats: StatusFormat[]
+  tls_methods: TlsMethod[]
 }
 
 export interface MigrationItem {

@@ -24,6 +24,36 @@ final class DnsCheckTest extends TestCase
         return new DnsCheck(new FakeDnsResolver(), $platform);
     }
 
+    private function checkWithAlias(string $alias): DnsCheck
+    {
+        $platform = new PlatformConfig('radio.example', 'stream.radio.example', 'app.radio.example', 'ingest.radio.example',
+            'https://origin.radio.example', 'http://icecast:8000', 'http://encoder:9100', '8100-8299', '8040', '', 'var/fallback', '.', acmeAliasDomain: $alias);
+
+        return new DnsCheck(new FakeDnsResolver(), $platform);
+    }
+
+    public function testDnsAliasOffWithoutSetting(): void
+    {
+        $result = $this->checkWithAlias('')->checkTls('radio.kunde.de', 'dns-alias', true);
+        self::assertFalse($result->ok);
+        self::assertStringContainsString('DNS-Alias sind auf dieser Plattform aus', $result->message);
+    }
+
+    public function testDnsAliasTargetFollowsSetting(): void
+    {
+        FakeDnsResolver::cname('_acme-challenge.radio.kunde.de', 'radio-kunde-de.zertifikate.example.net');
+        self::assertTrue($this->checkWithAlias('zertifikate.example.net')->checkTls('radio.kunde.de', 'dns-alias', true)->ok);
+        self::assertFalse($this->checkWithAlias('acme.radio.example')->checkTls('radio.kunde.de', 'dns-alias', true)->ok);
+    }
+
+    public function testHttpTlsFollowsDns(): void
+    {
+        self::assertTrue($this->checkWithAlias('')->checkTls('radio.kunde.de', 'http', true)->ok);
+        $result = $this->checkWithAlias('')->checkTls('radio.kunde.de', 'http', false);
+        self::assertFalse($result->ok);
+        self::assertSame('Das Zertifikat kommt, sobald die Domain auf die Plattform zeigt.', $result->message);
+    }
+
     public function testDnsCheckAcceptsCnameToPlatform(): void
     {
         FakeDnsResolver::cname('listen.visador.example', 'stream.radio.example');

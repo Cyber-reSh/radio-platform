@@ -19,6 +19,8 @@ final readonly class InternalTraefikController
     #[IsGranted('ROLE_TRAEFIK', message: 'Nur Traefik darf die Router der eigenen Domains lesen. Prüfe das Token im HTTP-Provider gegen INTERNAL_TOKEN_TRAEFIK.')]
     public function __invoke(): JsonResponse
     {
-        return new JsonResponse($this->config->build(), 200, ['Cache-Control' => 'no-store']);
+        $config = $this->config->build();
+
+        return new JsonResponse($config === [] ? new \stdClass() : $config, 200, ['Cache-Control' => 'no-store']);
     }
 }

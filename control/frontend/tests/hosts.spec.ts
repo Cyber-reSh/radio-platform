@@ -9,8 +9,8 @@ const station = { slug: 'visador', name: 'Visador Radio' } as unknown as Station
 
 const hosts: HostsResponse = {
   hosts: [
-    { id: 'h1', host: 'listen.visador.example', dns_ok: true, dns_message: 'listen.visador.example zeigt per CNAME auf stream.radio.example.', dns_checked_at: '2026-12-16T10:00:00+01:00' },
-    { id: 'h2', host: 'radio.visador.example', dns_ok: false, dns_message: 'radio.visador.example zeigt auf 198.51.100.7. Das ist nicht die Plattform.', dns_checked_at: '2026-12-16T10:00:00+01:00' },
+    { id: 'h1', host: 'listen.visador.example', dns_ok: true, dns_message: 'listen.visador.example zeigt per CNAME auf stream.radio.example.', dns_checked_at: '2026-12-16T10:00:00+01:00', tls_method: 'http', tls_ok: true, tls_message: 'Das Zertifikat kommt über HTTP.', ready: true, records: [{ name: 'listen.visador.example', type: 'CNAME', value: 'stream.radio.example' }] },
+    { id: 'h2', host: 'radio.visador.example', dns_ok: false, dns_message: 'radio.visador.example zeigt auf 198.51.100.7. Das ist nicht die Plattform.', dns_checked_at: '2026-12-16T10:00:00+01:00', tls_method: 'http', tls_ok: false, tls_message: null, ready: false, records: [{ name: 'radio.visador.example', type: 'CNAME', value: 'stream.radio.example' }] },
   ],
   aliases: [
     { id: 'a1', host: 'listen.visador.example', port: 8040, path: '/visador.mp3', target_kind: 'stream', stream: 'mp3', status_format: null },
@@ -20,6 +20,7 @@ const hosts: HostsResponse = {
   platform_host: 'stream.radio.example',
   platform_ips: [],
   status_formats: ['shoutcast-7', 'currentsong', 'icecast-json', 'played-html'],
+  tls_methods: ['http'],
 }
 
 const migration: MigrationResponse = {
@@ -64,7 +65,7 @@ describe('Domains', () => {
   })
 
   it('meldet eine neue Domain ohne DNS als Hinweis in Gelb und mit DNS als Erfolg (#12)', async () => {
-    const pending = { id: 'h9', host: 'radio.visador.example', dns_ok: false, dns_message: 'Für radio.visador.example gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf stream.radio.example an.', dns_checked_at: null }
+    const pending = { id: 'h9', host: 'radio.visador.example', dns_ok: false, dns_message: 'Für radio.visador.example gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf stream.radio.example an.', dns_checked_at: null, tls_method: 'http', tls_ok: false, tls_message: null, ready: false, records: [] }
     respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': pending })
     const wrapper = mount(HostsTab, { props: { station, manage: true } })
     await flushPromises()
@@ -76,7 +77,7 @@ describe('Domains', () => {
     expect(message.text()).toContain('wartet auf DNS')
     expect(message.text()).toContain('CNAME auf stream.radio.example')
 
-    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': { ...pending, dns_ok: true } })
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams, 'POST /api/stations/visador/hosts': { ...pending, dns_ok: true, tls_ok: true, ready: true } })
     await wrapper.get('#host-name').setValue('radio.visador.example')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -99,6 +100,44 @@ describe('Domains', () => {
     const post = calls.find((c) => c.method === 'POST')
     expect(post?.body).toEqual({ host: null, port: 8040, path: '/;', target_kind: 'stream', stream: 'mp3', status_format: null })
     expect(wrapper.text()).toContain('Die bisherige Adresse *:8040/ führt jetzt zu: Stream MP3 128.')
+  })
+
+  it('zeigt fehlende Einträge und wechselt den Weg zum Zertifikat', async () => {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    const waiting = {
+      ...hosts.hosts[0], id: 'h3', host: 'radio.kunde.de', tls_method: 'dns-alias', tls_ok: false, ready: false,
+      tls_message: 'Für das Zertifikat fehlt der Eintrag _acme-challenge.radio.kunde.de als CNAME auf radio-kunde-de.acme.radio.example.',
+      records: [
+        { name: 'radio.kunde.de', type: 'CNAME', value: 'stream.radio.example' },
+        { name: '_acme-challenge.radio.kunde.de', type: 'CNAME', value: 'radio-kunde-de.acme.radio.example' },
+      ],
+    }
+    respond({
+      '/api/stations/visador/hosts': { ...hosts, hosts: [hosts.hosts[0], waiting], tls_methods: ['http', 'dns-alias'] },
+      '/api/stations/visador/streams': streams,
+      'PATCH /api/stations/visador/hosts/h3': { ...waiting, tls_method: 'http', tls_ok: true, ready: true, tls_message: 'Das Zertifikat kommt über HTTP.' },
+    }, calls)
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    const records = wrapper.get('[data-testid="records-h3"]').text()
+    expect(records).toContain('_acme-challenge.radio.kunde.de')
+    expect(records).toContain('radio-kunde-de.acme.radio.example')
+    expect(wrapper.find('[data-testid="records-h1"]').exists()).toBe(false)
+    expect(wrapper.get('.rp-status--warn').attributes('title')).toBe('Wartet auf den Eintrag für das Zertifikat')
+    expect(wrapper.find('#host-tls').exists()).toBe(true)
+
+    await wrapper.get('#tls-h3').setValue('http')
+    await flushPromises()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ tls_method: 'http' })
+    expect(wrapper.find('[data-testid="records-h3"]').exists()).toBe(false)
+  })
+
+  it('bietet ohne Alias-Zone nur HTTP an', async () => {
+    respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(wrapper.find('#host-tls').exists()).toBe(false)
+    expect(wrapper.find('#tls-h1').exists()).toBe(false)
   })
 
   it('zeigt dem Team keine Formulare', async () => {

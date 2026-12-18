@@ -23,6 +23,9 @@ final readonly class PlatformConfig
     public string $ingestLegacyDomain;
     /** Port der Zuspielung ohne TLS; null, wenn INGEST_LEGACY_PORT 0 ist (abgeschaltet). */
     public ?int $ingestLegacyPort;
+    /** Zone der Plattform für Zertifikate eigener Domains über DNS-Alias; null = dieser Weg ist aus. */
+    public ?string $acmeAliasDomain;
+
     /** Domain der Hörer-Adressen je Sender: `<kürzel>.<outDomain>`. */
     public string $outDomain;
     /** Ports der Sendeprogramme direkt am Server offen (nötig für Shoutcast-v1-Sendeprogramme). */
@@ -49,6 +52,7 @@ final readonly class PlatformConfig
         string $outDomain = '',
         string $ingestLegacyPort = '8000',
         string $encoderPortsPublic = '0',
+        string $acmeAliasDomain = '',
     ) {
         if (!preg_match('/^\s*(\d{2,5})\s*-\s*(\d{2,5})\s*$/', $encoderPortRange, $m) || (int) $m[1] > (int) $m[2] || (int) $m[2] > 65534) {
             throw new \InvalidArgumentException(sprintf('ENCODER_PORT_RANGE „%s“ ist ungültig. Erwartet wird ein Bereich wie 8100-8299 mit Ports bis 65534.', $encoderPortRange));
@@ -104,6 +108,12 @@ final readonly class PlatformConfig
         }
         $this->encoderPortsPublic = \in_array($public, ['1', 'true'], true);
 
+        $alias = strtolower(rtrim(trim($acmeAliasDomain), '.'));
+        if ($alias !== '' && preg_match(self::DOMAIN_PATTERN, $alias) !== 1) {
+            throw new \InvalidArgumentException(sprintf('ACME_ALIAS_DOMAIN „%s“ ist kein gültiger Domainname. Erwartet wird etwa acme.%s; leer lassen schaltet Zertifikate über DNS-Alias für eigene Domains ab.', $acmeAliasDomain, $platformDomain));
+        }
+        $this->acmeAliasDomain = $alias === '' ? null : $alias;
+
         $this->fallbackDir = str_starts_with($fallbackDir, '/') || preg_match('~^[A-Za-z]:[\\\\/]~', $fallbackDir) ? $fallbackDir : $projectDir.'/'.$fallbackDir;
     }
 
@@ -136,6 +146,16 @@ final readonly class PlatformConfig
     }
 
     /** Stream unter der Hörer-Adresse des Senders, etwa https://wismar.out.example.org/mp3. */
+    /** Ziel des CNAME von `_acme-challenge.<host>` beim Weg „DNS-Alias“: Punkte des Hosts werden Bindestriche. */
+    public function acmeAliasTargetFor(string $host): ?string
+    {
+        if ($this->acmeAliasDomain === null) {
+            return null;
+        }
+
+        return str_replace('.', '-', mb_strtolower(rtrim($host, '.'))).'.'.$this->acmeAliasDomain;
+    }
+
     /** Kürzel des Senders zur Hörer-Adresse `<kürzel>.<outDomain>`, sonst null. */
     public function stationSlugFromOutHost(string $host): ?string
     {

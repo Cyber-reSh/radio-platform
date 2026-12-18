@@ -206,7 +206,7 @@ printf '%s' "$out" | grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' 
 report $? "shoutcast-statusseite stats" "$out"
 
 out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
-[ "$out" = '{"http":{"routers":{}}}' ]
+[ "$out" = '{}' ]
 report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
 
 # Hörerstatistik: drei Hörer mit eigenem Player und Verbreitungsweg über Traefik, einer bricht früh ab. Traefik schreibt

@@ -1,4 +1,4 @@
-import type { CustomHost, HostAlias, State, StatusFormat } from '@/types'
+import type { CustomHost, HostAlias, State, StatusFormat, TlsMethod } from '@/types'
 
 export const statusFormatLabels: Record<StatusFormat, string> = {
   'shoutcast-7': 'Shoutcast-Status (7.html)',
@@ -11,12 +11,18 @@ export const statusFormatLabels: Record<StatusFormat, string> = {
 /** Ein fehlender DNS-Eintrag ist der Normalfall nach dem Eintragen: Die Domain wartet, bis der Anbieter den CNAME setzt. */
 export function dnsState(host: CustomHost): State {
   if (host.dns_ok === null) return 'off'
-  return host.dns_ok ? 'ok' : 'warn'
+  return host.ready ? 'ok' : 'warn'
 }
 
 export function dnsLabel(host: CustomHost): string {
   if (host.dns_ok === null) return 'DNS noch nicht geprüft'
-  return host.dns_ok ? 'DNS zeigt auf die Plattform' : 'Wartet auf DNS'
+  if (!host.dns_ok) return 'Wartet auf DNS'
+  return host.ready ? 'DNS zeigt auf die Plattform' : 'Wartet auf den Eintrag für das Zertifikat'
+}
+
+export const tlsMethodLabels: Record<TlsMethod, string> = {
+  http: 'Über HTTP (Port 80)',
+  'dns-alias': 'Über DNS-Alias (_acme-challenge)',
 }
 
 /** Schreibweise wie in der API-Meldung: Domain, Port und Pfad, * für „jede Domain“. */

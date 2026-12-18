@@ -372,3 +372,11 @@
 .rp-stream__shoutcast { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--bc-rule-soft); }
 .rp-stream__shoutcast .rp-stream__state { font-weight: 600; }
 .rp-streams { display: grid; gap: 16px; }
+
+/* Eigene Domains: nötige DNS-Einträge und Weg zum Zertifikat */
+.rp-records { margin-top: 8px; }
+.rp-records__list { display: grid; grid-template-columns: minmax(0, max-content) 1fr; gap: 4px 12px; margin: 4px 0 0; }
+.rp-records__list dt { overflow-wrap: anywhere; }
+.rp-records__list dd { margin: 0; overflow-wrap: anywhere; }
+.rp-tls-choice { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.rp-tls-choice .bc-input { width: auto; }

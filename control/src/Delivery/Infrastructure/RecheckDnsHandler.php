@@ -37,10 +37,10 @@ final readonly class RecheckDnsHandler
 
         foreach ($hosts as $host) {
             $before = $host->dnsOk();
-            $result = $this->dns->check($host->host());
-            $host->recordDnsCheck($result->ok, $result->message, $now);
-            if ($before !== $result->ok) {
-                $this->logger->notice('DNS-Prüfung für {host}: {message}', ['host' => $host->host(), 'message' => $result->message]);
+            $beforeReady = $host->isReady();
+            $this->dns->refresh($host, $now);
+            if ($before !== $host->dnsOk() || $beforeReady !== $host->isReady()) {
+                $this->logger->notice('DNS-Prüfung für {host}: {message} {tls}', ['host' => $host->host(), 'message' => (string) ($host->toArray()['dns_message'] ?? ''), 'tls' => (string) ($host->toArray()['tls_message'] ?? '')]);
             }
         }
         $this->em->flush();

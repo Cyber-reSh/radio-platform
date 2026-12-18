@@ -40,6 +40,9 @@ x-control-env: &control-env
   PLATFORM_PUBLIC_IPS: ${PLATFORM_PUBLIC_IPS:-}
   TRAEFIK_BALANCER_SERVICE: balancer@file
   TRAEFIK_CERT_RESOLVER: custom-domains
+  TRAEFIK_CERT_RESOLVER_DNS: custom-domains-dns
+  TRAEFIK_CONTROL_SERVICE: control@file
+  ACME_ALIAS_DOMAIN: ${ACME_ALIAS_DOMAIN:-}
   TRAEFIK_HTTP_ENTRYPOINTS: web
   TRAEFIK_HTTPS_ENTRYPOINTS: websecure
   WORKER_TIME_LIMIT: ${WORKER_TIME_LIMIT:-3600}
@@ -94,6 +97,13 @@ services:
       - --certificatesresolvers.custom-domains.acme.storage=/acme/custom-domains.json
       - --certificatesresolvers.custom-domains.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
       - --certificatesresolvers.custom-domains.acme.httpchallenge.entrypoint=web
+      # Eigene Domains über DNS-Alias: Der Sender legt _acme-challenge.<host> als CNAME in ACME_ALIAS_DOMAIN an,
+      # Traefik folgt dem CNAME und schreibt den TXT-Eintrag mit dem Zugang aus traefik.env in die Zone der Plattform.
+      - --certificatesresolvers.custom-domains-dns.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.custom-domains-dns.acme.storage=/acme/custom-domains-dns.json
+      - --certificatesresolvers.custom-domains-dns.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --certificatesresolvers.custom-domains-dns.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}
+      - --certificatesresolvers.custom-domains-dns.acme.dnschallenge.resolvers=${ACME_DNS_RESOLVERS:-1.1.1.1:53,9.9.9.9:53}
       - --ping=true
       - --log.level=${TRAEFIK_LOG_LEVEL:-INFO}
       # Zugriffsprotokoll als Rohquelle der Statistik: nur Hörer-Router (die Oberfläche schaltet es je Router ab),

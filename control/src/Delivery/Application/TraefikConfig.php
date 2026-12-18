@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Delivery\Application;
 
 use App\Delivery\Domain\CustomHost;
+use App\Player\Application\PlayerRoutes;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Router für Traefik (HTTP-Provider): je eigener Domain ein Router für HTTP und einer für HTTPS mit Zertifikat über
- * HTTP-01. Nur Domains mit bestandener DNS-Prüfung kommen hinein, sonst scheitert die Zertifikatsanfrage und zählt
+ * HTTP-01 oder DNS-Alias, dazu die Player-Pfade auf control. Nur Domains mit bestandener DNS-Prüfung kommen hinein, sonst scheitert die Zertifikatsanfrage und zählt
  * gegen die Grenzen von Let's Encrypt.
  */
 final readonly class TraefikConfig
@@ -27,8 +28,10 @@ final readonly class TraefikConfig
         private string $certResolver,
         string $httpEntryPoints,
         string $httpsEntryPoints,
+        private string $dnsCertResolver = 'custom-domains-dns',
+        private string $controlService = 'control@file',
     ) {
-        foreach (['TRAEFIK_BALANCER_SERVICE' => $balancerService, 'TRAEFIK_CERT_RESOLVER' => $certResolver] as $name => $value) {
+        foreach (['TRAEFIK_BALANCER_SERVICE' => $balancerService, 'TRAEFIK_CERT_RESOLVER' => $certResolver, 'TRAEFIK_CERT_RESOLVER_DNS' => $dnsCertResolver, 'TRAEFIK_CONTROL_SERVICE' => $controlService] as $name => $value) {
             if (preg_match(self::NAME_PATTERN, $value) !== 1) {
                 throw new \InvalidArgumentException(\sprintf('%s „%s“ ist ungültig. Erlaubt sind Buchstaben, Ziffern, @, Punkt, Unterstrich und Bindestrich, etwa balancer@docker.', $name, $value));
             }
@@ -41,7 +44,7 @@ final readonly class TraefikConfig
     public function build(): array
     {
         /** @var list<CustomHost> $hosts */
-        $hosts = $this->em->getRepository(CustomHost::class)->findBy(['dnsOk' => true], ['host' => 'ASC']);
+        $hosts = $this->em->getRepository(CustomHost::class)->findBy(['dnsOk' => true, 'tlsOk' => true], ['host' => 'ASC']);
         $routers = [];
         foreach ($hosts as $host) {
             if (!$host->station()->isEnabled()) {
@@ -49,11 +52,18 @@ final readonly class TraefikConfig
             }
             $name = 'custom-'.preg_replace('~[^a-z0-9]+~', '-', $host->host());
             $rule = \sprintf('Host(`%s`)', $host->host());
+            $tls = ['certResolver' => $host->tlsMethod() === CustomHost::TLS_DNS_ALIAS ? $this->dnsCertResolver : $this->certResolver];
             $routers[$name.'-http'] = ['rule' => $rule, 'entryPoints' => $this->httpEntryPoints, 'service' => $this->balancerService];
-            $routers[$name.'-https'] = ['rule' => $rule, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->balancerService, 'tls' => ['certResolver' => $this->certResolver]];
+            $routers[$name.'-https'] = ['rule' => $rule, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->balancerService, 'tls' => $tls];
+            // Player-Pfade gehen an control und stehen nicht im Zugriffsprotokoll der Statistik.
+            $playerRule = $rule.' && '.PlayerRoutes::TRAEFIK_PATHS;
+            $quiet = ['accessLogs' => false];
+            $routers[$name.'-player-http'] = ['rule' => $playerRule, 'priority' => 100, 'entryPoints' => $this->httpEntryPoints, 'service' => $this->controlService, 'observability' => $quiet];
+            $routers[$name.'-player-https'] = ['rule' => $playerRule, 'priority' => 100, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->controlService, 'tls' => $tls, 'observability' => $quiet];
         }
 
-        return ['http' => ['routers' => $routers === [] ? new \stdClass() : $routers]];
+        // Ohne Router eine leere Konfiguration: Traefik lehnt einen leeren Block „routers“ ab.
+        return $routers === [] ? [] : ['http' => ['routers' => $routers]];
     }
 
     /** @return list<string> */

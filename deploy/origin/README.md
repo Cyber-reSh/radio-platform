@@ -102,7 +102,15 @@ Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOS
   nimmt die Ports an und reicht sie an denselben Port des Verteilers weiter, damit auch diese Hörer im
   Zugriffsprotokoll stehen. Ein Port im Bereich der Sendeprogramme oder 80, 443, 8080 wird mit Meldung abgelehnt.
 - Eigene Domains der Sender (etwa `listen.sender.de`) legt der Sender in der Oberfläche an. Traefik bekommt sie erst,
-  wenn die DNS-Prüfung bestanden ist, und holt dann ein Zertifikat per HTTP-01.
+  wenn die DNS-Prüfung bestanden ist. Das Zertifikat kommt auf einem von zwei Wegen, den der Sender je Domain wählt:
+  - **HTTP (Vorgabe):** Let's Encrypt prüft über Port 80 (HTTP-01). Dafür muss Port 80 der Plattform von außen
+    erreichbar sein; hinter einem vorgelagerten Proxy muss dieser `/.well-known/acme-challenge/` durchreichen.
+  - **DNS-Alias:** Der Sender legt zusätzlich `_acme-challenge.<domain>` als CNAME auf
+    `<domain-mit-bindestrichen>.ACME_ALIAS_DOMAIN` an. Traefik folgt dem CNAME und schreibt den TXT-Eintrag mit dem
+    Zugang aus `traefik.env` in die Zone der Plattform (Resolver `custom-domains-dns`). Port 80 ist dann unnötig, und
+    der Sender gibt keinen Zugang zu seinem DNS heraus. Ohne `ACME_ALIAS_DOMAIN` ist dieser Weg aus.
+  Die Plattform prüft beide Einträge regelmäßig und legt Router erst an, wenn der Eintrag für den gewählten Weg stimmt.
+  Auf eigenen Domains laufen auch die Player-Pfade (`/player.js`, `/player/…`, `/now-playing…`) zu control.
 
 ## Zugriffsprotokoll für die Statistik
 

@@ -80,6 +80,7 @@ services:
             $outDomain: '%env(OUT_DOMAIN)%'
             $ingestLegacyPort: '%env(INGEST_LEGACY_PORT)%'
             $encoderPortsPublic: '%env(ENCODER_PORTS_PUBLIC)%'
+            $acmeAliasDomain: '%env(ACME_ALIAS_DOMAIN)%'
 
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
 
@@ -93,6 +94,8 @@ services:
         arguments:
             $balancerService: '%env(TRAEFIK_BALANCER_SERVICE)%'
             $certResolver: '%env(TRAEFIK_CERT_RESOLVER)%'
+            $dnsCertResolver: '%env(TRAEFIK_CERT_RESOLVER_DNS)%'
+            $controlService: '%env(TRAEFIK_CONTROL_SERVICE)%'
             $httpEntryPoints: '%env(TRAEFIK_HTTP_ENTRYPOINTS)%'
             $httpsEntryPoints: '%env(TRAEFIK_HTTPS_ENTRYPOINTS)%'
 

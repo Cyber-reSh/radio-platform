@@ -57,10 +57,14 @@ final class HostControllerTest extends ApiTestCase
 
         $traefik = $this->json('GET', '/api/internal/traefik', null, self::TRAEFIK);
         $this->assertStatus(200);
-        self::assertSame([
-            'custom-listen-visador-example-http' => ['rule' => 'Host(`listen.visador.example`)', 'entryPoints' => ['web'], 'service' => 'verteiler@file'],
-            'custom-listen-visador-example-https' => ['rule' => 'Host(`listen.visador.example`)', 'entryPoints' => ['websecure', 'websecure-alt'], 'service' => 'verteiler@file', 'tls' => ['certResolver' => 'custom-domains']],
-        ], $traefik['http']['routers']);
+        $routers = $traefik['http']['routers'];
+        self::assertSame(['rule' => 'Host(`listen.visador.example`)', 'entryPoints' => ['web'], 'service' => 'verteiler@file'], $routers['custom-listen-visador-example-http']);
+        self::assertSame(['rule' => 'Host(`listen.visador.example`)', 'entryPoints' => ['websecure', 'websecure-alt'], 'service' => 'verteiler@file', 'tls' => ['certResolver' => 'custom-domains']], $routers['custom-listen-visador-example-https']);
+        self::assertSame('control@file', $routers['custom-listen-visador-example-player-https']['service']);
+        self::assertStringStartsWith('Host(`listen.visador.example`) && (Path(`/player.js`)', $routers['custom-listen-visador-example-player-https']['rule']);
+        self::assertSame(100, $routers['custom-listen-visador-example-player-https']['priority']);
+        self::assertSame(['accessLogs' => false], $routers['custom-listen-visador-example-player-http']['observability']);
+        self::assertCount(4, $routers);
     }
 
     public function testTraefikConfigSkipsHostsWithoutDnsAndNeedsItsToken(): void
@@ -72,11 +76,59 @@ final class HostControllerTest extends ApiTestCase
         self::assertStringContainsString('zeigt auf 198.51.100.7', $host['dns_message']);
 
         $this->client->request('GET', '/api/internal/traefik', [], [], ['HTTP_AUTHORIZATION' => self::TRAEFIK['Authorization']]);
-        self::assertSame('{"http":{"routers":{}}}', $this->client->getResponse()->getContent());
+        self::assertSame('{}', $this->client->getResponse()->getContent(), 'Ohne Router eine leere Konfiguration, die Traefik annimmt');
 
         $body = $this->json('GET', '/api/internal/traefik', null, self::BALANCER);
         $this->assertStatus(403);
         self::assertStringContainsString('INTERNAL_TOKEN_TRAEFIK', $body['error']['message']);
+    }
+
+    public function testDnsAliasNeedsChallengeCnameAndUsesDnsResolver(): void
+    {
+        FakeDnsResolver::cname('radio.kunde.de', 'stream.radio.localhost');
+        $this->login($this->createUser());
+        $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'radio.kunde.de', 'tls_method' => 'dns-alias']);
+        $this->assertStatus(201);
+        self::assertTrue($host['dns_ok']);
+        self::assertFalse($host['tls_ok']);
+        self::assertFalse($host['ready']);
+        self::assertSame('Für das Zertifikat fehlt der Eintrag _acme-challenge.radio.kunde.de als CNAME auf radio-kunde-de.acme.radio.localhost. Lege ihn beim Anbieter der Domain an und prüfe dann erneut.', $host['tls_message']);
+        self::assertSame([
+            ['name' => 'radio.kunde.de', 'type' => 'CNAME', 'value' => 'stream.radio.localhost'],
+            ['name' => '_acme-challenge.radio.kunde.de', 'type' => 'CNAME', 'value' => 'radio-kunde-de.acme.radio.localhost'],
+        ], $host['records']);
+        $this->client->request('GET', '/api/internal/traefik', [], [], ['HTTP_AUTHORIZATION' => self::TRAEFIK['Authorization']]);
+        self::assertSame('{}', $this->client->getResponse()->getContent(), 'Ohne Alias-Eintrag kein Router');
+
+        FakeDnsResolver::cname('_acme-challenge.radio.kunde.de', 'falsch.example');
+        $host = $this->json('POST', '/api/stations/visador/hosts/'.$host['id'].'/check');
+        self::assertSame('_acme-challenge.radio.kunde.de zeigt auf falsch.example, nötig ist radio-kunde-de.acme.radio.localhost. Ändere den CNAME beim Anbieter der Domain und prüfe dann erneut.', $host['tls_message']);
+
+        FakeDnsResolver::cname('_acme-challenge.radio.kunde.de', 'radio-kunde-de.acme.radio.localhost');
+        $host = $this->json('POST', '/api/stations/visador/hosts/'.$host['id'].'/check');
+        self::assertTrue($host['ready']);
+        $routers = $this->json('GET', '/api/internal/traefik', null, self::TRAEFIK)['http']['routers'];
+        self::assertSame(['certResolver' => 'custom-domains-dns'], $routers['custom-radio-kunde-de-https']['tls']);
+        self::assertSame(['certResolver' => 'custom-domains-dns'], $routers['custom-radio-kunde-de-player-https']['tls']);
+    }
+
+    public function testSwitchingTlsMethodRechecks(): void
+    {
+        FakeDnsResolver::cname('radio.kunde.de', 'stream.radio.localhost');
+        $this->login($this->createUser());
+        $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'radio.kunde.de']);
+        self::assertSame('http', $host['tls_method']);
+        self::assertTrue($host['ready']);
+        self::assertCount(1, $host['records']);
+
+        $host = $this->json('PATCH', '/api/stations/visador/hosts/'.$host['id'], ['tls_method' => 'dns-alias']);
+        $this->assertStatus(200);
+        self::assertSame('dns-alias', $host['tls_method']);
+        self::assertFalse($host['ready']);
+
+        $body = $this->json('PATCH', '/api/stations/visador/hosts/'.$host['id'], ['tls_method' => 'ftp']);
+        $this->assertStatus(422);
+        self::assertStringContainsString('Weg zum Zertifikat', $body['error']['message']);
     }
 
     public function testRecheckPicksUpFixedDnsAfterInterval(): void

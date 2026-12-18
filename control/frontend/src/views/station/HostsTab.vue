@@ -9,15 +9,15 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
-import { aliasAddress, dnsLabel, dnsState, statusFormatLabels } from '@/lib/hosts'
-import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream } from '@/types'
+import { aliasAddress, dnsLabel, dnsState, statusFormatLabels, tlsMethodLabels } from '@/lib/hosts'
+import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream, TlsMethod } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const data = ref<HostsResponse | null>(null)
 const streams = ref<StationStream[]>([])
 const loadError = ref<string | null>(null)
 const message = ref<string | null>(null)
-const hostForm = ref({ host: '' })
+const hostForm = ref<{ host: string; tls_method: TlsMethod }>({ host: '', tls_method: 'http' })
 const emptyAlias = () => ({ host: '', port: '' as number | '', path: '', target_kind: 'stream' as 'stream' | 'status', stream: streams.value[0]?.template ?? '', status_format: 'shoutcast-7' })
 const aliasForm = ref(emptyAlias())
 const hostAction = useForm()
@@ -52,17 +52,23 @@ async function addHost(): Promise<void> {
   message.value = null
   const result = await hostAction.run(() => api<CustomHost>('POST', `/api/stations/${props.station.slug}/hosts`, hostForm.value))
   if (!result) return
-  messageTone.value = result.dns_ok ? 'ok' : 'warn'
-  message.value = result.dns_ok
+  messageTone.value = result.ready ? 'ok' : 'warn'
+  message.value = result.ready
     ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.`
-    : `${result.host} ist eingetragen und wartet auf DNS. ${result.dns_message ?? ''} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
-  hostForm.value = { host: '' }
+    : `${result.host} ist eingetragen und wartet auf DNS. ${result.dns_ok ? result.tls_message ?? '' : result.dns_message ?? ''} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
+  hostForm.value = { host: '', tls_method: 'http' }
   await load()
 }
 
 async function check(host: CustomHost): Promise<void> {
   message.value = null
   const result = await hostAction.run(() => api<CustomHost>('POST', `/api/stations/${props.station.slug}/hosts/${host.id}/check`))
+  if (result) Object.assign(host, result)
+}
+
+async function changeTls(host: CustomHost, method: TlsMethod): Promise<void> {
+  message.value = null
+  const result = await hostAction.run(() => api<CustomHost>('PATCH', `/api/stations/${props.station.slug}/hosts/${host.id}`, { tls_method: method }))
   if (result) Object.assign(host, result)
 }
 
@@ -129,6 +135,7 @@ onMounted(load)
         <p class="rp-hint">
           Unter einer eigenen Domain wie listen.sender.de erreichen Hörer den Sender mit HTTP und HTTPS. Lege dafür beim Anbieter der Domain einen
           CNAME auf <code class="rp-mono">{{ data.platform_host }}</code> an. Sobald die Prüfung bestanden ist, holt die Plattform das Zertifikat.
+          <template v-if="data.tls_methods.length > 1">Das Zertifikat kommt über HTTP oder, wenn Port 80 nicht erreichbar ist, über einen zweiten CNAME für _acme-challenge (DNS-Alias).</template>
         </p>
         <ErrorAlert title="Domain nicht gespeichert" :message="hostAction.error.value" />
         <table v-if="data.hosts.length" class="bc-table">
@@ -139,9 +146,24 @@ onMounted(load)
             <tr v-for="host in data.hosts" :key="host.id">
               <td>
                 <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <HostText :text="host.host" /></span>
-                <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}</span>
+                <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"> · {{ host.tls_message }}</template></span>
+                <div v-if="!host.ready && host.records.length" class="rp-records" :data-testid="`records-${host.id}`">
+                  <p class="rp-hint">Diese Einträge beim Anbieter der Domain anlegen:</p>
+                  <dl class="rp-records__list">
+                    <template v-for="record in host.records" :key="record.name">
+                      <dt class="rp-mono">{{ record.name }}</dt>
+                      <dd>{{ record.type }} <code class="rp-mono">{{ record.value }}</code></dd>
+                    </template>
+                  </dl>
+                </div>
+                <div v-if="manage && data.tls_methods.length > 1" class="rp-tls-choice">
+                  <label :for="`tls-${host.id}`">Zertifikat</label>
+                  <select :id="`tls-${host.id}`" class="bc-input" :value="host.tls_method" :disabled="hostAction.busy.value" @change="changeTls(host, ($event.target as HTMLSelectElement).value as TlsMethod)">
+                    <option v-for="method in data.tls_methods" :key="method" :value="method">{{ tlsMethodLabels[method] }}</option>
+                  </select>
+                </div>
               </td>
-              <td class="bc-hide-narrow">{{ host.dns_message ?? dnsLabel(host) }}</td>
+              <td class="bc-hide-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"><br>{{ host.tls_message }}</template></td>
               <td class="rp-row-actions">
                 <template v-if="manage">
                   <button class="bc-button bc-button--icon" type="button" :title="`DNS von ${host.host} neu prüfen`" :disabled="hostAction.busy.value" @click="check(host)">
@@ -161,6 +183,12 @@ onMounted(load)
             <label for="host-name">Neue Domain</label>
             <input id="host-name" v-model="hostForm.host" class="bc-input rp-mono" required placeholder="listen.sender.de" :aria-invalid="!!hostAction.fields.value.host" :aria-describedby="describedBy(hostAction.fields.value.host, 'host-name')" />
             <FieldError for-id="host-name" :message="hostAction.fields.value.host" />
+          </div>
+          <div v-if="data.tls_methods.length > 1">
+            <label for="host-tls">Zertifikat</label>
+            <select id="host-tls" v-model="hostForm.tls_method" class="bc-input">
+              <option v-for="method in data.tls_methods" :key="method" :value="method">{{ tlsMethodLabels[method] }}</option>
+            </select>
           </div>
           <button class="bc-button" type="submit" :disabled="hostAction.busy.value">Domain eintragen</button>
         </form>
