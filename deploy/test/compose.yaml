@@ -102,6 +102,8 @@ services:
       CONTROL_TOKEN: e2e-balancer-token
       ROUTING_REFRESH_INTERVAL: 2s
       BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
+      INGEST_GATEWAY_LISTEN: 0.0.0.0:9000
+      ENCODER_HOST: encoder
     volumes:
       - balancer-data:/data
     depends_on:
@@ -111,6 +113,9 @@ services:
     image: ${TRAEFIK_IMAGE:-traefik:v3.6}
     command:
       - --entrypoints.web.address=:80
+      # Zuspielung je Sender: TLS mit dem selbst signierten Zertifikat von Traefik, ohne TLS auf 8000.
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.ingest-legacy.address=:8000
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --ping=true
       # Zugriffsprotokoll mit denselben Einstellungen wie deploy/origin/compose.yaml.
@@ -121,6 +126,10 @@ services:
       - --accesslog.fields.headers.defaultmode=drop
       - --accesslog.fields.headers.names.User-Agent=keep
       - --accesslog.fields.headers.names.Referer=keep
+    # Namen des Senders „e2e“, wie sie sonst das DNS auf diesen Server zeigen lässt.
+    networks:
+      default:
+        aliases: [e2e.in.radio.test, e2e.in-legacy.radio.test, e2e.out.radio.test]
     volumes:
       - ./traefik.yml:/etc/traefik/dynamic.yml:ro
       - traefik-logs:/logs

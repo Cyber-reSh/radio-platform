@@ -78,7 +78,7 @@ check_stats_settings() {
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
 render() {
-  local raw ports=() listen="0.0.0.0:8080" range start end port front service
+  local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public traefik_ports=()
   check_stats_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
@@ -94,6 +94,25 @@ render() {
     fi
     ports+=("$port"); listen="$listen,0.0.0.0:$port"
   done
+  # Zuspielung ohne TLS (INGEST_LEGACY_PORT, 0 schaltet sie ab) und direkte Ports der Sendeprogramme.
+  ingest_legacy="$(setting INGEST_LEGACY_PORT 8000)"
+  [ "$ingest_legacy" = 0 ] && ingest_legacy=""
+  if [ -n "$ingest_legacy" ]; then
+    [[ "$ingest_legacy" =~ ^[0-9]+$ ]] && [ "$ingest_legacy" -ge 1 ] && [ "$ingest_legacy" -le 65535 ] \
+      || fail "INGEST_LEGACY_PORT muss ein Port von 1 bis 65535 sein, etwa 8000, ist aber „$ingest_legacy“. 0 schaltet die Zuspielung ohne TLS ab."
+    case "$ingest_legacy" in 80|443|8080) fail "INGEST_LEGACY_PORT $ingest_legacy ist schon belegt (Traefik oder Verteiler). Nimm etwa 8000." ;; esac
+    if [ "$ingest_legacy" -ge "$start" ] && [ "$ingest_legacy" -le $((end + 1)) ]; then
+      fail "INGEST_LEGACY_PORT $ingest_legacy liegt im Bereich der Sendeprogramme ($range). Ändere einen der beiden Werte."
+    fi
+    for port in "${ports[@]}"; do
+      [ "$port" = "$ingest_legacy" ] && fail "Port $port steht in LEGACY_LISTENER_PORTS und in INGEST_LEGACY_PORT. Ein Port kann nur eines von beiden sein."
+    done
+  fi
+  public="$(setting ENCODER_PORTS_PUBLIC 0)"
+  [[ "$public" =~ ^[01]$ ]] \
+    || fail "ENCODER_PORTS_PUBLIC muss 0 (Sendeprogramme nur über die Adresse der Zuspielung) oder 1 (Ports aus ENCODER_PORT_RANGE direkt offen) sein, ist aber „$public“."
+  traefik_ports=("${ports[@]}")
+  [ -n "$ingest_legacy" ] && traefik_ports+=("$ingest_legacy")
   front="$(setting FRONT_PROXY_NETWORK "")"
   if [ -n "$front" ]; then
     [[ "$front" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
@@ -103,24 +122,34 @@ render() {
   fi
   read_memory_limits
   {
-    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, FRONT_PROXY_NETWORK und SERVICE_MEMORY_LIMITS."
-    say "# Änderungen gehören in .env."
-    if [ "${#ports[@]}" -eq 0 ] && [ -z "$front" ] && [ "${#MEMORY_LIMITS[@]}" -eq 0 ]; then
+    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, INGEST_LEGACY_PORT, ENCODER_PORTS_PUBLIC, FRONT_PROXY_NETWORK"
+    say "# und SERVICE_MEMORY_LIMITS. Änderungen gehören in .env."
+    if [ "${#traefik_ports[@]}" -eq 0 ] && [ -z "$front" ] && [ "$public" = 0 ] && [ "${#MEMORY_LIMITS[@]}" -eq 0 ]; then
       say "services: {}"
     else
       say "services:"
-      if [ "${#ports[@]}" -gt 0 ] || [ -n "$front" ] || [ -n "${MEMORY_LIMITS[traefik]:-}" ]; then
+      if [ "${#traefik_ports[@]}" -gt 0 ] || [ -n "$front" ] || [ -n "${MEMORY_LIMITS[traefik]:-}" ]; then
         say "  traefik:"
         memory_limit_line traefik
         if [ -n "$front" ]; then
-          # Ein anderer Proxy hält 80 und 443 und reicht die Namen der Plattform an Traefik im gemeinsamen Netz weiter.
+          # Ein anderer Proxy hält 80 und 443 und reicht die Namen der Plattform an Traefik im gemeinsamen Netz weiter,
+          # die Zuspielung mit TLS (<kürzel>.INGEST_DOMAIN) als TCP mit Servername. Altports und INGEST_LEGACY_PORT
+          # gibt Traefik weiter selbst frei.
           say "    networks: [default, front]"
           say "    ports: !override"
-          if [ "${#ports[@]}" -eq 0 ]; then say "      []"; fi
-        elif [ "${#ports[@]}" -gt 0 ]; then
+          if [ "${#traefik_ports[@]}" -eq 0 ]; then say "      []"; fi
+        elif [ "${#traefik_ports[@]}" -gt 0 ]; then
           say "    ports:"
         fi
-        for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
+        for port in "${traefik_ports[@]}"; do say "      - \"$port:$port\""; done
+      fi
+      if [ "$public" = 1 ] || [ -n "${MEMORY_LIMITS[encoder]:-}" ]; then
+        say "  encoder:"
+        memory_limit_line encoder
+        if [ "$public" = 1 ]; then
+          say "    ports:"
+          say "      - \"$range:$range\""
+        fi
       fi
       if [ "${#ports[@]}" -gt 0 ] || [ -n "${MEMORY_LIMITS[balancer]:-}" ]; then
         say "  balancer:"
@@ -131,7 +160,7 @@ render() {
         fi
       fi
       for service in $MEMORY_LIMIT_SERVICES; do
-        case "$service" in traefik|balancer) continue ;; esac
+        case "$service" in traefik|balancer|encoder) continue ;; esac
         [ -n "${MEMORY_LIMITS[$service]:-}" ] || continue
         say "  $service:"
         memory_limit_line "$service"

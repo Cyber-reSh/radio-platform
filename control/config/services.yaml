@@ -71,6 +71,11 @@ services:
             $platformPublicIps: '%env(PLATFORM_PUBLIC_IPS)%'
             $fallbackDir: '%env(FALLBACK_DIR)%'
             $encoderPreviewPortOffset: '%env(ENCODER_PREVIEW_PORT_OFFSET)%'
+            $ingestDomain: '%env(INGEST_DOMAIN)%'
+            $ingestLegacyDomain: '%env(INGEST_LEGACY_DOMAIN)%'
+            $outDomain: '%env(OUT_DOMAIN)%'
+            $ingestLegacyPort: '%env(INGEST_LEGACY_PORT)%'
+            $encoderPortsPublic: '%env(ENCODER_PORTS_PUBLIC)%'
 
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
 

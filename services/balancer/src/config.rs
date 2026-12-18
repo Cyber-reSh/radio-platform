@@ -17,6 +17,9 @@ pub struct Config {
     pub upstream_connect_timeout: Duration,
     /// Ziel für Streams mit `proxy`; ohne Angabe gilt `origin_url` aus der Tabelle.
     pub proxy_origin_url: Option<String>,
+    /// Gateway für die Zuspielung (`INGEST_GATEWAY_LISTEN`); ohne Angabe aus.
+    pub ingest_listen: Option<SocketAddr>,
+    pub ingest: crate::ingest::IngestSettings,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
@@ -62,7 +65,39 @@ impl Config {
             "CONTROL_TOKEN fehlt. Setze dasselbe Token wie INTERNAL_TOKEN_BALANCER bei control.",
         )?;
 
+        let ingest_listen = get("INGEST_GATEWAY_LISTEN")
+            .map(|raw| {
+                raw.parse::<SocketAddr>().map_err(|_| {
+                    format!("INGEST_GATEWAY_LISTEN muss Adresse und Port sein, etwa 0.0.0.0:9000, ist aber „{raw}“. Leer lassen schaltet das Gateway ab.")
+                })
+            })
+            .transpose()?;
+        let raw_max = get("INGEST_HEADER_MAX_BYTES").unwrap_or_else(|| "16384".into());
+        let header_max_bytes = raw_max
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1024..=65536).contains(n))
+            .ok_or_else(|| {
+                format!("INGEST_HEADER_MAX_BYTES muss eine Zahl zwischen 1024 und 65536 sein, etwa 16384, ist aber „{raw_max}“.")
+            })?;
+        let encoder_host = get("ENCODER_HOST").unwrap_or_else(|| "encoder".into());
+        if !encoder_host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return Err(format!(
+                "ENCODER_HOST muss ein Hostname sein, etwa encoder, ist aber „{encoder_host}“."
+            ));
+        }
+
         Ok(Self {
+            ingest_listen,
+            ingest: crate::ingest::IngestSettings {
+                encoder_host,
+                header_max_bytes,
+                header_timeout: duration(&get, "INGEST_HEADER_TIMEOUT", "10s", 1, 60)?,
+                connect_timeout: duration(&get, "INGEST_CONNECT_TIMEOUT", "5s", 1, 60)?,
+            },
             listen,
             platform_host,
             control_url,
@@ -169,5 +204,55 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.contains("zwischen 1s und 300s"), "{err}");
+    }
+
+    #[test]
+    fn ingest_gateway_settings() {
+        let c = Config::from_lookup(lookup(&[
+            ("PLATFORM_HOST", "s"),
+            ("CONTROL_URL", "http://c"),
+            ("CONTROL_TOKEN", "t"),
+        ]))
+        .unwrap();
+        assert!(c.ingest_listen.is_none());
+        assert_eq!(c.ingest.header_max_bytes, 16384);
+        assert_eq!(c.ingest.encoder_host, "encoder");
+
+        let c = Config::from_lookup(lookup(&[
+            ("PLATFORM_HOST", "s"),
+            ("CONTROL_URL", "http://c"),
+            ("CONTROL_TOKEN", "t"),
+            ("INGEST_GATEWAY_LISTEN", "0.0.0.0:9100"),
+            ("INGEST_HEADER_MAX_BYTES", "4096"),
+            ("INGEST_HEADER_TIMEOUT", "3s"),
+            ("ENCODER_HOST", "encoder-2"),
+        ]))
+        .unwrap();
+        assert_eq!(c.ingest_listen.unwrap().port(), 9100);
+        assert_eq!(c.ingest.header_max_bytes, 4096);
+        assert_eq!(c.ingest.header_timeout, Duration::from_secs(3));
+        assert_eq!(c.ingest.encoder_host, "encoder-2");
+
+        for (name, value, expected) in [
+            (
+                "INGEST_GATEWAY_LISTEN",
+                "9000",
+                "INGEST_GATEWAY_LISTEN muss",
+            ),
+            ("INGEST_HEADER_MAX_BYTES", "100", "zwischen 1024 und 65536"),
+            ("ENCODER_HOST", "enc oder", "ENCODER_HOST muss"),
+        ] {
+            let vars: Vec<(String, String)> = vec![
+                ("PLATFORM_HOST".into(), "s".into()),
+                ("CONTROL_URL".into(), "http://c".into()),
+                ("CONTROL_TOKEN".into(), "t".into()),
+                (name.into(), value.into()),
+            ];
+            let err = Config::from_lookup(move |n| {
+                vars.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone())
+            })
+            .unwrap_err();
+            assert!(err.contains(expected), "{err}");
+        }
     }
 }

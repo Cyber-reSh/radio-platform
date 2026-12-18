@@ -1,7 +1,9 @@
 //! HTTP-Seite des Verteilers: Weiterleitung oder Durchleitung zum Stream, Wiedergabelisten, Statusseiten.
 
 use crate::refresh::{current, SharedTable};
-use crate::routing::{resolve, Mode, PlaylistFormat, RoutingTable, StreamEntry, Target};
+use crate::routing::{
+    normalize, resolve_request, Mode, PlaylistFormat, RoutingTable, StreamEntry, Target,
+};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -88,7 +90,8 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip().to_string());
 
-    match resolve(&table, &host, state.port, request.uri().path()) {
+    let raw_query = request.uri().query().unwrap_or("");
+    match resolve_request(&table, &host, state.port, request.uri().path(), raw_query) {
         None => text(StatusCode::NOT_FOUND, NOT_FOUND),
         Some(Target::Stream(entry)) => match entry.mode {
             Mode::Redirect => redirect(&table, &entry, &query),
@@ -96,8 +99,19 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
                 proxy(&state, &table, &entry, &query, request.headers(), client_ip).await
             }
         },
-        Some(Target::Playlist(entry, format)) => playlist(&table, &entry, format),
-        Some(Target::Status { station, format }) => status(&state, &station, &format, &query).await,
+        Some(Target::Playlist(entry, format)) => playlist(&table, &host, &entry, format),
+        Some(Target::Status {
+            station,
+            format,
+            stream,
+        }) => {
+            // Mit festem Stream (Shoutcast, `?sid=`) bekommt control nur diesen Stream; sonst geht die Abfrage mit.
+            let query = match stream {
+                Some(stream) => format!("?stream={stream}"),
+                None => query,
+            };
+            status(&state, &station, &format, &query).await
+        }
     }
 }
 
@@ -169,8 +183,19 @@ async fn proxy(
         .unwrap_or_else(|_| text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE))
 }
 
-fn playlist(table: &RoutingTable, entry: &StreamEntry, format: PlaylistFormat) -> Response {
-    let url = format!("https://{}{}", table.platform_host, entry.mount);
+/// Wiedergabeliste. Auf der Hörer-Adresse eines Senders (`<kürzel>.<out_domain>`) zeigt sie auf diese Adresse,
+/// sonst auf den Plattform-Host.
+fn playlist(
+    table: &RoutingTable,
+    host: &str,
+    entry: &StreamEntry,
+    format: PlaylistFormat,
+) -> Response {
+    let url = if table.out_station(host).is_some() {
+        format!("https://{}/{}", normalize(host, "/").0, entry.stream)
+    } else {
+        format!("https://{}{}", table.platform_host, entry.mount)
+    };
     let title = if entry.name.is_empty() {
         entry.station.clone()
     } else {

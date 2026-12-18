@@ -13,10 +13,11 @@ startet es die vorige wieder. Die Sicherung bleibt liegen und lässt sich mit `d
 
 ## Server vorbereiten
 
-1. Docker Engine mit Compose installieren. In `/etc/docker/daemon.json` `"userland-proxy": false` setzen: Der Encoder
-   gibt viele Ports frei, und der Proxy-Prozess je Port kostet sonst Speicher.
-2. Firewall öffnen: 22 (SSH), 80 und 443 (Traefik), den Bereich aus `ENCODER_PORT_RANGE` (Sendeprogramme) und die Ports
-   aus `LEGACY_LISTENER_PORTS` (alte Hörer-Adressen).
+1. Docker Engine mit Compose installieren. In `/etc/docker/daemon.json` `"userland-proxy": false` setzen: Mit
+   `ENCODER_PORTS_PUBLIC=1` gibt der Encoder viele Ports frei, und der Proxy-Prozess je Port kostet sonst Speicher.
+2. Firewall öffnen: 22 (SSH), 80 und 443 (Traefik), `INGEST_LEGACY_PORT` (Sendeprogramme ohne TLS, Vorgabe 8000) und die
+   Ports aus `LEGACY_LISTENER_PORTS` (alte Hörer-Adressen). Den Bereich aus `ENCODER_PORT_RANGE` nur mit
+   `ENCODER_PORTS_PUBLIC=1`.
 3. Dieses Verzeichnis nach `/srv/radio-platform/deploy` kopieren, `.env` aus `.env.example` anlegen und ausfüllen
    (`chmod 600 .env`). Alle Geheimnisse kommen aus dem Tresor.
 4. `traefik.env` mit den Zugangsdaten des DNS-Anbieters anlegen (`chmod 600`), bei Cloudflare:
@@ -25,7 +26,31 @@ startet es die vorige wieder. Die Sicherung bleibt liegen und lässt sich mit `d
    `v<version>` aus `ENCODER_SOURCE` und baut den Encoder auf dem Server. Der erste Bau übersetzt Liquidsoap
    vollständig, spätere Versionen nutzen den Zwischenspeicher von Docker. Die übrigen Abbilder sind öffentlich, ein
    `docker login` braucht der Server nicht.
-6. DNS: `<domain>` und `*.<domain>` als A- und AAAA-Eintrag auf diesen Server.
+6. DNS: `<domain>`, `*.<domain>` und die Ebenen der Adressen je Sender als A- und AAAA-Eintrag auf diesen Server:
+   `*.in.<domain>`, `*.in-legacy.<domain>` und `*.out.<domain>` (oder die Werte aus `INGEST_DOMAIN`,
+   `INGEST_LEGACY_DOMAIN`, `OUT_DOMAIN`). Ein Eintrag `*.<domain>` deckt nur eine Ebene ab, `wismar.out.<domain>`
+   braucht deshalb einen eigenen.
+
+## Adressen je Sender
+
+Jeder Sender bekommt eigene Adressen aus seinem Kürzel, etwa für `wismar`:
+
+| Adresse | Wofür |
+|---|---|
+| `wismar.in.<domain>`, Port 443, TLS | Sendeprogramme mit Icecast-Protokoll (BUTT, Mixxx, RadioBOSS, Liquidsoap, LibreTime) |
+| `wismar.in-legacy.<domain>`, Port `INGEST_LEGACY_PORT` | Sendeprogramme ohne TLS; das Passwort geht hier unverschlüsselt über die Leitung |
+| `wismar.out.<domain>` | Hörer über HTTPS (mit HSTS) und HTTP (für ältere Internetradios), etwa `/mp3`, `/mp3.m3u` |
+| `stream.<domain>/wismar/mp3` | bisherige Hörer-Adresse, gilt weiter |
+
+Traefik beendet TLS und reicht die Zuspielung als TCP an ein Gateway im Verteiler (`INGEST_GATEWAY_PORT`). Das liest
+den Host aus der Anfrage des Sendeprogramms und verbindet mit dem Port des Senders im Encoder. Ein HTTP-Proxy ginge
+nicht, weil Sendeprogramme den Ton ohne Längenangabe schicken. Shoutcast-v1-Sendeprogramme schicken keinen Servernamen;
+sie brauchen die direkten Ports (`ENCODER_PORTS_PUBLIC=1`).
+
+Mit dem Schalter „Shoutcast-kompatibel“ an einem Stream bekommt `wismar.out.<domain>` dazu die Pfade von Shoutcast:
+`/` und `/;` (Stream 1), `/stream/<sid>/`, `/listen.pls?sid=<sid>`, `/stats?sid=<sid>` (XML, mit `&json=1` als
+JSON), `/7.html`, `/currentsong` und `/played`. Die Stream-Nummer `sid` zählt die Shoutcast-Streams des Senders, MP3
+zuerst. Ein eigener Shoutcast-Server läuft dafür nicht.
 
 ## Ausrollen
 
@@ -69,7 +94,7 @@ Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der P
 | `FRONT_PROXY_TRUSTED_IPS` | Adresse des anderen Proxys als CIDR, etwa `172.30.0.10/32`. Nur von dort übernimmt Traefik `X-Forwarded-For`, damit die Statistik die Adressen der Hörer sieht |
 | `SERVICE_MEMORY_LIMITS` | Speichergrenzen je Dienst, etwa `encoder=2g,postgres=512m,control=384m` |
 
-Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST` und `ORIGIN_HOST` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; die Ports der Sendeprogramme (`ENCODER_PORT_RANGE`) und die Altports bleiben direkt am Server offen.
+Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOST` und `*.<OUT_DOMAIN>` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. Die Zuspielung `*.<INGEST_DOMAIN>` reicht er ohne TLS zu beenden als TCP an `radio-platform-traefik-1:443` weiter (bei Traefik: TCP-Router mit `HostSNIRegexp` und `tls.passthrough: true`); das Zertifikat holt Traefik der Plattform selbst. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; `INGEST_LEGACY_PORT`, die Altports und mit `ENCODER_PORTS_PUBLIC=1` die Ports der Sendeprogramme bleiben direkt am Server offen.
 
 ## Bisherige Stream-Adressen und eigene Domains
 

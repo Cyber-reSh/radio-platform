@@ -87,6 +87,23 @@ async fn run(config: Config) -> ExitCode {
             }
         });
     }
+    if let Some(addr) = config.ingest_listen {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                tokio::spawn(balancer::ingest::serve(
+                    listener,
+                    table.clone(),
+                    config.ingest.clone(),
+                ));
+            }
+            Err(e) => {
+                error!(
+                    "INGEST_GATEWAY_LISTEN {addr} ist nicht nutzbar: {e}. Wähle einen freien Port."
+                );
+                return ExitCode::from(73);
+            }
+        }
+    }
     info!(
         "balancer läuft auf {:?}, Plattform-Host {}.",
         config.listen, config.platform_host

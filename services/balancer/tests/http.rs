@@ -37,9 +37,12 @@ fn table(origin: &str, mode: Mode) -> RoutingTable {
             mode,
             name: "Visador Radio".into(),
             content_type: "audio/mpeg".into(),
+            shoutcast: true,
         }],
         hosts: vec![],
         aliases: vec![],
+        out_domain: "out.radio.example".into(),
+        ..Default::default()
     }
 }
 
@@ -149,6 +152,55 @@ async fn playlist_points_to_platform_host() {
     assert_eq!(
         response.text().await.unwrap(),
         "#EXTM3U\n#EXTINF:-1,Visador Radio\nhttps://stream.radio.example/visador/mp3\n"
+    );
+}
+
+#[tokio::test]
+async fn shoutcast_playlist_on_out_host_points_to_out_host() {
+    let (addr, _) = balancer(Some(table("https://origin.radio.example", Mode::Redirect))).await;
+    let response = get_with_host(addr, "visador.out.radio.example", "/listen.pls?sid=1").await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "[playlist]\nNumberOfEntries=1\nFile1=https://visador.out.radio.example/mp3\nTitle1=Visador Radio\nLength1=-1\nVersion=2\n"
+    );
+    let response = get_with_host(addr, "visador.out.radio.example", "/;").await;
+    assert_eq!(response.status(), 302);
+    assert_eq!(
+        response.headers()["location"],
+        "https://origin.radio.example/visador/mp3"
+    );
+}
+
+#[tokio::test]
+async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
+    let control = Router::new().route(
+        "/status/visador/shoutcast-stats",
+        get(|query: axum::extract::RawQuery| async move {
+            format!(
+                "<SHOUTCASTSERVER>{}</SHOUTCASTSERVER>",
+                query.0.unwrap_or_default()
+            )
+        }),
+    );
+    let control_addr = serve(control).await;
+    let shared: SharedTable = Arc::new(RwLock::new(Some(Arc::new(table(
+        "https://origin.radio.example",
+        Mode::Redirect,
+    )))));
+    let addr = serve(router(AppState {
+        port: 443,
+        table: shared,
+        client: upstream_client(Duration::from_secs(2)),
+        control_url: Url::parse(&format!("http://{control_addr}")).unwrap(),
+        proxy_origin: None,
+    }))
+    .await;
+    let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "<SHOUTCASTSERVER>stream=mp3</SHOUTCASTSERVER>"
     );
 }
 

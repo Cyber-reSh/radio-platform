@@ -27,6 +27,10 @@ class StationStream
     #[ORM\Column(length: 10)]
     private string $deliveryMode = self::DELIVERY_REDIRECT;
 
+    /** Shoutcast-kompatibel: Playlist, Pfade und Statusseiten von Shoutcast auf der Hörer-Adresse des Senders. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $shoutcast = false;
+
     public function __construct(
         #[ORM\ManyToOne(targetEntity: Station::class, inversedBy: 'streams')]
         #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
@@ -71,6 +75,16 @@ class StationStream
     public function setDeliveryMode(string $mode): void
     {
         $this->deliveryMode = $mode;
+    }
+
+    public function isShoutcast(): bool
+    {
+        return $this->shoutcast;
+    }
+
+    public function setShoutcast(bool $shoutcast): void
+    {
+        $this->shoutcast = $shoutcast;
     }
 
     public function mount(): string

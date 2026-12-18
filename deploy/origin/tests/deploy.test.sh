@@ -40,6 +40,7 @@ DEPLOY_HEALTH_TIMEOUT=10
 DEPLOY_HEALTH_POLL_SECONDS=5
 LEGACY_LISTENER_PORTS=8040, 8000
 ENCODER_PORT_RANGE=8100-8299
+INGEST_LEGACY_PORT=8010
 BACKUP_KEEP=2
 INGEST_TOKEN=0123456789abcdef0123456789abcdef
 ENV
@@ -67,6 +68,9 @@ report $? "altports 8040 und 8000 freigegeben" "$(cat "$WORK/ports.yaml")"
 [ "$(sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -c '"80[04]0:80[04]0"')" = 2 ] \
   && ! sed -n '/^  balancer:/,$p' "$WORK/ports.yaml" | grep -q 'ports:'
 report $? "altports liegen bei traefik, nicht beim verteiler" "$(cat "$WORK/ports.yaml")"
+# Zuspielung ohne TLS über Traefik (hier 8010 statt der Vorgabe 8000); die Ports der Sendeprogramme bleiben zu.
+sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q '"8010:8010"' && ! grep -q '8100-8299' "$WORK/ports.yaml"
+report $? "zuspielung ohne tls bei traefik, encoder-ports zu" "$(cat "$WORK/ports.yaml")"
 
 # Update: Sicherung zuerst, mit alter Version; Prüfung der Sicherung; dann neue Version.
 : > "$WORK/calls.log"
@@ -151,8 +155,8 @@ sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=443/' "$WORK/.env"
 out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "schon belegt"
 report $? "altport 443 wird abgelehnt" "$out"
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
-run render > /dev/null 2>&1 && grep -qx 'services: {}' "$WORK/ports.yaml"
-report $? "ohne altports bleibt die ergänzung leer"
+run render > /dev/null 2>&1 && ! grep -q '"80[04]0:' "$WORK/ports.yaml" && grep -q '"8010:8010"' "$WORK/ports.yaml"
+report $? "ohne altports gibt traefik nur die zuspielung ohne tls frei" "$(cat "$WORK/ports.yaml")"
 echo 'ENCODER_SOURCE=https://git.example/radio.git#main' >> "$WORK/.env"
 out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein"
 report $? "encoder-quelle mit # wird abgelehnt" "$out"
@@ -180,6 +184,29 @@ out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "INGEST_TOKEN fehlt oder 
 report $? "zu kurzes ingest-token wird erklärt" "$out"
 
 echo "INGEST_TOKEN=0123456789abcdef0123456789abcdef" >> "$WORK/.env"
+
+# Zuspielung: Ports der Sendeprogramme nur mit ENCODER_PORTS_PUBLIC=1 offen, Konflikte werden erklärt.
+echo 'ENCODER_PORTS_PUBLIC=1' >> "$WORK/.env"
+run render > /dev/null 2>&1
+sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q '"8100-8299:8100-8299"'
+report $? "encoder-ports mit ENCODER_PORTS_PUBLIC=1 offen" "$(cat "$WORK/ports.yaml")"
+echo 'ENCODER_PORTS_PUBLIC=ja' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_PORTS_PUBLIC muss 0"
+report $? "ungültiger schalter für encoder-ports wird erklärt" "$out"
+echo 'ENCODER_PORTS_PUBLIC=0' >> "$WORK/.env"
+# 8300 ist der Shoutcast-Port des letzten Senders (8299 + 1) und deshalb belegt.
+sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=8040/' "$WORK/.env"
+for bad in 443 8150 8300 8040 abc; do
+  echo "INGEST_LEGACY_PORT=$bad" >> "$WORK/.env"
+  out="$(run render 2>&1)"; rc=$?
+  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "INGEST_LEGACY_PORT"
+  report $? "INGEST_LEGACY_PORT $bad wird abgelehnt" "$out"
+done
+sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
+echo 'INGEST_LEGACY_PORT=0' >> "$WORK/.env"
+run render > /dev/null 2>&1
+! grep -q '"8010:8010"' "$WORK/ports.yaml"
+report $? "INGEST_LEGACY_PORT=0 schaltet die zuspielung ohne tls ab" "$(cat "$WORK/ports.yaml")"
 
 # Geteilter Server: ein anderer Proxy hält 80 und 443, Traefik hängt im fremden Netz und gibt nur Altports frei.
 printf '%s\n' FRONT_PROXY_NETWORK=root_netbird FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32 LEGACY_LISTENER_PORTS= >> "$WORK/.env"

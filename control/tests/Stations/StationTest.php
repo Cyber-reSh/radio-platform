@@ -24,8 +24,38 @@ final class StationTest extends ApiTestCase
         $streams = $this->json('GET', '/api/stations/visador/streams')['streams'];
         self::assertSame(['aac-low', 'aac-high', 'mp3'], array_column($streams, 'template'));
         self::assertSame('/visador/aac-low', $streams[0]['mount']);
-        self::assertSame('https://stream.radio.localhost/visador/aac-low?src=web', $streams[0]['urls'][0]['url']);
-        self::assertSame('https://stream.radio.localhost/visador/mp3.m3u', $streams[2]['playlists']['m3u']);
+        // Hörer-Adresse je Sender (OUT_DOMAIN aus .env.test), daneben die bisherige Adresse unter dem Plattform-Host.
+        self::assertSame('https://visador.listen.radio.localhost/aac-low?src=web', $streams[0]['urls'][0]['url']);
+        self::assertSame('https://visador.listen.radio.localhost/mp3.m3u', $streams[2]['playlists']['m3u']);
+        self::assertSame('http://visador.listen.radio.localhost/mp3', $streams[2]['url_http']);
+        self::assertSame('https://stream.radio.localhost/visador/mp3', $streams[2]['legacy']['url']);
+        self::assertSame('https://stream.radio.localhost/visador/mp3.pls', $streams[2]['legacy']['pls']);
+        self::assertFalse($streams[2]['shoutcast']);
+        self::assertNull($streams[2]['shoutcast_urls']);
+    }
+
+    public function testShoutcastSwitchGivesShoutcastAddresses(): void
+    {
+        $this->login($this->createUser());
+        $this->createStation();
+        $aac = $this->json('PATCH', '/api/stations/visador/streams/aac-high', ['shoutcast' => true]);
+        $this->assertStatus(200);
+        self::assertTrue($aac['shoutcast']);
+        self::assertSame(1, $aac['shoutcast_urls']['sid']);
+        self::assertSame('https://visador.listen.radio.localhost/;', $aac['shoutcast_urls']['stream']);
+
+        // MP3 kommt bei Shoutcast zuerst: Damit wird MP3 sid 1 und AAC sid 2.
+        $mp3 = $this->json('PATCH', '/api/stations/visador/streams/mp3', ['shoutcast' => true]);
+        self::assertSame(1, $mp3['shoutcast_urls']['sid']);
+        $streams = array_column($this->json('GET', '/api/stations/visador/streams')['streams'], null, 'template');
+        self::assertSame(2, $streams['aac-high']['shoutcast_urls']['sid']);
+        self::assertSame('https://visador.listen.radio.localhost/stream/2/', $streams['aac-high']['shoutcast_urls']['stream']);
+        self::assertSame('https://visador.listen.radio.localhost/listen.pls?sid=2', $streams['aac-high']['shoutcast_urls']['pls']);
+        self::assertSame('http://visador.listen.radio.localhost/;', $streams['mp3']['shoutcast_urls']['stream_http']);
+
+        $body = $this->json('PATCH', '/api/stations/visador/streams/mp3', ['shoutcast' => 'ja']);
+        $this->assertStatus(422);
+        self::assertStringContainsString('Shoutcast-kompatibel', $body['error']['message']);
     }
 
     public function testSlugMustBeUniqueAndValid(): void
@@ -142,6 +172,10 @@ final class StationTest extends ApiTestCase
         self::assertSame('ingest.radio.localhost', $connection['host']);
         self::assertSame(8100, $connection['port']);
         self::assertSame(8101, $connection['shoutcast_port']);
+        self::assertSame(['host' => 'visador.in.radio.localhost', 'port' => 443, 'tls' => true], $connection['ingest']);
+        self::assertSame(['host' => 'visador.in-legacy.radio.localhost', 'port' => 8010, 'tls' => false], $connection['ingest_legacy']);
+        // Ab Werk sind die Ports der Sendeprogramme nicht direkt offen.
+        self::assertNull($connection['direct']);
         self::assertSame(32, \strlen($connection['password']));
         $new = $this->json('POST', '/api/stations/visador/source-password');
         self::assertNotSame($connection['password'], $new['password']);

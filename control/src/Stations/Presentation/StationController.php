@@ -124,7 +124,14 @@ final readonly class StationController
     {
         $station = $this->access->manage($slug);
 
+        $legacyHost = $this->platform->ingestLegacyHostFor($station->slug());
+
         return new JsonResponse([
+            // Icecast-Sendeprogramme: Adresse des Senders mit TLS auf 443, ohne TLS auf INGEST_LEGACY_PORT.
+            'ingest' => ['host' => $this->platform->ingestHostFor($station->slug()), 'port' => 443, 'tls' => true],
+            'ingest_legacy' => $legacyHost === null ? null : ['host' => $legacyHost, 'port' => $this->platform->ingestLegacyPort, 'tls' => false],
+            // Ports des Senders direkt am Server, nur wenn ENCODER_PORTS_PUBLIC sie freigibt (Shoutcast v1 braucht sie).
+            'direct' => $this->platform->encoderPortsPublic ? ['host' => $this->platform->ingestHost, 'port' => $station->harborPort(), 'shoutcast_port' => $station->harborPort() + 1] : null,
             'host' => $this->platform->ingestHost,
             'port' => $station->harborPort(),
             'shoutcast_port' => $station->harborPort() + 1,
@@ -174,8 +181,11 @@ final readonly class StationController
         if ($input->has('delivery_mode')) {
             $stream->setDeliveryMode((string) $input->choice('delivery_mode', 'Auslieferung', StationStream::DELIVERY_MODES));
         }
+        if ($input->has('shoutcast')) {
+            $stream->setShoutcast($input->bool('shoutcast', 'Shoutcast-kompatibel'));
+        }
         $station->touch($this->clock->now());
-        $this->audit->record($user, 'station.stream_updated', 'station', $station->slug(), ['stream' => $template, 'enabled' => $stream->isEnabled(), 'delivery_mode' => $stream->deliveryMode()]);
+        $this->audit->record($user, 'station.stream_updated', 'station', $station->slug(), ['stream' => $template, 'enabled' => $stream->isEnabled(), 'delivery_mode' => $stream->deliveryMode(), 'shoutcast' => $stream->isShoutcast()]);
         $this->em->flush();
 
         return new JsonResponse($this->presenter->stream($stream));

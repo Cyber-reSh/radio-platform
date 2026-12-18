@@ -40,7 +40,7 @@ const station = {
   source_codec: 'mp3', source_bitrate: 128, alert_emails: [], fallback: null,
 } as unknown as StationDetail
 
-const connection = { host: 'ingest.example.org', port: 8005, shoutcast_port: 8006, mount: '/live', user: 'source', password: 'testwert', protocol: 'icecast', source_mode: 'push' }
+const connection = { ingest: { host: 'visador.in.example.org', port: 443, tls: true }, ingest_legacy: { host: 'visador.in-legacy.example.org', port: 8000, tls: false }, direct: null, host: 'ingest.example.org', port: 8005, shoutcast_port: 8006, mount: '/live', user: 'source', password: 'testwert', protocol: 'icecast', source_mode: 'push' }
 
 /** Wartet, bis eine Rückfrage offen ist, und gibt sie zurück. */
 async function nextQuestion() {
@@ -160,6 +160,23 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([expect.objectContaining({ source_bitrate: 192 })])
   })
 
+  it('zeigt die Adresse der Zuspielung je Sender und die ohne Verschlüsselung', async () => {
+    respond({ '/api/stations/visador/connection': connection })
+    const wrapper = mount(SourceTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="ingest"]').text()).toContain('visador.in.example.org')
+    expect(wrapper.get('[data-testid="ingest"]').text()).toContain('443')
+    expect(wrapper.get('[data-testid="ingest-legacy"]').text()).toContain('visador.in-legacy.example.org')
+    expect(wrapper.find('[data-testid="shoutcast-ingest-off"]').exists()).toBe(false)
+  })
+
+  it('erklärt Shoutcast-Sendeprogramme, wenn ihre Ports nicht offen sind', async () => {
+    respond({ '/api/stations/visador/connection': { ...connection, protocol: 'shoutcast' } })
+    const wrapper = mount(SourceTab, { props: { station: { ...station, source_protocol: 'shoutcast' }, manage: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="shoutcast-ingest-off"]').text()).toContain('ENCODER_PORTS_PUBLIC')
+  })
+
   it('speichert die Quelle ohne Rückfrage, wenn sich für den Encoder nichts ändert', async () => {
     const calls = respond({ '/api/stations/visador/connection': connection })
     const wrapper = mount(SourceTab, { props: { station, manage: true } })
@@ -171,7 +188,7 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
   })
 
   it('nennt beim Abschalten eines Streams dessen Hörer und alle des Senders', async () => {
-    const stream = { template: 'aac-high', name: 'AAC-LC 128 kbps', mount: '/visador/aac-high', codec: 'aac', aac_profile: 'lc', bitrate: 128, passthrough: false, enabled: true, delivery_mode: 'redirect', url: '', playlists: { m3u: '', pls: '' }, urls: [] } as StationStream
+    const stream = { template: 'aac-high', name: 'AAC-LC 128 kbps', mount: '/visador/aac-high', codec: 'aac', aac_profile: 'lc', bitrate: 128, passthrough: false, enabled: true, delivery_mode: 'redirect', url: '', url_http: '', playlists: { m3u: '', pls: '' }, legacy: { url: '', m3u: '', pls: '' }, shoutcast: false, shoutcast_urls: null, urls: [] } as StationStream
     const calls = respond({ '/api/stations/visador/streams': { streams: [stream] }, '/api/stations/visador/live': live(42, { mp3: 30, 'aac-high': 12 }) })
     const wrapper = mount(StreamsTab, { props: { station, manage: true } })
     await flushPromises()
@@ -187,7 +204,7 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
   })
 
   it('ändert die Auslieferung erst mit Übernehmen', async () => {
-    const stream = { template: 'mp3', name: 'MP3 128 kbps', mount: '/visador/mp3', codec: 'mp3', aac_profile: null, bitrate: 128, passthrough: true, enabled: true, delivery_mode: 'redirect', url: '', playlists: { m3u: '', pls: '' }, urls: [] } as StationStream
+    const stream = { template: 'mp3', name: 'MP3 128 kbps', mount: '/visador/mp3', codec: 'mp3', aac_profile: null, bitrate: 128, passthrough: true, enabled: true, delivery_mode: 'redirect', url: '', url_http: '', playlists: { m3u: '', pls: '' }, legacy: { url: '', m3u: '', pls: '' }, shoutcast: false, shoutcast_urls: null, urls: [] } as StationStream
     const calls = respond({ '/api/stations/visador/streams': { streams: [stream] } })
     const wrapper = mount(StreamsTab, { props: { station, manage: true } })
     await flushPromises()
@@ -197,6 +214,28 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
     await wrapper.get('.rp-apply-select .bc-button').trigger('click')
     await flushPromises()
     expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ body: { delivery_mode: 'proxy' } })
+  })
+
+  it('schaltet Shoutcast ohne Rückfrage und zeigt danach die Shoutcast-Adressen', async () => {
+    const base = { template: 'mp3', name: 'MP3 128 kbps', mount: '/visador/mp3', codec: 'mp3', aac_profile: null, bitrate: 128, passthrough: true, enabled: true, delivery_mode: 'redirect', url: 'https://visador.out.example.org/mp3', url_http: 'http://visador.out.example.org/mp3', playlists: { m3u: '', pls: '' }, legacy: { url: 'https://stream.example.org/visador/mp3', m3u: '', pls: '' }, shoutcast: false, shoutcast_urls: null, urls: [] } as StationStream
+    const on = { ...base, shoutcast: true, shoutcast_urls: { sid: 1, stream: 'https://visador.out.example.org/;', stream_http: 'http://visador.out.example.org/;', pls: 'https://visador.out.example.org/listen.pls?sid=1', stats: 'https://visador.out.example.org/stats?sid=1', seven: 'https://visador.out.example.org/7.html?sid=1', currentsong: '', played: '' } } as StationStream
+    let current = base
+    const calls: Call[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? 'GET', url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      if (init?.method === 'PATCH') current = on
+      return new Response(JSON.stringify({ streams: [current] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const wrapper = mount(StreamsTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="shoutcast-mp3"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('https://stream.example.org/visador/mp3')
+    const switches = wrapper.findAll('[data-testid="stream-mp3"] input[type="checkbox"]')
+    await switches[1]!.setValue(true)
+    await flushPromises()
+    expect(confirmState.request).toBeNull()
+    expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ url: '/api/stations/visador/streams/mp3', body: { shoutcast: true } })
+    expect(wrapper.get('[data-testid="shoutcast-mp3"]').text()).toContain('listen.pls?sid=1')
   })
 })
 

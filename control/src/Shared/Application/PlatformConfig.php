@@ -17,6 +17,18 @@ final readonly class PlatformConfig
     public array $platformPublicIps;
     public string $fallbackDir;
     public int $encoderPreviewPortOffset;
+    /** Domain der Zuspielung mit TLS: `<kürzel>.<ingestDomain>`, Port 443. */
+    public string $ingestDomain;
+    /** Domain der Zuspielung ohne TLS für ältere Sendeprogramme; leer, wenn INGEST_LEGACY_PORT leer ist. */
+    public string $ingestLegacyDomain;
+    /** Port der Zuspielung ohne TLS; null, wenn INGEST_LEGACY_PORT 0 ist (abgeschaltet). */
+    public ?int $ingestLegacyPort;
+    /** Domain der Hörer-Adressen je Sender: `<kürzel>.<outDomain>`. */
+    public string $outDomain;
+    /** Ports der Sendeprogramme direkt am Server offen (nötig für Shoutcast-v1-Sendeprogramme). */
+    public bool $encoderPortsPublic;
+
+    private const DOMAIN_PATTERN = '~^(?=.{1,240}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$~';
 
     public function __construct(
         public string $platformDomain,
@@ -32,6 +44,11 @@ final readonly class PlatformConfig
         string $fallbackDir,
         string $projectDir,
         string $encoderPreviewPortOffset = '10000',
+        string $ingestDomain = '',
+        string $ingestLegacyDomain = '',
+        string $outDomain = '',
+        string $ingestLegacyPort = '8000',
+        string $encoderPortsPublic = '0',
     ) {
         if (!preg_match('/^\s*(\d{2,5})\s*-\s*(\d{2,5})\s*$/', $encoderPortRange, $m) || (int) $m[1] > (int) $m[2] || (int) $m[2] > 65534) {
             throw new \InvalidArgumentException(sprintf('ENCODER_PORT_RANGE „%s“ ist ungültig. Erwartet wird ein Bereich wie 8100-8299 mit Ports bis 65534.', $encoderPortRange));
@@ -63,7 +80,65 @@ final readonly class PlatformConfig
         }
         $this->encoderPreviewPortOffset = (int) $offset;
 
+        $this->ingestDomain = self::domain('INGEST_DOMAIN', $ingestDomain, 'in.'.$platformDomain);
+        $this->ingestLegacyDomain = self::domain('INGEST_LEGACY_DOMAIN', $ingestLegacyDomain, 'in-legacy.'.$platformDomain);
+        $this->outDomain = self::domain('OUT_DOMAIN', $outDomain, 'out.'.$platformDomain);
+        $domains = [$this->ingestDomain, $this->ingestLegacyDomain, $this->outDomain];
+        if (\count(array_unique($domains)) !== 3) {
+            throw new \InvalidArgumentException(sprintf('INGEST_DOMAIN, INGEST_LEGACY_DOMAIN und OUT_DOMAIN müssen verschieden sein, sind aber %s. Nimm etwa in.<domain>, in-legacy.<domain> und out.<domain>.', implode(', ', $domains)));
+        }
+
+        $legacyPort = trim($ingestLegacyPort);
+        if ($legacyPort === '' || $legacyPort === '0') {
+            $this->ingestLegacyPort = null;
+        } elseif (!ctype_digit($legacyPort) || (int) $legacyPort < 1 || (int) $legacyPort > 65535 || \in_array((int) $legacyPort, [80, 443], true)
+            || ((int) $legacyPort >= $this->portRangeStart && (int) $legacyPort <= $this->portRangeEnd + 1) || \in_array((int) $legacyPort, $this->legacyListenerPorts, true)) {
+            throw new \InvalidArgumentException(sprintf('INGEST_LEGACY_PORT „%s“ ist ungültig. Erlaubt ist ein Port von 1 bis 65535 außer 80, 443, dem Bereich aus ENCODER_PORT_RANGE und LEGACY_LISTENER_PORTS, etwa 8000. 0 schaltet die Zuspielung ohne TLS ab.', $ingestLegacyPort));
+        } else {
+            $this->ingestLegacyPort = (int) $legacyPort;
+        }
+
+        $public = strtolower(trim($encoderPortsPublic));
+        if (!\in_array($public, ['', '0', '1', 'true', 'false'], true)) {
+            throw new \InvalidArgumentException(sprintf('ENCODER_PORTS_PUBLIC „%s“ ist ungültig. Erlaubt sind 1 (Ports der Sendeprogramme offen) und 0 (nur über die Adresse der Zuspielung).', $encoderPortsPublic));
+        }
+        $this->encoderPortsPublic = \in_array($public, ['1', 'true'], true);
+
         $this->fallbackDir = str_starts_with($fallbackDir, '/') || preg_match('~^[A-Za-z]:[\\\\/]~', $fallbackDir) ? $fallbackDir : $projectDir.'/'.$fallbackDir;
+    }
+
+    private static function domain(string $name, string $value, string $default): string
+    {
+        $domain = strtolower(rtrim(trim($value) === '' ? $default : trim($value), '.'));
+        if (preg_match(self::DOMAIN_PATTERN, $domain) !== 1) {
+            throw new \InvalidArgumentException(sprintf('%s „%s“ ist kein gültiger Domainname. Erwartet wird etwa %s; leer lassen nimmt diese Vorgabe.', $name, $value === '' ? $domain : $value, $default));
+        }
+
+        return $domain;
+    }
+
+    /** Adresse der Zuspielung mit TLS. */
+    public function ingestHostFor(string $station): string
+    {
+        return $station.'.'.$this->ingestDomain;
+    }
+
+    /** Adresse der Zuspielung ohne TLS, null wenn abgeschaltet. */
+    public function ingestLegacyHostFor(string $station): ?string
+    {
+        return $this->ingestLegacyPort === null ? null : $station.'.'.$this->ingestLegacyDomain;
+    }
+
+    /** Hörer-Adresse des Senders. */
+    public function outHostFor(string $station): string
+    {
+        return $station.'.'.$this->outDomain;
+    }
+
+    /** Stream unter der Hörer-Adresse des Senders, etwa https://wismar.out.example.org/mp3. */
+    public function outStreamUrl(string $station, string $path, string $scheme = 'https'): string
+    {
+        return sprintf('%s://%s/%s', $scheme, $this->outHostFor($station), ltrim($path, '/'));
     }
 
     /** Port des Vorhör-Streams eines Senders im Encoder. Er wird nicht veröffentlicht. */

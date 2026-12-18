@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Prüft Traefik mit dem Start aus compose.yaml und traefik/dynamic.yml: Altports aus LEGACY_LISTENER_PORTS werden
 # Eingänge und landen beim selben Port des Verteilers, das Zugriffsprotokoll enthält Hörer-Abrufe samt Parametern,
-# aber keine Oberfläche, und Traefik öffnet die Datei nach USR1 neu.
+# aber keine Oberfläche, und Traefik öffnet die Datei nach USR1 neu. Dazu die Adressen je Sender: <kürzel>.OUT_DOMAIN
+# geht über HTTP und HTTPS zum Verteiler, die Zuspielung über <kürzel>.INGEST_DOMAIN (TLS) und INGEST_LEGACY_PORT als
+# TCP zum Gateway, auch länger als die Lesefrist von Traefik.
 # Braucht Docker. Abbilder über TRAEFIK_IMAGE, PYTHON_IMAGE, ALPINE_IMAGE.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -30,7 +32,17 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
 for port in (8080, 8000, 8040):
-    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever).start()'
+    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever).start()
+# Gateway der Zuspielung (Port 9000): schickt alles zurück, was ankommt.
+import socketserver
+class E(socketserver.BaseRequestHandler):
+    def handle(self):
+        while True:
+            data = self.request.recv(65536)
+            if not data: break
+            self.request.sendall(data)
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+threading.Thread(target=socketserver.ThreadingTCPServer(("0.0.0.0", 9000), E).serve_forever).start()'
 docker run -d --name "$RUN-backend" --network "$RUN" --network-alias control --network-alias balancer --network-alias icecast \
   "$PYTHON_IMAGE" python -c "$backend" > /dev/null
 
@@ -43,9 +55,10 @@ args=(--entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --provi
 for a in "${args[@]}"; do
   grep -qF -- "- ${a%%=*}" "$ORIGIN/compose.yaml" || report 1 "compose.yaml setzt $a"
 done
-docker run -d --name "$RUN-traefik" --network "$RUN" -v "$RUN-logs:/logs" \
+docker run -d --name "$RUN-traefik" --network "$RUN" --network-alias traefik -v "$RUN-logs:/logs" \
   -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
   -e TRAEFIK_HSTS_SECONDS=0 -e "LEGACY_LISTENER_PORTS=8040, 8000" \
+  -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_LEGACY_PORT=8010 -e INGEST_GATEWAY_PORT=9000 \
   --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
 $(cat "$ORIGIN/traefik/dynamic.yml")
 YML
@@ -70,6 +83,46 @@ out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-
 [ "$out" = "port=8080 path=/api/me" ]
 report $? "oberfläche antwortet über https" "$out"
 get '/visador/mp3' origin.radio.test 'Origin/1.0' > /dev/null
+
+# Hörer-Adresse je Sender über HTTP und HTTPS; andere Ebenen gehen nicht dorthin.
+out="$(get '/mp3?src=web' wismar.out.radio.test 'Hoerer/4.0')"
+[ "$out" = "port=8080 path=/mp3?src=web" ]
+report $? "hörer-adresse je sender über http" "$out"
+out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
+  "https://$RUN-traefik/;" 2>&1)"
+printf '%s' "$out" | grep -q 'port=8080 path=/;'
+report $? "hörer-adresse je sender über https" "$out"
+out="$(get '/mp3' a.wismar.out.radio.test 'Hoerer/4.0')"
+! printf '%s' "$out" | grep -q 'port='
+report $? "zweite ebene unter OUT_DOMAIN geht nicht zum verteiler" "$out"
+
+# Zuspielung: Kopf und Ton ohne Längenangabe kommen unverändert beim Gateway an, mit TLS über 443 (Servername) und
+# ohne TLS über INGEST_LEGACY_PORT. Die TLS-Verbindung läuft länger als die Lesefrist von Traefik (60 s).
+source_client='import socket, ssl, sys, time
+host, port, tls, seconds = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", int(sys.argv[4])
+raw = socket.create_connection(("traefik", port), timeout=20)
+if tls:
+    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+    raw = ctx.wrap_socket(raw, server_hostname=host)
+head = ("PUT /live HTTP/1.1\r\nHost: %s\r\nAuthorization: Basic c291cmNlOng=\r\nContent-Type: audio/mpeg\r\n\r\n" % host).encode()
+raw.sendall(head)
+sent = len(head); got = b""
+end = time.time() + seconds
+while True:
+    chunk = bytes(range(256)) * 16
+    raw.sendall(chunk); sent += len(chunk)
+    while len(got) < sent:
+        got += raw.recv(65536)
+    if time.time() >= end: break
+    time.sleep(1)
+print("ok" if got.startswith(head) and len(got) == sent else "falsch %d von %d" % (len(got), sent))'
+source() { docker run --rm --network "$RUN" "$PYTHON_IMAGE" python -c "$source_client" "$@" 2>&1; }
+out="$(source wismar.in.radio.test 443 1 75)"
+[ "$out" = ok ]
+report $? "zuspielung mit tls über 443 erreicht das gateway, auch nach 75 s" "$out"
+out="$(source wismar.in-legacy.radio.test 8010 0 3)"
+[ "$out" = ok ]
+report $? "zuspielung ohne tls über INGEST_LEGACY_PORT (8010) erreicht das gateway" "$out"
 sleep 2
 
 log="$(docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" cat /logs/access.log 2>&1)"

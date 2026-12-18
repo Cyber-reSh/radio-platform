@@ -78,6 +78,10 @@ api PATCH /api/stations/e2e '{"source_codec":"mp3","source_bitrate":128}' >/dev/
 report $? "quelle als mp3 128 kbps eingetragen"
 connection="$(api GET /api/stations/e2e/connection)"
 port="$(printf '%s' "$connection" | json 'd["port"]')"
+ingest_host="$(printf '%s' "$connection" | json 'd["ingest"]["host"]')"
+legacy_host="$(printf '%s' "$connection" | json 'd["ingest_legacy"]["host"]')"
+[ "$ingest_host" = e2e.in.radio.test ] && [ "$legacy_host" = e2e.in-legacy.radio.test ]
+report $? "adressen der zuspielung je sender" "$ingest_host $legacy_host"
 source_password="$(printf '%s' "$connection" | json 'd["password"]')"
 [ -n "$port" ] && [ -n "$source_password" ]
 report $? "zugangsdaten der quelle (port $port)"
@@ -105,12 +109,14 @@ report $? "agent startet liquidsoap für e2e" "$out"
 
 # Die Quelle verbindet sich wie ein Sendeprogramm immer wieder neu: Der Agent meldet „läuft“, sobald der Prozess
 # gestartet ist, der Harbor lauscht erst etwas später, und jeder Neustart von Liquidsoap trennt die Quelle.
+# Sie sendet wie ein Sendeprogramm an die Adresse des Senders mit TLS: Traefik → Gateway im Verteiler → Harbor. Der
+# ganze Lauf hält die Verbindung damit weit länger offen als die Lesefrist von Traefik.
 docker run -d --name "$PROJECT-source" --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" \
   "$TOOLS_IMAGE" sh -c 'while :; do
     ffmpeg -nostdin -loglevel warning -re -stream_loop -1 -i /work/source-128k.mp3 -c copy -content_type audio/mpeg \
-      -legacy_icecast 1 -f mp3 "icecast://source:$1@encoder:$2/live"
+      -legacy_icecast 1 -tls 1 -f mp3 "icecast://source:$1@$2:443/live"
     echo "Testquelle: Verbindung beendet, neuer Versuch"; sleep 1
-  done' source "$source_password" "$port" >/dev/null
+  done' source "$source_password" "$ingest_host" >/dev/null
 set_title() { tools curl -sf -o /dev/null "http://source:$source_password@encoder:$port/admin/metadata?mode=updinfo&mount=/live&song=Gesamtlauf%20-%20Erster%20Titel"; }
 wait_for 30 set_title
 report $? "titel gesetzt"
@@ -170,6 +176,35 @@ report $? "alte shoutcast-adresse :8040/; spielt mp3"
 out="$(tools curl -s http://balancer:8040/7.html)"
 printf '%s' "$out" | grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$'
 report $? "statusseite 7.html über den alten port" "$out"
+# Zuspielung ohne TLS über Traefik (8000): ein falscher Host wird mit deutschem Text abgewiesen, der richtige kommt
+# beim Harbor an (der Sender ist schon verbunden, Liquidsoap lehnt die zweite Quelle ab).
+out="$(tools sh -c 'printf "SOURCE /live HTTP/1.0\r\nHost: luebeck.in-legacy.radio.test\r\n\r\n" | curl -s --max-time 5 telnet://traefik:8000' 2>&1)"
+printf '%s' "$out" | grep -q 'Unter dieser Adresse nimmt die Plattform keinen Sender an'
+report $? "zuspielung ohne tls weist fremden host ab" "$out"
+out="$(tools sh -c "printf 'SOURCE /live HTTP/1.0\r\nHost: $legacy_host:8000\r\nAuthorization: Basic c291cmNlOmZhbHNjaA==\r\n\r\n' | curl -s --max-time 5 telnet://traefik:8000" 2>&1)"
+printf '%s' "$out" | grep -q '^HTTP/1\.[01] 40[13]' && ! printf '%s' "$out" | grep -q 'Plattform'
+report $? "zuspielung ohne tls erreicht den harbor (falsches passwort wird abgelehnt)" "$out"
+
+# Hörer-Adresse je Sender: <kürzel>.out mit Stream, Playlist und erst mit Haken den Shoutcast-Pfaden.
+out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: e2e.out.radio.test' 'http://traefik/aac-high?src=web')"
+[ "$out" = '302 https://origin.radio.test/e2e/aac-high?src=web' ]
+report $? "hörer-adresse e2e.out leitet zum stream" "$out"
+out="$(tools curl -s -o /dev/null -w '%{http_code}' -H 'Host: e2e.out.radio.test' 'http://traefik/;')"
+[ "$out" = 404 ]
+report $? "ohne shoutcast-haken gibt es keine shoutcast-adresse" "$out"
+api PATCH /api/stations/e2e/streams/aac-high '{"shoutcast":true}' >/dev/null
+report $? "aac-high shoutcast-kompatibel geschaltet"
+sleep 4
+out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: e2e.out.radio.test' 'http://traefik/;')"
+[ "$out" = '302 https://origin.radio.test/e2e/aac-high' ]
+report $? "shoutcast-adresse e2e.out/; führt zum aac-stream" "$out"
+out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/listen.pls?sid=1')"
+printf '%s' "$out" | grep -q '^File1=https://e2e.out.radio.test/aac-high$'
+report $? "shoutcast-playlist listen.pls" "$out"
+out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/stats?sid=1')"
+printf '%s' "$out" | grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' && printf '%s' "$out" | grep -q '<STREAMSTATUS>1</STREAMSTATUS>'
+report $? "shoutcast-statusseite stats" "$out"
+
 out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
 [ "$out" = '{"http":{"routers":{}}}' ]
 report $? "traefik bekommt ohne geprüfte domain keine router" "$out"

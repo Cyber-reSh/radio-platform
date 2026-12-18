@@ -132,13 +132,30 @@ onMounted(loadConnection)
       <div v-if="manage && form.source_mode === 'push'">
         <h3 style="margin-top: 0">Diese Daten trägst du im Sendeprogramm ein</h3>
         <ErrorAlert :message="connectionError" />
-        <dl v-if="connection" class="rp-facts">
-          <dt>Server</dt><dd><CopyField :value="connection.host" label="Server" /></dd>
-          <dt>Port</dt>
-          <dd>
-            <CopyField :value="String(connection.protocol === 'shoutcast' ? connection.shoutcast_port : connection.port)" label="Port" />
-            <p class="rp-hint">{{ connection.protocol === 'shoutcast' ? `Shoutcast v1 sendet auf Port ${connection.shoutcast_port}.` : `Icecast-Sendeprogramme nutzen Port ${connection.port}, Shoutcast-v1-Sendeprogramme Port ${connection.shoutcast_port}.` }}</p>
-          </dd>
+        <template v-if="connection">
+          <div v-if="connection.protocol === 'shoutcast' && !connection.direct" class="bc-alert bc-alert--warn" role="status" data-testid="shoutcast-ingest-off">
+            Shoutcast-v1-Sendeprogramme können sich auf dieser Plattform nicht verbinden, weil ihre Ports nicht offen sind.
+            Stell das Sendeprogramm auf Icecast um und nimm die Adresse unten, oder bitte den Betreiber, ENCODER_PORTS_PUBLIC
+            einzuschalten.
+          </div>
+        </template>
+        <dl v-if="connection" class="rp-facts" data-testid="ingest">
+          <template v-if="connection.protocol === 'shoutcast' && connection.direct">
+            <dt>Server</dt><dd><CopyField :value="connection.direct.host" label="Server" /></dd>
+            <dt>Port</dt>
+            <dd>
+              <CopyField :value="String(connection.direct.shoutcast_port)" label="Port" />
+              <p class="rp-hint">Shoutcast v1 sendet auf Port {{ connection.direct.shoutcast_port }}, ohne Verschlüsselung.</p>
+            </dd>
+          </template>
+          <template v-else>
+            <dt>Server</dt><dd><CopyField :value="connection.ingest.host" label="Server" /></dd>
+            <dt>Port</dt>
+            <dd>
+              <CopyField :value="String(connection.ingest.port)" label="Port" />
+              <p class="rp-hint">Mit Verschlüsselung: Schalte im Sendeprogramm TLS oder SSL ein.</p>
+            </dd>
+          </template>
           <template v-if="connection.protocol === 'icecast'">
             <dt>Einhängepunkt (Mount)</dt><dd><CopyField :value="connection.mount" label="Einhängepunkt" /></dd>
             <dt>Benutzer</dt><dd><CopyField :value="connection.user" label="Benutzer" /></dd>
@@ -149,7 +166,27 @@ onMounted(loadConnection)
             <button class="bc-button bc-button--secondary" type="button" style="margin-top: 8px" :disabled="busy" @click="newPassword">Neues Passwort erzeugen</button>
           </dd>
         </dl>
-        <p v-else-if="!connectionError" class="rp-loading">Lade Zugangsdaten …</p>
+        <details v-if="connection && connection.protocol === 'icecast' && (connection.ingest_legacy || connection.direct)" class="rp-guide" data-testid="ingest-legacy">
+          <summary>Sendeprogramm ohne Verschlüsselung</summary>
+          <p class="rp-hint" style="margin: 12px 0 0">
+            Ältere Sendeprogramme können kein TLS. Sie nehmen diese Adresse; Passwort, Mount und Benutzer bleiben gleich. Das
+            Passwort geht dabei unverschlüsselt über die Leitung, nimm deshalb die Adresse oben, wann immer es geht.
+          </p>
+          <dl class="rp-facts" style="padding-top: 8px">
+            <template v-if="connection.ingest_legacy">
+              <dt>Server</dt><dd><CopyField :value="connection.ingest_legacy.host" label="Server ohne Verschlüsselung" /></dd>
+              <dt>Port</dt><dd><CopyField :value="String(connection.ingest_legacy.port)" label="Port ohne Verschlüsselung" /></dd>
+            </template>
+            <template v-if="connection.direct">
+              <dt>Direkter Port</dt>
+              <dd>
+                <CopyField :value="`${connection.direct.host}:${connection.direct.port}`" label="Server und direkter Port" />
+                <p class="rp-hint">Bisherige Adresse des Senders, gilt weiter.</p>
+              </dd>
+            </template>
+          </dl>
+        </details>
+        <p v-else-if="!connection && !connectionError" class="rp-loading">Lade Zugangsdaten …</p>
         <SourceGuide v-if="connection" :connection="connection" />
       </div>
     </div>

@@ -33,7 +33,10 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Zuspielung | Das Programm, das vom Sendeprogramm (LibreTime, RadioBOSS …) zur Plattform kommt oder das die Plattform von einem laufenden Stream abholt |
 | Hörer-Stream | Was Hörer abspielen. Jeder Sender bekommt je Stream-Format einen Hörer-Stream, etwa AAC mit 128 kbps |
 | Stream-Format | Format, Bitrate und Adresskürzel eines Hörer-Streams, gültig für alle Sender (Seite „Stream-Formate“ unter Betrieb) |
-| Adresskürzel | Teil jeder Hörer-Adresse, etwa `visador` in `…/visador/mp3` |
+| Adresskürzel | Teil jeder Adresse des Senders, etwa `visador` in `visador.out.<domain>/mp3` und `visador.in.<domain>` |
+| Adresse der Zuspielung | `<kürzel>.in.<domain>` auf Port 443 mit TLS; ohne TLS `<kürzel>.in-legacy.<domain>` auf Port 8000 |
+| Hörer-Adresse | `<kürzel>.out.<domain>/<format>`, etwa `visador.out.<domain>/mp3`; die bisherige `stream.<domain>/visador/mp3` gilt weiter |
+| Shoutcast-kompatibel | Schalter am Hörer-Stream: Shoutcast-Adresse `/;`, Playlist `listen.pls` und Statusseiten `stats`, `7.html` auf der Hörer-Adresse |
 | Ersatzprogramm | Audiodatei, die läuft, solange die Zuspielung fehlt |
 | Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |

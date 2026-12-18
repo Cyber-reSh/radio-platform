@@ -51,10 +51,12 @@ final readonly class StationPresenter
     {
         $template = $stream->template();
         $station = $stream->station();
+        $slug = $station->slug();
         $urls = [];
         foreach ($this->channels() as $key => $label) {
-            $urls[] = ['channel' => $key, 'label' => $label, 'url' => $this->platform->streamUrl($station->slug(), $template->slug(), $key)];
+            $urls[] = ['channel' => $key, 'label' => $label, 'url' => $this->platform->outStreamUrl($slug, $template->slug()).'?src='.rawurlencode($key)];
         }
+        $sid = $this->shoutcastSid($stream);
 
         return [
             'template' => $template->slug(),
@@ -66,13 +68,52 @@ final readonly class StationPresenter
             'passthrough' => $stream->isPassthrough(),
             'enabled' => $stream->isEnabled(),
             'delivery_mode' => $stream->deliveryMode(),
-            'url' => $this->platform->streamUrl($station->slug(), $template->slug()),
+            // Hörer-Adresse des Senders; HTTP ohne TLS für ältere Internetradios und Empfänger.
+            'url' => $this->platform->outStreamUrl($slug, $template->slug()),
+            'url_http' => $this->platform->outStreamUrl($slug, $template->slug(), 'http'),
             'playlists' => [
-                'm3u' => $this->platform->streamUrl($station->slug(), $template->slug().'.m3u'),
-                'pls' => $this->platform->streamUrl($station->slug(), $template->slug().'.pls'),
+                'm3u' => $this->platform->outStreamUrl($slug, $template->slug().'.m3u'),
+                'pls' => $this->platform->outStreamUrl($slug, $template->slug().'.pls'),
+            ],
+            // Bisherige Adressen unter dem Plattform-Host; manche Werkzeuge und Verzeichnisse kennen nur sie.
+            'legacy' => [
+                'url' => $this->platform->streamUrl($slug, $template->slug()),
+                'm3u' => $this->platform->streamUrl($slug, $template->slug().'.m3u'),
+                'pls' => $this->platform->streamUrl($slug, $template->slug().'.pls'),
+            ],
+            'shoutcast' => $stream->isShoutcast(),
+            'shoutcast_urls' => $sid === null ? null : [
+                'sid' => $sid,
+                'stream' => $this->platform->outStreamUrl($slug, $sid === 1 ? ';' : 'stream/'.$sid.'/'),
+                'stream_http' => $this->platform->outStreamUrl($slug, $sid === 1 ? ';' : 'stream/'.$sid.'/', 'http'),
+                'pls' => $this->platform->outStreamUrl($slug, 'listen.pls?sid='.$sid),
+                'stats' => $this->platform->outStreamUrl($slug, 'stats?sid='.$sid),
+                'seven' => $this->platform->outStreamUrl($slug, '7.html?sid='.$sid),
+                'currentsong' => $this->platform->outStreamUrl($slug, 'currentsong?sid='.$sid),
+                'played' => $this->platform->outStreamUrl($slug, 'played?sid='.$sid),
             ],
             'urls' => $urls,
         ];
+    }
+
+    /**
+     * Stream-Nummer bei Shoutcast (sid, ab 1) oder null, wenn der Stream nicht Shoutcast-kompatibel ist. Die Reihenfolge
+     * ist dieselbe wie im Verteiler: aktive Shoutcast-Streams des Senders, MP3 zuerst, sonst nach Kürzel.
+     */
+    private function shoutcastSid(StationStream $stream): ?int
+    {
+        if (!$stream->isShoutcast() || !$stream->isEnabled()) {
+            return null;
+        }
+        $list = array_values(array_filter($stream->station()->streams(), static fn (StationStream $s): bool => $s->isShoutcast() && $s->isEnabled()));
+        usort($list, static fn (StationStream $a, StationStream $b): int => [$a->template()->contentType() !== 'audio/mpeg', $a->template()->slug()] <=> [$b->template()->contentType() !== 'audio/mpeg', $b->template()->slug()]);
+        foreach ($list as $index => $item) {
+            if ($item === $stream) {
+                return $index + 1;
+            }
+        }
+
+        return null;
     }
 
     /** @return array<string, string> Schlüssel => Name der Verbreitungswege */
