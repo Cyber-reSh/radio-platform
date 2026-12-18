@@ -165,6 +165,10 @@ final class Definitions
                 'So viele Tage nach Monatsende friert die Plattform die Kennzahlen des Monats als Fassung ein und löscht den Schlüssel der Hörer-Schlüssel. Bis dahin kommen lange Sitzungen und nachgelieferte Daten an.', 1, 90, 'Tage'),
             new SettingDefinition('stats.max_query_days', 'Längster Zeitraum einer Auswertung', SettingDefinition::TYPE_INT, 400,
                 'Längere Zeiträume lehnt die Statistik mit einer Meldung ab, damit eine Abfrage den Server nicht lange belegt.', 1, 3700, 'Tage'),
+            new SettingDefinition('player.max_per_station', 'Player je Sender', SettingDefinition::TYPE_INT, 20,
+                'So viele Player zum Einbetten kann ein Sender anlegen.', 1, 100, 'Player'),
+            new SettingDefinition('player.history_max', 'Längster Titelverlauf im Player', SettingDefinition::TYPE_INT, 20,
+                'So viele zuletzt gespielte Titel kann ein Player höchstens zeigen.', 1, 50, 'Titel'),
         ];
 
         $byKey = [];
