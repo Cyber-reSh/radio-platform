@@ -56,6 +56,8 @@ wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && ret
 logs_contain() { docker logs ${3:+--since "$3"} "$RUN-$1" 2>&1 | grep -- "$2" >/dev/null; }
 restarts() { docker inspect -f '{{.RestartCount}}' "$RUN-$1" 2>/dev/null; }
 restarted_at_least() { [ "$(restarts "$1")" -ge "$2" ]; }
+# Icecast führt den Mount (nach einem Neustart meldet sich der Encoder dort erst etwas nach „Switch to programm“ an).
+mount_listed() { tools curl -sf --max-time 5 http://icecast:8000/status-json.xsl 2>/dev/null | grep "\"listenurl\":\"[^\"]*$1\"" >/dev/null; }
 # Aussetzer: Die Sendung fiel auf die Ersatzquelle zurück, obwohl die Quelle verbunden blieb.
 dropouts() { docker logs ${2:+--since "$2"} "$RUN-$1" 2>&1 | grep -c 'sendung:3\] Switch to ersatz with transition'; }
 
@@ -196,6 +198,8 @@ report $? "encoder shout startet nach dem fehler neu"
 restarted="$(docker inspect -f '{{.State.StartedAt}}' "$RUN-shout")"
 wait_for 45 logs_contain shout "sendung:3\] Switch to programm" "$restarted"
 report $? "sendung shout läuft nach dem neustart wieder"
+wait_for 30 mount_listed /shout/mp3
+report $? "mount /shout/mp3 nach dem neustart wieder bei icecast"
 check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
 sleep 10
 count="$(dropouts shout "$restarted")"
