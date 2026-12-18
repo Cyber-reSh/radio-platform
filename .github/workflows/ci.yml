@@ -50,6 +50,8 @@ jobs:
             || { echo "::error::compose.yaml übernimmt ENCODER_SOURCE nicht für den Bau des Encoders."; exit 1; }
       - name: Kein Workflow lädt das Encoder-Abbild hoch
         run: bash tests/guards/encoder-not-published.sh
+      - name: Skripte mit #! sind ausführbar
+        run: bash tests/guards/scripts-executable.sh
 
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

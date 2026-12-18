@@ -39,6 +39,8 @@ COPY control/docker/entrypoint.sh /usr/local/bin/control-entrypoint
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 WORKDIR /app
 COPY control/ ./
+# /api/meta und die Seitenleiste nennen die Version aus dieser Datei; sie liegt im Wurzelverzeichnis des Repositorys.
+COPY VERSION ./VERSION
 COPY --from=vendor /build/vendor ./vendor
 COPY --from=frontend /build/public/app ./public/app
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
