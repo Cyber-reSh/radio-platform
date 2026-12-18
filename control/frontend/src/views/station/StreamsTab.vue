@@ -54,7 +54,7 @@ async function toggle(stream: StationStream, enabled: boolean): Promise<void> {
   if (ok) await update(stream, { enabled })
 }
 
-async function update(stream: StationStream, change: Partial<Pick<StationStream, 'enabled' | 'delivery_mode'>>): Promise<void> {
+async function update(stream: StationStream, change: Partial<Pick<StationStream, 'enabled' | 'delivery_mode' | 'shoutcast'>>): Promise<void> {
   error.value = null
   pending.value = stream.template
   try {
@@ -105,9 +105,50 @@ onMounted(load)
         <template v-for="url in stream.urls" :key="url.channel">
           <dt>{{ url.label }}</dt><dd><CopyField :value="url.url" :label="`Adresse für ${url.label}`" /></dd>
         </template>
+        <dt>Ohne Verschlüsselung</dt>
+        <dd>
+          <CopyField :value="stream.url_http" :label="`Adresse von ${stream.name} ohne Verschlüsselung`" />
+          <p class="rp-hint">Für ältere Internetradios und Empfänger, die kein HTTPS können.</p>
+        </dd>
         <dt>Playlist M3U</dt><dd><CopyField :value="stream.playlists.m3u" label="M3U-Playlist" /></dd>
         <dt>Playlist PLS</dt><dd><CopyField :value="stream.playlists.pls" label="PLS-Playlist" /></dd>
       </dl>
+      <section class="rp-stream__shoutcast" :aria-label="`Shoutcast für ${stream.name}`">
+        <div v-if="manage" class="rp-stream__state">
+          <SwitchField
+            :model-value="stream.shoutcast"
+            :label="`${stream.name} Shoutcast-kompatibel`"
+            :disabled="pending === stream.template"
+            @update:model-value="(value: boolean) => update(stream, { shoutcast: value })"
+          />
+          <span>Shoutcast-kompatibel</span>
+        </div>
+        <p v-else-if="stream.shoutcast" style="margin: 0"><strong>Shoutcast-kompatibel</strong></p>
+        <p v-if="manage && !stream.shoutcast" class="rp-hint" style="margin: 0">
+          Schalte das ein, wenn Player, Webseiten oder Verzeichnisse einen Shoutcast-Server erwarten. Der Stream bekommt dann die
+          Shoutcast-Adresse, eine Shoutcast-Playlist und die Statusseiten von Shoutcast.
+        </p>
+        <dl v-if="stream.shoutcast_urls" class="rp-facts" :data-testid="`shoutcast-${stream.template}`">
+          <dt>Shoutcast-Adresse</dt>
+          <dd>
+            <CopyField :value="stream.shoutcast_urls.stream" :label="`Shoutcast-Adresse von ${stream.name}`" />
+            <p class="rp-hint">Stream-Nummer (sid) {{ stream.shoutcast_urls.sid }}.</p>
+          </dd>
+          <dt>Ohne Verschlüsselung</dt><dd><CopyField :value="stream.shoutcast_urls.stream_http" :label="`Shoutcast-Adresse von ${stream.name} ohne Verschlüsselung`" /></dd>
+          <dt>Shoutcast-Playlist</dt><dd><CopyField :value="stream.shoutcast_urls.pls" label="Shoutcast-Playlist (listen.pls)" /></dd>
+          <dt>Statusseite</dt><dd><CopyField :value="stream.shoutcast_urls.stats" label="Shoutcast-Statusseite (stats)" /></dd>
+          <dt>Kurzstatus</dt><dd><CopyField :value="stream.shoutcast_urls.seven" label="Shoutcast-Kurzstatus (7.html)" /></dd>
+        </dl>
+      </section>
+      <details class="rp-guide">
+        <summary>Bisherige Adressen</summary>
+        <p class="rp-hint" style="margin: 12px 0 0">Diese Adressen gelten weiter. Manche Werkzeuge und Verzeichnisse kennen nur sie.</p>
+        <dl class="rp-facts" style="padding-top: 8px">
+          <dt>Stream</dt><dd><CopyField :value="stream.legacy.url" :label="`Bisherige Adresse von ${stream.name}`" /></dd>
+          <dt>Playlist M3U</dt><dd><CopyField :value="stream.legacy.m3u" label="Bisherige M3U-Playlist" /></dd>
+          <dt>Playlist PLS</dt><dd><CopyField :value="stream.legacy.pls" label="Bisherige PLS-Playlist" /></dd>
+        </dl>
+      </details>
       <details v-if="manage" class="rp-guide">
         <summary>Erweitert</summary>
         <div class="rp-stack" style="padding-top: 12px">

@@ -1,6 +1,6 @@
 use balancer::routing::{
-    resolve, AliasEntry, AliasTarget, HostEntry, Mode, PlaylistFormat, RoutingTable, StreamEntry,
-    Target,
+    resolve, resolve_request, AliasEntry, AliasTarget, HostEntry, Mode, PlaylistFormat,
+    RoutingTable, StreamEntry, Target,
 };
 
 fn stream(station: &str, stream: &str) -> StreamEntry {
@@ -11,6 +11,7 @@ fn stream(station: &str, stream: &str) -> StreamEntry {
         mode: Mode::Redirect,
         name: station.into(),
         content_type: "audio/mpeg".into(),
+        shoutcast: false,
     }
 }
 
@@ -65,6 +66,7 @@ fn table() -> RoutingTable {
             ),
             alias(None, Some(8010), "/", to_stream("wismar", "mp3")),
         ],
+        ..Default::default()
     }
 }
 
@@ -177,14 +179,16 @@ fn status_paths_resolve_on_station_host_only() {
         resolve(&table(), "listen.visador.example", 80, "/7.html"),
         Some(Target::Status {
             station: "visador".into(),
-            format: "shoutcast-7".into()
+            format: "shoutcast-7".into(),
+            stream: None
         })
     );
     assert_eq!(
         resolve(&table(), "198.51.100.7", 8010, "/currentsong"),
         Some(Target::Status {
             station: "wismar".into(),
-            format: "currentsong".into()
+            format: "currentsong".into(),
+            stream: None
         })
     );
     assert_eq!(
@@ -209,7 +213,8 @@ fn alias_to_status_resolves() {
         resolve(&t, "listen.visador.example", 80, "/stats"),
         Some(Target::Status {
             station: "visador".into(),
-            format: "icecast-json".into()
+            format: "icecast-json".into(),
+            stream: None
         })
     );
 }
@@ -225,4 +230,147 @@ fn unknown_path_is_none() {
         resolve(&table(), "unbekannt.example", 80, "/visador/mp3"),
         None
     );
+}
+
+fn out_table() -> RoutingTable {
+    let mut t = table();
+    t.out_domain = "out.radio.example".into();
+    t.ingest_domains = vec!["in.radio.example".into(), "in-legacy.radio.example".into()];
+    t.ingest = vec![balancer::routing::IngestEntry {
+        station: "wismar".into(),
+        port: 8102,
+    }];
+    let mut aac = stream("wismar", "aac-high");
+    aac.content_type = "audio/aac".into();
+    aac.shoutcast = true;
+    t.streams.push(aac);
+    for s in t.streams.iter_mut() {
+        if s.station == "wismar" && s.stream == "mp3" {
+            s.shoutcast = true;
+        }
+    }
+    t
+}
+
+fn status(station: &str, format: &str, stream: Option<&str>) -> Option<Target> {
+    Some(Target::Status {
+        station: station.into(),
+        format: format.into(),
+        stream: stream.map(Into::into),
+    })
+}
+
+#[test]
+fn out_host_serves_streams_of_its_station() {
+    let t = out_table();
+    assert_eq!(
+        mount(resolve(
+            &t,
+            "Visador.Out.Radio.Example:443",
+            443,
+            "/aac-high"
+        ))
+        .as_deref(),
+        Some("/visador/aac-high")
+    );
+    assert_eq!(
+        mount(resolve(&t, "visador.out.radio.example", 80, "/visador/mp3")).as_deref(),
+        Some("/visador/mp3")
+    );
+    assert!(matches!(
+        resolve(&t, "visador.out.radio.example", 443, "/mp3.pls"),
+        Some(Target::Playlist(_, PlaylistFormat::Pls))
+    ));
+    // Fremde Streams, unbekannte Sender und tiefere Ebenen gehen nicht.
+    assert_eq!(
+        resolve(&t, "visador.out.radio.example", 443, "/wismar/mp3"),
+        None
+    );
+    assert_eq!(resolve(&t, "luebeck.out.radio.example", 443, "/mp3"), None);
+    assert_eq!(
+        resolve(&t, "a.visador.out.radio.example", 443, "/mp3"),
+        None
+    );
+    assert_eq!(
+        resolve(&t, "visador.out.radio.example", 443, "/status-json.xsl"),
+        status("visador", "icecast-json", None)
+    );
+}
+
+#[test]
+fn shoutcast_paths_only_with_shoutcast_streams() {
+    let t = out_table();
+    // visador hat keinen Shoutcast-Stream: keine Shoutcast-Pfade.
+    for path in ["/", "/;", "/7.html", "/stats", "/listen.pls", "/stream/1"] {
+        assert_eq!(
+            resolve(&t, "visador.out.radio.example", 443, path),
+            None,
+            "{path}"
+        );
+    }
+    // wismar: MP3 ist sid 1, AAC sid 2.
+    for path in ["/", "/;", "/;stream.mp3", "/stream", "/stream/1/"] {
+        assert_eq!(
+            mount(resolve(&t, "wismar.out.radio.example", 80, path)).as_deref(),
+            Some("/wismar/mp3"),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        mount(resolve(&t, "wismar.out.radio.example", 80, "/stream/2")).as_deref(),
+        Some("/wismar/aac-high")
+    );
+    assert_eq!(
+        mount(resolve_request(
+            &t,
+            "wismar.out.radio.example",
+            80,
+            "/",
+            "sid=2"
+        ))
+        .as_deref(),
+        Some("/wismar/aac-high")
+    );
+    assert_eq!(
+        resolve_request(&t, "wismar.out.radio.example", 80, "/", "sid=3"),
+        None
+    );
+    assert_eq!(
+        resolve_request(&t, "wismar.out.radio.example", 80, "/", "sid=x"),
+        None
+    );
+    match resolve_request(&t, "wismar.out.radio.example", 80, "/listen.pls", "sid=2") {
+        Some(Target::Playlist(s, PlaylistFormat::Pls)) => assert_eq!(s.stream, "aac-high"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        resolve_request(&t, "wismar.out.radio.example", 80, "/stats", "sid=1&json=1"),
+        status("wismar", "shoutcast-stats", Some("mp3"))
+    );
+    assert_eq!(
+        resolve_request(&t, "wismar.out.radio.example", 80, "/7.html", "sid=2"),
+        status("wismar", "shoutcast-7", Some("aac-high"))
+    );
+    assert_eq!(
+        resolve(&t, "wismar.out.radio.example", 80, "/played"),
+        status("wismar", "played-html", Some("mp3"))
+    );
+    assert_eq!(
+        resolve(&t, "wismar.out.radio.example", 80, "/currentsong"),
+        status("wismar", "currentsong", Some("mp3"))
+    );
+}
+
+#[test]
+fn ingest_port_by_host() {
+    let t = out_table();
+    assert_eq!(t.ingest_port("wismar.in.radio.example"), Some(8102));
+    assert_eq!(
+        t.ingest_port("WISMAR.in-legacy.radio.example:8000"),
+        Some(8102)
+    );
+    assert_eq!(t.ingest_port("wismar.out.radio.example"), None);
+    assert_eq!(t.ingest_port("visador.in.radio.example"), None);
+    assert_eq!(t.ingest_port("in.radio.example"), None);
+    assert_eq!(t.ingest_port("x.wismar.in.radio.example"), None);
 }

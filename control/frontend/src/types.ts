@@ -49,11 +49,36 @@ export interface StationStream {
   enabled: boolean
   delivery_mode: 'redirect' | 'proxy'
   url: string
+  url_http: string
   playlists: { m3u: string; pls: string }
+  legacy: { url: string; m3u: string; pls: string }
+  shoutcast: boolean
+  shoutcast_urls: ShoutcastUrls | null
   urls: StreamUrl[]
 }
 
+/** Adressen eines Shoutcast-kompatiblen Streams; sid ist die Stream-Nummer bei Shoutcast. */
+export interface ShoutcastUrls {
+  sid: number
+  stream: string
+  stream_http: string
+  pls: string
+  stats: string
+  seven: string
+  currentsong: string
+  played: string
+}
+
+export interface IngestAddress {
+  host: string
+  port: number
+  tls: boolean
+}
+
 export interface Connection {
+  ingest: IngestAddress
+  ingest_legacy: IngestAddress | null
+  direct: { host: string; port: number; shoutcast_port: number } | null
   host: string
   port: number
   shoutcast_port: number
@@ -181,7 +206,7 @@ export interface CustomHost {
   dns_checked_at: string | null
 }
 
-export type StatusFormat = 'shoutcast-7' | 'currentsong' | 'icecast-json' | 'played-html'
+export type StatusFormat = 'shoutcast-7' | 'shoutcast-stats' | 'currentsong' | 'icecast-json' | 'played-html'
 
 export interface HostAlias {
   id: string

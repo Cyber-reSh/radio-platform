@@ -28,12 +28,34 @@ final class RoutingTableTest extends ApiTestCase
         $this->assertStatus(200);
         self::assertSame('https://origin.radio.localhost', $body['origin_url']);
         self::assertSame('stream.radio.localhost', $body['platform_host']);
-        self::assertContains(['station' => 'visador', 'stream' => 'mp3', 'mount' => '/visador/mp3', 'mode' => 'redirect', 'name' => 'Visador Radio', 'content_type' => 'audio/mpeg'], $body['streams']);
+        self::assertContains(['station' => 'visador', 'stream' => 'mp3', 'mount' => '/visador/mp3', 'mode' => 'redirect', 'name' => 'Visador Radio', 'content_type' => 'audio/mpeg', 'shoutcast' => false], $body['streams']);
         self::assertCount(6, $body['streams']);
         self::assertSame([['host' => 'listen.visador.example', 'station' => 'visador']], $body['hosts']);
         self::assertContains(['host' => 'listen.visador.example', 'port' => 8040, 'path' => '/visador.mp3', 'target' => ['kind' => 'stream', 'station' => 'visador', 'stream' => 'mp3']], $body['aliases']);
         self::assertContains(['host' => null, 'port' => 8040, 'path' => '/7.html', 'target' => ['kind' => 'status', 'station' => 'visador', 'format' => 'shoutcast-7']], $body['aliases']);
         self::assertSame(64, \strlen($body['version']));
+    }
+
+    public function testRoutingTableCarriesStationHostsAndShoutcast(): void
+    {
+        $station = $this->createStation('visador');
+        $pull = $this->createStation('wismar', 'wismar.fm');
+        $pull->configureSource(Station::SOURCE_PULL, 'icecast', 'https://quelle.example/live');
+        $station->stream('mp3')?->setShoutcast(true);
+        $this->em()->flush();
+
+        $body = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        // .env.test setzt OUT_DOMAIN abweichend von der Vorgabe out.<domain>.
+        self::assertSame('listen.radio.localhost', $body['out_domain']);
+        self::assertSame(['in.radio.localhost', 'in-legacy.radio.localhost'], $body['ingest_domains']);
+        // Nur Sender, die selbst senden, bekommen die Zuspielung; der abholende Sender fehlt.
+        self::assertSame([['station' => 'visador', 'port' => $station->harborPort()]], $body['ingest']);
+        $flags = [];
+        foreach ($body['streams'] as $s) {
+            $flags[$s['station'].'/'.$s['stream']] = $s['shoutcast'];
+        }
+        self::assertTrue($flags['visador/mp3']);
+        self::assertFalse($flags['visador/aac-high']);
     }
 
     public function testRoutingRequiresBalancerToken(): void

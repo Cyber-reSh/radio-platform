@@ -2,6 +2,7 @@ import type { CustomHost, HostAlias, State, StatusFormat } from '@/types'
 
 export const statusFormatLabels: Record<StatusFormat, string> = {
   'shoutcast-7': 'Shoutcast-Status (7.html)',
+  'shoutcast-stats': 'Shoutcast-Status (stats, XML)',
   currentsong: 'Aktueller Titel (currentsong)',
   'icecast-json': 'Icecast-Status (status-json.xsl)',
   'played-html': 'Zuletzt gespielt (played.html)',

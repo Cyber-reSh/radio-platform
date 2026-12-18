@@ -31,6 +31,32 @@ final class StatusControllerTest extends LiveTestCase
         self::assertSame('<html><body>3,1,10,250,3,128,Mötley Crüe - Dr. Feelgood</body></html>', $this->get('/status/visador/shoutcast-7?stream=aac-high'));
     }
 
+    public function testShoutcastStatsAsXmlAndJson(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station);
+        $this->playTitles($station, [['09:58:00', 'Mötley Crüe & <Co>']]);
+        $this->poller([$this->icecastFixture()])->poll();
+
+        $xml = $this->get('/status/visador/shoutcast-stats?stream=aac-high');
+        $this->assertStatus(200);
+        self::assertSame('text/xml; charset=utf-8', $this->client->getResponse()->headers->get('Content-Type'));
+        $doc = simplexml_load_string($xml);
+        self::assertNotFalse($doc);
+        self::assertSame('SHOUTCASTSERVER', $doc->getName());
+        self::assertSame('3', (string) $doc->CURRENTLISTENERS);
+        self::assertSame('1', (string) $doc->STREAMSTATUS);
+        self::assertSame('Mötley Crüe & <Co>', (string) $doc->SONGTITLE);
+        self::assertSame('Visador Radio', (string) $doc->SERVERTITLE);
+        self::assertSame('/aac-high', (string) $doc->STREAMPATH);
+        self::assertSame('https://visador.listen.radio.localhost', (string) $doc->SERVERURL);
+
+        $this->settings()->set('status.max_listeners', 250, null);
+        $json = json_decode($this->get('/status/visador/shoutcast-stats?stream=mp3&json=1'), true, flags: \JSON_THROW_ON_ERROR);
+        self::assertSame(250, $json['maxlisteners']);
+        self::assertSame('audio/mpeg', $json['content']);
+    }
+
     public function testCurrentSongIsUtf8(): void
     {
         $station = $this->createStation('visador');

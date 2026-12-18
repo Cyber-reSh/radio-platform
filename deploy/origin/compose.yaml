@@ -30,6 +30,11 @@ x-control-env: &control-env
   ICECAST_INTERNAL_URL: http://icecast:8000
   ENCODER_AGENT_URL: http://encoder:9100
   ENCODER_PORT_RANGE: ${ENCODER_PORT_RANGE:-8100-8299}
+  INGEST_DOMAIN: ${INGEST_DOMAIN:-in.${PLATFORM_DOMAIN}}
+  INGEST_LEGACY_DOMAIN: ${INGEST_LEGACY_DOMAIN:-in-legacy.${PLATFORM_DOMAIN}}
+  OUT_DOMAIN: ${OUT_DOMAIN:-out.${PLATFORM_DOMAIN}}
+  INGEST_LEGACY_PORT: ${INGEST_LEGACY_PORT:-8000}
+  ENCODER_PORTS_PUBLIC: ${ENCODER_PORTS_PUBLIC:-0}
   ENCODER_PREVIEW_PORT_OFFSET: ${ENCODER_PREVIEW_PORT_OFFSET:-10000}
   LEGACY_LISTENER_PORTS: ${LEGACY_LISTENER_PORTS:-}
   PLATFORM_PUBLIC_IPS: ${PLATFORM_PUBLIC_IPS:-}
@@ -52,8 +57,9 @@ services:
   traefik:
     <<: *restart
     image: ${TRAEFIK_IMAGE:-traefik:v3.6}
-    # Altports aus LEGACY_LISTENER_PORTS werden je ein Eingang „legacy-<port>“; deploy.sh render prüft die Liste und gibt
-    # die Ports frei. exec macht Traefik zu PID 1, damit logrotate es mit USR1 erreicht.
+    # Altports aus LEGACY_LISTENER_PORTS werden je ein Eingang „legacy-<port>“, INGEST_LEGACY_PORT der Eingang
+    # „ingest-legacy“ für Sendeprogramme ohne TLS; deploy.sh render prüft die Werte und gibt die Ports frei. exec macht
+    # Traefik zu PID 1, damit logrotate es mit USR1 erreicht.
     entrypoint:
       - /bin/sh
       - -c
@@ -61,6 +67,9 @@ services:
         for port in $$(printf '%s' "$${LEGACY_LISTENER_PORTS:-}" | tr ',' ' '); do
           set -- "$$@" "--entrypoints.legacy-$$port.address=:$$port"
         done
+        if [ "$${INGEST_LEGACY_PORT:-0}" != 0 ]; then
+          set -- "$$@" "--entrypoints.ingest-legacy.address=:$${INGEST_LEGACY_PORT}"
+        fi
         exec traefik "$$@"
       - traefik
     command:
@@ -106,6 +115,10 @@ services:
       ORIGIN_HOST: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
       TRAEFIK_HSTS_SECONDS: ${TRAEFIK_HSTS_SECONDS:-31536000}
       LEGACY_LISTENER_PORTS: ${LEGACY_LISTENER_PORTS:-}
+      OUT_DOMAIN: ${OUT_DOMAIN:-out.${PLATFORM_DOMAIN}}
+      INGEST_DOMAIN: ${INGEST_DOMAIN:-in.${PLATFORM_DOMAIN}}
+      INGEST_LEGACY_PORT: ${INGEST_LEGACY_PORT:-8000}
+      INGEST_GATEWAY_PORT: ${INGEST_GATEWAY_PORT:-9000}
     ports:
       - "80:80"
       - "443:443"
@@ -198,9 +211,9 @@ services:
       ICECAST_HOST: icecast
       ICECAST_PORT: '8000'
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
-    # Harbor-Ports der Sender (je Sender zwei: Icecast-Port und Port+1 für Shoutcast v1).
-    ports:
-      - "${ENCODER_PORT_RANGE:-8100-8299}:${ENCODER_PORT_RANGE:-8100-8299}"
+    # Harbor-Ports der Sender (je Sender zwei: Icecast-Port und Port+1 für Shoutcast v1). Sendeprogramme erreichen sie
+    # über Traefik und das Gateway im Verteiler; direkt am Server offen sind sie nur mit ENCODER_PORTS_PUBLIC=1
+    # (deploy.sh render schreibt sie dann nach compose.ports.yaml).
     volumes:
       - fallback:/fallback:ro
       - encoder-data:/data
@@ -217,6 +230,11 @@ services:
       CONTROL_TOKEN: ${INTERNAL_TOKEN_BALANCER}
       ROUTING_REFRESH_INTERVAL: ${ROUTING_REFRESH_INTERVAL:-15s}
       BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
+      # Gateway für die Zuspielung; Traefik reicht <kürzel>.INGEST_DOMAIN und den Port ohne TLS hierher.
+      INGEST_GATEWAY_LISTEN: 0.0.0.0:${INGEST_GATEWAY_PORT:-9000}
+      ENCODER_HOST: encoder
+      INGEST_HEADER_TIMEOUT: ${INGEST_HEADER_TIMEOUT:-10s}
+      INGEST_HEADER_MAX_BYTES: ${INGEST_HEADER_MAX_BYTES:-16384}
     volumes:
       - balancer-data:/data
     depends_on:

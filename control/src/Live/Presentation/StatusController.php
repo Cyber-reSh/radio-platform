@@ -32,7 +32,7 @@ final readonly class StatusController
     ) {
     }
 
-    #[Route('/status/{slug}/{format}', name: 'status_page', requirements: ['slug' => '[a-z0-9-]+', 'format' => 'shoutcast-7|currentsong|icecast-json|played-html'], methods: ['GET'])]
+    #[Route('/status/{slug}/{format}', name: 'status_page', requirements: ['slug' => '[a-z0-9-]+', 'format' => 'shoutcast-7|shoutcast-stats|currentsong|icecast-json|played-html'], methods: ['GET'])]
     public function __invoke(string $slug, string $format, Request $request): Response
     {
         $station = $this->em->getRepository(Station::class)->findOneBy(['slug' => $slug]);
@@ -45,6 +45,7 @@ final readonly class StatusController
 
         $response = match ($format) {
             'shoutcast-7' => $this->shoutcast7($station, $snapshot, $stream, $requested !== ''),
+            'shoutcast-stats' => $this->shoutcastStats($station, $snapshot, $stream, $requested !== '', $request->query->getString('json') === '1'),
             'currentsong' => new Response(($this->currentTitle($station, $snapshot) ?? '')."\n", 200, ['Content-Type' => 'text/plain; charset=utf-8']),
             'icecast-json' => $this->icecastJson($station, $snapshot),
             default => $this->playedHtml($station),
@@ -87,6 +88,44 @@ final readonly class StatusController
         ];
 
         return new Response('<html><body>'.implode(',', $fields).'</body></html>', 200, ['Content-Type' => 'text/html; charset=utf-8']);
+    }
+
+    /**
+     * Statusseite `/stats` von Shoutcast DNAS 2 (XML, mit `?json=1` als JSON). Player, Webseiten und Verzeichnisse
+     * lesen daraus Hörerzahl, Titel und Format.
+     */
+    private function shoutcastStats(Station $station, ?LiveSnapshot $snapshot, ?StationStream $stream, bool $single, bool $json): Response
+    {
+        $current = $single && $stream !== null ? ($snapshot->listeners[$stream->template()->slug()] ?? 0) : ($snapshot->listenersTotal ?? 0);
+        $fields = [
+            'CURRENTLISTENERS' => $current,
+            'PEAKLISTENERS' => $snapshot->peakToday ?? 0,
+            'MAXLISTENERS' => $this->settings->int('status.max_listeners'),
+            'UNIQUELISTENERS' => $current,
+            'AVERAGETIME' => 0,
+            'SERVERGENRE' => '',
+            'SERVERURL' => 'https://'.$this->platform->outHostFor($station->slug()),
+            'SERVERTITLE' => $station->name(),
+            'SONGTITLE' => $this->currentTitle($station, $snapshot) ?? '',
+            'STREAMHITS' => 0,
+            'STREAMSTATUS' => ($snapshot->sourceConnected ?? false) ? 1 : 0,
+            'BACKUPSTATUS' => 0,
+            'STREAMLISTED' => 0,
+            'STREAMPATH' => $stream === null ? '/' : '/'.$stream->template()->slug(),
+            'STREAMUPTIME' => 0,
+            'BITRATE' => $stream?->effectiveBitrate() ?? 0,
+            'CONTENT' => $stream?->template()->contentType() ?? 'audio/mpeg',
+            'VERSION' => 'radio-platform',
+        ];
+        if ($json) {
+            return new JsonResponse(array_change_key_case($fields, \CASE_LOWER), 200, ['Content-Type' => 'application/json; charset=utf-8']);
+        }
+        $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><SHOUTCASTSERVER>';
+        foreach ($fields as $name => $value) {
+            $xml .= \sprintf('<%1$s>%2$s</%1$s>', $name, htmlspecialchars((string) $value, \ENT_XML1 | \ENT_QUOTES, 'UTF-8'));
+        }
+
+        return new Response($xml.'</SHOUTCASTSERVER>', 200, ['Content-Type' => 'text/xml; charset=utf-8']);
     }
 
     private function icecastJson(Station $station, ?LiveSnapshot $snapshot): JsonResponse

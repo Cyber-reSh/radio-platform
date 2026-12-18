@@ -1,6 +1,7 @@
 # Feste Router der Plattform. Traefik setzt die Namen aus seiner Umgebung ein (Go-Vorlage, Funktion env).
 # Eigene Domains der Sender kommen über den HTTP-Provider aus control (/api/internal/traefik).
-# Alle Namen unter PLATFORM_DOMAIN teilen ein Wildcard-Zertifikat aus dem Resolver „wildcard“ (DNS-01).
+# Alle Namen unter PLATFORM_DOMAIN teilen ein Wildcard-Zertifikat aus dem Resolver „wildcard“ (DNS-01); die Adressen je
+# Sender (<kürzel>.OUT_DOMAIN, <kürzel>.INGEST_DOMAIN) bekommen je ein eigenes Wildcard-Zertifikat für ihre Ebene.
 http:
   routers:
     # Oberfläche und API. Interne Pfade bleiben im Docker-Netz.
@@ -40,6 +41,23 @@ http:
       entryPoints: [web]
       service: balancer
 
+    # Hörer-Adresse je Sender: <kürzel>.OUT_DOMAIN. HTTPS mit HSTS; HTTP bleibt ohne Weiterleitung offen, weil ältere
+    # Internetradios und Empfänger kein TLS können. HSTS wirkt nur in Browsern, Player werten es nicht aus.
+    out:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`)
+      entryPoints: [websecure]
+      service: balancer
+      middlewares: [hsts]
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "OUT_DOMAIN" }}'
+            sans: ['*.{{ env "OUT_DOMAIN" }}']
+    out-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`)
+      entryPoints: [web]
+      service: balancer
+
     # Origin-Icecast für Weiterleitungen des Verteilers.
     origin:
       rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
@@ -69,6 +87,10 @@ http:
       redirectScheme:
         scheme: https
         permanent: true
+    hsts:
+      headers:
+        stsSeconds: {{ env "TRAEFIK_HSTS_SECONDS" }}
+        stsIncludeSubdomains: false
     secure-headers:
       headers:
         stsSeconds: {{ env "TRAEFIK_HSTS_SECONDS" }}
@@ -103,3 +125,30 @@ http:
         servers:
           - url: http://balancer:{{ $port }}
 {{- end }}{{ end }}
+
+# Zuspielung je Sender: <kürzel>.INGEST_DOMAIN auf 443 mit TLS, ohne TLS <kürzel>.INGEST_LEGACY_DOMAIN auf
+# INGEST_LEGACY_PORT. Traefik beendet TLS und reicht die Verbindung als TCP an das Gateway im Verteiler; das ordnet sie über
+# den Host der Anfrage dem Sender zu. Ein HTTP-Router ginge nicht: Sendeprogramme schicken den Ton ohne Längenangabe.
+tcp:
+  routers:
+    ingest:
+      rule: HostSNIRegexp(`^[a-z0-9-]+\.{{ env "INGEST_DOMAIN" | replace "." "\\." }}$`)
+      entryPoints: [websecure]
+      service: ingest
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "INGEST_DOMAIN" }}'
+            sans: ['*.{{ env "INGEST_DOMAIN" }}']
+{{- if and (env "INGEST_LEGACY_PORT") (ne (env "INGEST_LEGACY_PORT") "0") }}
+    # Ohne TLS gibt es keinen Servernamen auf TCP-Ebene; das Gateway liest den Host aus der Anfrage.
+    ingest-legacy:
+      rule: HostSNI(`*`)
+      entryPoints: [ingest-legacy]
+      service: ingest
+{{- end }}
+  services:
+    ingest:
+      loadBalancer:
+        servers:
+          - address: balancer:{{ env "INGEST_GATEWAY_PORT" }}

@@ -23,7 +23,7 @@ final readonly class RoutingTable
     }
 
     /**
-     * @return array{version: string, origin_url: string, platform_host: string, streams: list<array<string, string>>, hosts: list<array<string, string>>, aliases: list<array<string, mixed>>}
+     * @return array{version: string, origin_url: string, platform_host: string, streams: list<array<string, string|bool>>, hosts: list<array<string, string>>, aliases: list<array<string, mixed>>, out_domain: string, ingest_domains: list<string>, ingest: list<array{station: string, port: int}>}
      */
     public function build(): array
     {
@@ -31,11 +31,15 @@ final readonly class RoutingTable
         $stations = $this->em->getRepository(Station::class)->findBy([], ['slug' => 'ASC']);
         $enabled = [];
         $streams = [];
+        $ingest = [];
         foreach ($stations as $station) {
             if (!$station->isEnabled()) {
                 continue;
             }
             $enabled[$station->slug()] = true;
+            if ($station->sourceMode() === Station::SOURCE_PUSH) {
+                $ingest[] = ['station' => $station->slug(), 'port' => $station->harborPort()];
+            }
             foreach ($station->streams() as $stream) {
                 if (!$stream->isEnabled()) {
                     continue;
@@ -47,6 +51,7 @@ final readonly class RoutingTable
                     'mode' => $stream->deliveryMode(),
                     'name' => $station->name(),
                     'content_type' => $stream->template()->contentType(),
+                    'shoutcast' => $stream->isShoutcast(),
                 ];
             }
         }
@@ -85,6 +90,9 @@ final readonly class RoutingTable
             'streams' => $streams,
             'hosts' => $hosts,
             'aliases' => $aliases,
+            'out_domain' => $this->platform->outDomain,
+            'ingest_domains' => array_values(array_filter([$this->platform->ingestDomain, $this->platform->ingestLegacyPort === null ? null : $this->platform->ingestLegacyDomain])),
+            'ingest' => $ingest,
         ];
 
         return ['version' => hash('sha256', (string) json_encode($content, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))] + $content;

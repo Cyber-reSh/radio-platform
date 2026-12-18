@@ -10,6 +10,10 @@ http:
       rule: Host(`origin.radio.test`) && !PathPrefix(`/admin`)
       entryPoints: [web]
       service: icecast
+    out-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.out\.radio\.test$`)
+      entryPoints: [web]
+      service: balancer
   services:
     balancer:
       loadBalancer:
@@ -19,3 +23,22 @@ http:
       loadBalancer:
         servers:
           - url: http://icecast:8000
+
+# Zuspielung wie in deploy/origin/traefik/dynamic.yml: TLS über 443 mit Servername, ohne TLS über 8000, beides als TCP
+# zum Gateway im Verteiler.
+tcp:
+  routers:
+    ingest:
+      rule: HostSNIRegexp(`^[a-z0-9-]+\.in\.radio\.test$`)
+      entryPoints: [websecure]
+      service: ingest
+      tls: {}
+    ingest-legacy:
+      rule: HostSNI(`*`)
+      entryPoints: [ingest-legacy]
+      service: ingest
+  services:
+    ingest:
+      loadBalancer:
+        servers:
+          - address: balancer:9000

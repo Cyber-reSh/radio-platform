@@ -20,7 +20,7 @@ class HostAlias
 {
     public const KIND_STREAM = 'stream';
     public const KIND_STATUS = 'status';
-    public const STATUS_FORMATS = ['shoutcast-7', 'currentsong', 'icecast-json', 'played-html'];
+    public const STATUS_FORMATS = ['shoutcast-7', 'shoutcast-stats', 'currentsong', 'icecast-json', 'played-html'];
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

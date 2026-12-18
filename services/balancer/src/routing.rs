@@ -13,6 +13,21 @@ pub struct RoutingTable {
     pub hosts: Vec<HostEntry>,
     #[serde(default)]
     pub aliases: Vec<AliasEntry>,
+    /// Domain der Hörer-Adressen je Sender: `<kürzel>.<out_domain>`. Leer: keine solchen Adressen.
+    #[serde(default)]
+    pub out_domain: String,
+    /// Domains der Zuspielung je Sender: `<kürzel>.<domain>` (mit TLS und ohne).
+    #[serde(default)]
+    pub ingest_domains: Vec<String>,
+    /// Harbor-Port je Sender im Encoder, Ziel des Gateways für die Zuspielung.
+    #[serde(default)]
+    pub ingest: Vec<IngestEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngestEntry {
+    pub station: String,
+    pub port: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +40,9 @@ pub struct StreamEntry {
     pub name: String,
     #[serde(default)]
     pub content_type: String,
+    /// Shoutcast-kompatibel: Der Stream bekommt auf `<kürzel>.<out_domain>` die Pfade und Seiten von Shoutcast.
+    #[serde(default)]
+    pub shoutcast: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +83,12 @@ pub enum PlaylistFormat {
 pub enum Target {
     Stream(StreamEntry),
     Playlist(StreamEntry, PlaylistFormat),
-    Status { station: String, format: String },
+    Status {
+        station: String,
+        format: String,
+        /// Stream, auf den sich die Seite bezieht (`?stream=` bei control); ohne Angabe wählt control.
+        stream: Option<String>,
+    },
 }
 
 /// Statuspfade im alten Format und ihr Name bei control.
@@ -73,6 +96,16 @@ pub const STATUS_PATHS: [(&str, &str); 4] = [
     ("/7.html", "shoutcast-7"),
     ("/currentsong", "currentsong"),
     ("/status-json.xsl", "icecast-json"),
+    ("/played.html", "played-html"),
+];
+
+/// Shoutcast-Pfade auf der Hörer-Adresse eines Senders und ihr Name bei control.
+pub const SHOUTCAST_STATUS_PATHS: [(&str, &str); 6] = [
+    ("/7.html", "shoutcast-7"),
+    ("/currentsong", "currentsong"),
+    ("/stats", "shoutcast-stats"),
+    ("/statistics", "shoutcast-stats"),
+    ("/played", "played-html"),
     ("/played.html", "played-html"),
 ];
 
@@ -112,6 +145,54 @@ impl RoutingTable {
             .find(|s| s.station == station && s.stream == stream)
     }
 
+    /// Sender aus `<kürzel>.<domain>`, wenn es ihn in der Tabelle gibt.
+    fn subdomain_station<'a>(&'a self, host: &str, domain: &str) -> Option<&'a str> {
+        let domain = domain.trim().trim_end_matches('.');
+        if domain.is_empty() {
+            return None;
+        }
+        let label = host.strip_suffix(domain)?.strip_suffix('.')?;
+        if label.is_empty() || label.contains('.') {
+            return None;
+        }
+        self.streams
+            .iter()
+            .map(|s| s.station.as_str())
+            .chain(self.ingest.iter().map(|i| i.station.as_str()))
+            .find(|s| s.eq_ignore_ascii_case(label))
+    }
+
+    /// Sender der Hörer-Adresse `<kürzel>.<out_domain>`.
+    pub fn out_station(&self, host: &str) -> Option<&str> {
+        let (host, _) = normalize(host, "/");
+        self.subdomain_station(&host, &self.out_domain.to_ascii_lowercase())
+    }
+
+    /// Harbor-Port des Senders zur Adresse der Zuspielung (`<kürzel>.<domain>` aus `ingest_domains`).
+    pub fn ingest_port(&self, host: &str) -> Option<u16> {
+        let (host, _) = normalize(host, "/");
+        let station = self
+            .ingest_domains
+            .iter()
+            .find_map(|d| self.subdomain_station(&host, &d.to_ascii_lowercase()))?;
+        self.ingest
+            .iter()
+            .find(|i| i.station == station)
+            .map(|i| i.port)
+    }
+
+    /// Shoutcast-kompatible Streams eines Senders in fester Reihenfolge: MP3 zuerst, dann nach Name.
+    /// Die Stelle in dieser Liste ist die Stream-Nummer von Shoutcast (`sid`, ab 1).
+    pub fn shoutcast_streams(&self, station: &str) -> Vec<&StreamEntry> {
+        let mut list: Vec<&StreamEntry> = self
+            .streams
+            .iter()
+            .filter(|s| s.station == station && s.shoutcast)
+            .collect();
+        list.sort_by_key(|s| (s.content_type != "audio/mpeg", s.stream.clone()));
+        list
+    }
+
     fn host_station(&self, host: &str) -> Option<&str> {
         self.hosts
             .iter()
@@ -138,6 +219,7 @@ impl RoutingTable {
             AliasTarget::Status { station, format } => Some(Target::Status {
                 station: station.clone(),
                 format: format.clone(),
+                stream: None,
             }),
         }
     }
@@ -154,6 +236,30 @@ impl AliasTarget {
 /// Löst eine Anfrage auf. Vorrang: Alias mit Host und Port, Alias mit Host, Alias mit Port,
 /// `/{station}/{stream}`, `/{station}/{stream}.m3u|.pls`, Statuspfade auf Hosts oder Ports eines Senders.
 pub fn resolve(table: &RoutingTable, host: &str, port: u16, path: &str) -> Option<Target> {
+    resolve_request(table, host, port, path, "")
+}
+
+/// Wert eines Parameters aus der Abfrage (`a=1&b=2`).
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value)
+}
+
+/// Wie [`resolve`], mit der Abfrage für die Stream-Nummer von Shoutcast (`?sid=`).
+pub fn resolve_request(
+    table: &RoutingTable,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: &str,
+) -> Option<Target> {
+    if let Some(station) = table.out_station(host) {
+        return resolve_out(table, station, path, query);
+    }
     let (host, path) = normalize(host, path);
     let alias_path = |a: &AliasEntry| normalize("", &a.path).1 == path;
     let host_matches = |a: &AliasEntry| {
@@ -209,6 +315,72 @@ pub fn resolve(table: &RoutingTable, host: &str, port: u16, path: &str) -> Optio
         .map(|(_, format)| Target::Status {
             station: status_station.to_owned(),
             format: (*format).to_owned(),
+            stream: None,
+        })
+}
+
+/// Hörer-Adresse eines Senders (`<kürzel>.<out_domain>`): `/<stream>`, `/<stream>.m3u|.pls`, `/status-json.xsl`.
+/// Hat der Sender Shoutcast-kompatible Streams, gelten dazu `/`, `/;`, `/stream/<sid>`, `/listen.pls` und die
+/// Statusseiten von Shoutcast; `?sid=` wählt den Stream, ohne Angabe gilt der erste.
+fn resolve_out(table: &RoutingTable, station: &str, path: &str, query: &str) -> Option<Target> {
+    let (_, path) = normalize("", path);
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let single = match segments.as_slice() {
+        [one] => Some(*one),
+        [prefix, one] if *prefix == station => Some(*one),
+        _ => None,
+    };
+    if let Some(last) = single.filter(|s| !s.is_empty()) {
+        let (stream, playlist) = match last.rsplit_once('.') {
+            Some((name, "m3u")) => (name, Some(PlaylistFormat::M3u)),
+            Some((name, "pls")) => (name, Some(PlaylistFormat::Pls)),
+            _ => (last, None),
+        };
+        if let Some(entry) = table.stream(station, stream) {
+            return Some(match playlist {
+                Some(format) => Target::Playlist(entry.clone(), format),
+                None => Target::Stream(entry.clone()),
+            });
+        }
+    }
+    if path == "/status-json.xsl" {
+        return Some(Target::Status {
+            station: station.to_owned(),
+            format: "icecast-json".into(),
+            stream: None,
+        });
+    }
+
+    let shoutcast = table.shoutcast_streams(station);
+    if shoutcast.is_empty() {
+        return None;
+    }
+    let by_sid = |sid: Option<&str>| -> Option<&StreamEntry> {
+        let index: usize = match sid {
+            None | Some("") => 1,
+            Some(raw) => raw.parse().ok()?,
+        };
+        index.checked_sub(1).and_then(|i| shoutcast.get(i)).copied()
+    };
+    let sid = query_value(query, "sid");
+    match segments.as_slice() {
+        [""] | ["stream"] => return by_sid(sid).cloned().map(Target::Stream),
+        ["stream", number] => return by_sid(Some(number)).cloned().map(Target::Stream),
+        ["listen.pls"] => {
+            return by_sid(sid)
+                .cloned()
+                .map(|entry| Target::Playlist(entry, PlaylistFormat::Pls))
+        }
+        _ => {}
+    }
+    let entry = by_sid(sid)?;
+    SHOUTCAST_STATUS_PATHS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, format)| Target::Status {
+            station: station.to_owned(),
+            format: (*format).to_owned(),
+            stream: Some(entry.stream.clone()),
         })
 }
 

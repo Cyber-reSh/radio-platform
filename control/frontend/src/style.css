@@ -369,4 +369,6 @@
 .rp-stream__sub { margin: 2px 0 0; color: var(--bc-text-quiet); font-size: 13px; }
 .rp-stream__state { display: flex; gap: 10px; align-items: center; font-weight: 700; color: var(--bc-text); }
 .rp-stream .rp-guide { margin-top: 12px; }
+.rp-stream__shoutcast { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--bc-rule-soft); }
+.rp-stream__shoutcast .rp-stream__state { font-weight: 600; }
 .rp-streams { display: grid; gap: 16px; }
