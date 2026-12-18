@@ -145,12 +145,25 @@ render() {
     fi
   } > "$PORTS_FILE.tmp"
   mv "$PORTS_FILE.tmp" "$PORTS_FILE"
+  check_compose
+}
+
+# Lässt compose die Dateien zusammenführen, bevor etwas gebaut oder gestartet wird. So fällt ein Fehler in .env oder
+# compose.ports.yaml hier auf, mit der Meldung von compose.
+check_compose() {
+  local out version
+  version="$(current_version)"
+  # Vor der ersten Installation gibt es keine Version; für die Prüfung reicht ein Platzhalter.
+  if ! out="$(compose "${version:-0.0.0}" config --quiet 2>&1)"; then
+    fail "compose kann die Einstellungen nicht lesen: ${out##*$'\n'} Prüfe .env und starte „deploy.sh render“ erneut. Es wurde nichts geändert."
+  fi
 }
 
 # Speichergrenzen aus SERVICE_MEMORY_LIMITS („dienst=grenze“, durch Komma getrennt, etwa encoder=2g,postgres=512m).
 # Gedacht für Server, die die Plattform mit anderen Diensten teilen. Läuft in der aufrufenden Shell, damit ein Fehler
 # render abbricht.
-MEMORY_LIMIT_SERVICES="${REQUIRED_SERVICES[*]} worker migrate"
+# REQUIRED_SERVICES enthält worker schon; migrate läuft nur beim Ausrollen.
+MEMORY_LIMIT_SERVICES="${REQUIRED_SERVICES[*]} migrate"
 declare -A MEMORY_LIMITS=()
 read_memory_limits() {
   local raw item name value items=()
