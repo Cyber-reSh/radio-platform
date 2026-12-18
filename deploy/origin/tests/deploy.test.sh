@@ -215,11 +215,24 @@ run render > /dev/null 2>&1
 grep -q '^    mem_limit: 512m$' "$WORK/ports.yaml" && grep -q '^networks:$' "$WORK/ports.yaml"
 report $? "grenzen und proxy zusammen ergeben gültige abschnitte" "$(cat "$WORK/ports.yaml")"
 echo 'FRONT_PROXY_NETWORK=' >> "$WORK/.env"
+# Grenzen für traefik und balancer landen in deren Abschnitt, kein Dienst erscheint zweimal.
+printf '%s\n' FRONT_PROXY_NETWORK=root_netbird LEGACY_LISTENER_PORTS=8040 'SERVICE_MEMORY_LIMITS=traefik=256m,balancer=128m,encoder=2g' >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "grenzen für traefik und balancer neben proxy und altports" "$(cat "$WORK/ports.yaml")"
+[ "$(grep -c '^  traefik:$' "$WORK/ports.yaml")" = 1 ] && [ "$(grep -c '^  balancer:$' "$WORK/ports.yaml")" = 1 ] \
+  && sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'mem_limit: 256m' \
+  && sed -n '/^  balancer:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'mem_limit: 128m' \
+  && sed -n '/^  balancer:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'BALANCER_LISTEN'
+report $? "jeder dienst steht nur einmal in der datei" "$(cat "$WORK/ports.yaml")"
+printf '%s\n' FRONT_PROXY_NETWORK= LEGACY_LISTENER_PORTS= 'SERVICE_MEMORY_LIMITS=encoder=1g,encoder=2g' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "nennt encoder zweimal"
+report $? "doppelter dienst bricht ab" "$out"
 echo 'SERVICE_MEMORY_LIMITS=datenbank=1g' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“"
 report $? "unbekannter dienst bei speichergrenzen wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=encoder=viel' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "Die Grenze für encoder"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Die Grenze für encoder"
 report $? "ungültige speichergrenze wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
 
