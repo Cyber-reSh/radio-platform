@@ -10,7 +10,7 @@ WORKDIR /build/frontend
 COPY control/frontend/package.json control/frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY control/frontend/ ./
-RUN mkdir -p /build/public && npx vite build
+RUN mkdir -p /build/public && npx vite build && npx vite build --config vite.player.config.ts && node scripts/size-player.mjs
 
 FROM ${COMPOSER_IMAGE} AS composer
 
@@ -43,6 +43,7 @@ COPY control/ ./
 COPY VERSION ./VERSION
 COPY --from=vendor /build/vendor ./vendor
 COPY --from=frontend /build/public/app ./public/app
+COPY --from=frontend /build/public/player ./public/player
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
  && mkdir -p var/cache var/log /fallback \
  && composer dump-autoload --no-dev --classmap-authoritative --no-interaction \

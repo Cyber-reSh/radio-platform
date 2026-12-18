@@ -205,8 +205,32 @@ out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/stats?sid=1')
 printf '%s' "$out" | grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' && printf '%s' "$out" | grep -q '<STREAMSTATUS>1</STREAMSTATUS>'
 report $? "shoutcast-statusseite stats" "$out"
 
+# Player zum Einbetten: über die API anlegen, dann die öffentlichen Pfade auf der Hörer-Adresse über Traefik.
+player="$(api POST /api/stations/e2e/players '{"name":"Gesamtlauf","src":"e2e-player","options":{"stream":"aac-high","fallback_stream":"mp3"}}')"
+report $? "player über die api angelegt" "$player"
+player_id="$(printf '%s' "$player" | json 'd["id"]')"
+out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' -H 'Origin: https://www.sender.example' http://traefik/player.js | tr -d '\r')"
+printf '%s' "$out" | grep -q '^HTTP/1.1 200' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+report $? "player.js auf der hörer-adresse mit cors" "$(printf '%s' "$out" | head -n 1)"
+out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id.json")"
+printf '%s' "$out" | json 'd["id"] and d["options"]["stream"] == "aac-high" and d["streams"]["aac-high"]["url"].endswith("/aac-high?src=e2e-player")' | grep -qx True
+report $? "einstellungen des players als json" "$out"
+out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id")"
+printf '%s' "$out" | json 'd["station"]["name"] != "" and "history" in d' | grep -qx True
+report $? "now-playing mit sendername" "$out"
+out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id")"
+printf '%s' "$out" | grep -q '<radio-player data-player=' && printf '%s' "$out" | grep -q ' 200$'
+report $? "popup-seite des players" "$(printf '%s' "$out" | tail -c 40)"
+out="$(tools curl -s -D - -o /dev/null -H "Host: $STREAM_HOST" -H 'Origin: https://www.sender.example' 'http://balancer:8080/e2e/aac-high?src=e2e-player' | tr -d '\r')"
+printf '%s' "$out" | grep -q '^HTTP/1.1 302' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+report $? "weiterleitung des streams trägt cors" "$(printf '%s' "$out" | head -n 1)"
+api PATCH "/api/stations/e2e/players/$player_id" '{"enabled":false}' >/dev/null
+out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id.json")"
+printf '%s' "$out" | grep -q 'player_not_found' && printf '%s' "$out" | grep -q ' 404$'
+report $? "abgeschalteter player antwortet mit 404" "$out"
+
 out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
-[ "$out" = '{"http":{"routers":{}}}' ]
+[ "$out" = '{}' ]
 report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
 
 # Hörerstatistik: drei Hörer mit eigenem Player und Verbreitungsweg über Traefik, einer bricht früh ab. Traefik schreibt

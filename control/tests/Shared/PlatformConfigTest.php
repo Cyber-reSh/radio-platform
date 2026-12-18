@@ -31,6 +31,17 @@ final class PlatformConfigTest extends TestCase
         self::assertFalse($c->encoderPortsPublic);
     }
 
+    public function testOutHostResolvesStation(): void
+    {
+        $c = $this->config();
+        self::assertSame('wismar', $c->stationSlugFromOutHost('wismar.out.radio.example'));
+        self::assertSame('wismar', $c->stationSlugFromOutHost('Wismar.Out.Radio.Example.:443'));
+        self::assertNull($c->stationSlugFromOutHost('a.b.out.radio.example'));
+        self::assertNull($c->stationSlugFromOutHost('out.radio.example'));
+        self::assertNull($c->stationSlugFromOutHost('wismar.in.radio.example'));
+        self::assertSame('luebeck', $this->config(['outDomain' => 'hoeren.example.org'])->stationSlugFromOutHost('luebeck.hoeren.example.org'));
+    }
+
     public function testOtherValuesAreUsed(): void
     {
         $c = $this->config(['ingestDomain' => 'Zuspielung.Example.ORG.', 'ingestLegacyDomain' => 'alt.example.org', 'outDomain' => 'hoeren.example.org', 'ingestLegacyPort' => '8443', 'encoderPortsPublic' => '1']);

@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Player;
+
+use App\Encoder\Domain\TrackPlay;
+use App\Settings\Application\SettingsRegistry;
+use App\Tests\Support\ApiTestCase;
+
+final class PublicPlayerControllerTest extends ApiTestCase
+{
+    private const HOST = ['Host' => 'visador.listen.radio.localhost'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->service(SettingsRegistry::class)->set('player.cover_source', 'off', null);
+    }
+
+    /** @param array<string, mixed> $options */
+    private function createPlayer(array $options = ['stream' => 'aac-high', 'fallback_stream' => 'mp3']): string
+    {
+        $this->login($this->createUser());
+        $this->createStation();
+        $id = $this->json('POST', '/api/stations/visador/players', ['name' => 'Seitenleiste', 'src' => 'hlsports', 'options' => $options])['id'];
+        $this->client->request('GET', '/api/logout');
+
+        return $id;
+    }
+
+    private function header(string $name): ?string
+    {
+        return $this->client->getResponse()->headers->get($name);
+    }
+
+    public function testPlayerJsonAndCors(): void
+    {
+        $id = $this->createPlayer();
+        $body = $this->json('GET', '/player/'.$id.'.json', null, self::HOST);
+        $this->assertStatus(200);
+        self::assertSame('*', $this->header('Access-Control-Allow-Origin'));
+        self::assertSame('glass', $body['options']['style']);
+        self::assertSame('https://visador.listen.radio.localhost', $body['base_url']);
+        self::assertSame('https://visador.listen.radio.localhost/aac-high?src=hlsports', $body['streams']['aac-high']['url']);
+        self::assertArrayHasKey('mp3', $body['streams']);
+        self::assertSame([1, 2, 5, 10, 30], $body['timing']['retry_delays']);
+        self::assertSame('Visador Radio', $body['station']['name']);
+        self::assertNull($body['station']['logo_url']);
+        self::assertNull($this->header('Set-Cookie'));
+    }
+
+    public function testTimingFollowsSettings(): void
+    {
+        $id = $this->createPlayer();
+        $this->service(SettingsRegistry::class)->set('player.retry_delays', ['3', '7'], null);
+        $this->service(SettingsRegistry::class)->set('player.poll_seconds', 30, null);
+        $body = $this->json('GET', '/player/'.$id.'.json', null, self::HOST);
+        self::assertSame([3, 7], $body['timing']['retry_delays']);
+        self::assertSame(30, $body['timing']['poll_seconds']);
+    }
+
+    public function testUnknownOrDisabledPlayer404(): void
+    {
+        $id = $this->createPlayer();
+        foreach (['/player/00000000-0000-7000-8000-000000000000.json', '/player/kaputt.json'] as $path) {
+            $body = $this->json('GET', $path, null, self::HOST);
+            $this->assertStatus(404);
+            self::assertSame('player_not_found', $body['error']['code']);
+            self::assertSame('Diesen Player gibt es nicht mehr. Bitte den Einbettungscode im Baukasten neu kopieren.', $body['error']['message']);
+            self::assertSame('*', $this->header('Access-Control-Allow-Origin'));
+        }
+
+        $this->createStation('luebeck', 'Radio Lübeck');
+        $this->json('GET', '/player/'.$id.'.json', null, ['Host' => 'luebeck.listen.radio.localhost']);
+        $this->assertStatus(404, 'Player eines anderen Senders');
+
+        $this->login($this->createUser('zwei@example.org'));
+        $this->json('PATCH', '/api/stations/visador/players/'.$id, ['enabled' => false]);
+        $this->json('GET', '/player/'.$id.'.json', null, self::HOST);
+        $this->assertStatus(404, 'Abgeschalteter Player');
+    }
+
+    public function testForeignHostIsRejected(): void
+    {
+        $id = $this->createPlayer();
+        $body = $this->json('GET', '/player/'.$id.'.json', null, ['Host' => 'radio.localhost']);
+        $this->assertStatus(404);
+        self::assertSame('station_not_found', $body['error']['code']);
+    }
+
+    public function testScriptAndPinnedScript(): void
+    {
+        $this->createPlayer();
+        $this->client->request('GET', '/player.js', [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(200);
+        self::assertStringContainsString('radio-player', (string) $this->client->getResponse()->getContent());
+        self::assertStringContainsString('max-age=300', (string) $this->header('Cache-Control'));
+        self::assertSame('*', $this->header('Access-Control-Allow-Origin'));
+
+        $version = trim((string) $this->json('GET', '/api/meta')['version']);
+        $this->client->request('GET', '/player-'.$version.'.js', [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(200);
+        self::assertStringContainsString('immutable', (string) $this->header('Cache-Control'));
+
+        $this->client->request('GET', '/player-0.0.1.js', [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(404);
+        self::assertStringContainsString('Einbettungscode im Baukasten neu', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testPopupHtml(): void
+    {
+        $id = $this->createPlayer();
+        $this->client->request('GET', '/player/'.$id, [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(200);
+        $html = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('data-form="popup"', $html);
+        self::assertStringContainsString('<title>Visador Radio · Radio hören</title>', $html);
+        self::assertMatchesRegularExpression('~<script src="/player-[0-9a-z.]+\.js" defer>~', $html);
+    }
+
+    public function testNowPlayingUsesPlayerOptions(): void
+    {
+        $id = $this->createPlayer(['stream' => 'mp3', 'history_length' => 1, 'listeners' => true]);
+        $station = $this->em()->getRepository(\App\Stations\Domain\Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertNotNull($station);
+        $first = new TrackPlay($station, new \DateTimeImmutable('-10 minutes'), 'A - Eins', 'A', 'Eins', []);
+        $first->end(new \DateTimeImmutable('-6 minutes'));
+        $second = new TrackPlay($station, new \DateTimeImmutable('-6 minutes'), 'B - Zwei', 'B', 'Zwei', []);
+        $second->end(new \DateTimeImmutable('-3 minutes'));
+        $this->em()->persist($first);
+        $this->em()->persist($second);
+        $this->em()->persist(new TrackPlay($station, new \DateTimeImmutable('-3 minutes'), 'C - Drei', 'C', 'Drei', []));
+        $this->em()->flush();
+
+        $body = $this->json('GET', '/now-playing.json?player='.$id, null, self::HOST);
+        $this->assertStatus(200);
+        self::assertSame('Drei', $body['track']['title']);
+        self::assertSame(['Zwei'], array_column($body['history'], 'title'));
+        self::assertSame(0, $body['listeners']);
+        self::assertSame('Visador Radio', $body['station']['name']);
+        self::assertArrayNotHasKey('has_logo', $body['station']);
+        self::assertSame('*', $this->header('Access-Control-Allow-Origin'));
+    }
+
+    public function testLevelsAreNotCachedByBrowsers(): void
+    {
+        $this->createPlayer();
+        $body = $this->json('GET', '/now-playing/levels.json', null, self::HOST);
+        $this->assertStatus(200);
+        self::assertArrayHasKey('peak', $body);
+        self::assertStringContainsString('no-store', (string) $this->header('Cache-Control'));
+    }
+
+    public function testPlayerPathsReachableDuringSetup(): void
+    {
+        $paths = $this->service(SettingsRegistry::class)->list('setup.exempt_paths');
+        self::assertContains('/player', $paths);
+        self::assertContains('/now-playing', $paths);
+    }
+}

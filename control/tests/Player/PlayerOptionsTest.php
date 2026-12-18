@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Player;
+
+use App\Delivery\Domain\CustomHost;
+use App\Player\Application\PlayerOptions;
+use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\ApiException;
+use App\Tests\Support\ApiTestCase;
+
+final class PlayerOptionsTest extends ApiTestCase
+{
+    public function testDefaultsAreComplete(): void
+    {
+        $station = $this->createStation();
+        $options = $this->service(PlayerOptions::class)->normalize($station, ['stream' => 'mp3']);
+        self::assertSame([
+            'style' => 'glass', 'form' => 'capsule', 'corner' => 'bottom-right', 'offset' => 16, 'theme' => 'auto',
+            'accent' => '#ff375f', 'background' => null, 'logo' => true, 'cover' => true, 'meter' => 'level',
+            'history' => true, 'history_length' => 5, 'listeners' => false, 'volume' => 80, 'stream' => 'mp3',
+            'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null,
+        ], $options);
+    }
+
+    public function testHostMustBeAReadyDomainOfTheStation(): void
+    {
+        $station = $this->createStation();
+        $host = new CustomHost($station, 'listen.visador.example');
+        $this->em()->persist($host);
+        $this->em()->flush();
+        $options = $this->service(PlayerOptions::class);
+        try {
+            $options->normalize($station, ['stream' => 'mp3', 'host' => 'listen.visador.example']);
+            self::fail('Eine Domain ohne bestandene Prüfung darf der Player nicht nutzen.');
+        } catch (ApiException $e) {
+            self::assertSame('Die Domain listen.visador.example ist bei diesem Sender noch nicht bereit. Warte, bis DNS und Zertifikat unter Adressen geprüft sind, oder nimm die Hörer-Adresse.', $e->details['fields']['host']);
+        }
+        $host->recordDnsCheck(true, 'ok', new \DateTimeImmutable());
+        $host->recordTlsCheck(true, 'ok');
+        $this->em()->flush();
+        self::assertSame('listen.visador.example', $options->normalize($station, ['stream' => 'mp3', 'host' => 'listen.visador.example'])['host']);
+    }
+
+    public function testRejectsUnknownStyle(): void
+    {
+        $station = $this->createStation();
+        try {
+            $this->service(PlayerOptions::class)->normalize($station, ['stream' => 'mp3', 'style' => 'neon']);
+            self::fail('neon darf kein Stil sein');
+        } catch (ApiException $e) {
+            self::assertSame(422, $e->status);
+            self::assertStringContainsString('glass, console oder station', $e->getMessage());
+            self::assertArrayHasKey('style', $e->details['fields']);
+        }
+    }
+
+    public function testHistoryLengthRespectsSetting(): void
+    {
+        $user = $this->createUser();
+        $station = $this->createStation();
+        $this->service(SettingsRegistry::class)->set('player.history_max', 3, $user);
+        $options = $this->service(PlayerOptions::class);
+        self::assertSame(3, $options->normalize($station, ['stream' => 'mp3', 'history_length' => 3])['history_length']);
+        $this->expectException(ApiException::class);
+        $options->normalize($station, ['stream' => 'mp3', 'history_length' => 4]);
+    }
+
+    public function testAccentMustBeHex(): void
+    {
+        $station = $this->createStation();
+        $options = $this->service(PlayerOptions::class);
+        self::assertSame('#1f9fd6', $options->normalize($station, ['stream' => 'mp3', 'accent' => '#1F9FD6'])['accent']);
+        $this->expectException(ApiException::class);
+        $options->normalize($station, ['stream' => 'mp3', 'accent' => '#12345']);
+    }
+
+    public function testMergesWithCurrentOptions(): void
+    {
+        $station = $this->createStation();
+        $options = $this->service(PlayerOptions::class);
+        $current = $options->normalize($station, ['stream' => 'mp3', 'style' => 'console']);
+        $merged = $options->normalize($station, ['cover' => false], $current);
+        self::assertSame('console', $merged['style']);
+        self::assertFalse($merged['cover']);
+    }
+
+    public function testUnknownKeyIsRejected(): void
+    {
+        $station = $this->createStation();
+        $this->expectException(ApiException::class);
+        $this->expectExceptionMessage('„farbe“');
+        $this->service(PlayerOptions::class)->normalize($station, ['stream' => 'mp3', 'farbe' => 'rot']);
+    }
+}

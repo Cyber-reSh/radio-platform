@@ -1,0 +1,22 @@
+/** Alle Texte des Players an einer Stelle. */
+export const t = {
+  play: 'Wiedergabe starten',
+  pause: 'Wiedergabe anhalten',
+  live: 'Live',
+  loading: 'Verbindet …',
+  retrying: 'Verbindung unterbrochen, verbindet neu …',
+  failed: 'Der Stream ist gerade nicht erreichbar. Wir versuchen es gleich noch einmal.',
+  retry: 'Erneut versuchen',
+  volume: 'Lautstärke',
+  mute: 'Stumm schalten',
+  unmute: 'Ton einschalten',
+  collapse: 'Player einklappen',
+  expand: 'Player ausklappen',
+  popup: 'Im eigenen Fenster öffnen',
+  history: 'Zuletzt gespielt',
+  listeners: (n: number) => (n === 1 ? '1 hört gerade' : `${n.toLocaleString('de-DE')} hören gerade`),
+  missing: 'Radio hören',
+  missingHint: 'Dieser Player ist nicht mehr eingerichtet.',
+  nowPlaying: (station: string) => `Jetzt auf ${station}`,
+  meter: 'Pegel des laufenden Tons',
+}

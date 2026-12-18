@@ -37,7 +37,9 @@ final readonly class ApiErrorSubscriber implements EventSubscriberInterface
         $path = $event->getRequest()->getPathInfo();
         $isApi = str_starts_with($path, '/api/');
         $isStatus = str_starts_with($path, '/status/');
-        if (!$isApi && !$isStatus) {
+        // Öffentliche Pfade des Players: Fehler als JSON, lesbar auch für fremde Seiten (CORS).
+        $isPlayer = str_starts_with($path, '/player/') || str_starts_with($path, '/now-playing');
+        if (!$isApi && !$isStatus && !$isPlayer) {
             return;
         }
 
@@ -80,6 +82,11 @@ final readonly class ApiErrorSubscriber implements EventSubscriberInterface
             return;
         }
 
-        $event->setResponse(new JsonResponse(['error' => ['code' => $code, 'message' => $message] + $details], $status));
+        $response = new JsonResponse(['error' => ['code' => $code, 'message' => $message] + $details], $status);
+        if ($isPlayer) {
+            $response->headers->set('Access-Control-Allow-Origin', '*');
+            $response->headers->set('Cache-Control', 'no-store');
+        }
+        $event->setResponse($response);
     }
 }

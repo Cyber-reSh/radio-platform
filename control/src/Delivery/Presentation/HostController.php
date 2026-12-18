@@ -46,12 +46,13 @@ final readonly class HostController
         $station = $this->access->view($slug);
 
         return new JsonResponse([
-            'hosts' => array_map(static fn (CustomHost $h) => $h->toArray(), $this->hosts($station)),
+            'hosts' => array_map($this->present(...), $this->hosts($station)),
             'aliases' => array_map(static fn (HostAlias $a) => $a->toArray(), $this->aliases($station)),
             'legacy_ports' => $this->platform->legacyListenerPorts,
             'platform_host' => $this->platform->platformHost,
             'platform_ips' => $this->platform->platformPublicIps,
             'status_formats' => HostAlias::STATUS_FORMATS,
+            'tls_methods' => $this->platform->acmeAliasDomain === null ? [CustomHost::TLS_HTTP] : CustomHost::TLS_METHODS,
         ]);
     }
 
@@ -69,14 +70,17 @@ final readonly class HostController
         }
 
         $custom = new CustomHost($station, $host);
-        $result = $this->dns->check($host);
-        $custom->recordDnsCheck($result->ok, $result->message, $this->clock->now());
+        $input = JsonInput::of($request);
+        if ($input->has('tls_method')) {
+            $custom->setTlsMethod($this->tlsMethod($input));
+        }
+        $this->dns->refresh($custom, $this->clock->now());
         $this->em->persist($custom);
         $station->touch($this->clock->now());
-        $this->audit->record($user, 'station.host_added', 'station', $station->slug(), ['host' => $host, 'dns_ok' => $result->ok]);
+        $this->audit->record($user, 'station.host_added', 'station', $station->slug(), ['host' => $host, 'dns_ok' => $custom->dnsOk(), 'tls_method' => $custom->tlsMethod()]);
         $this->em->flush();
 
-        return new JsonResponse($custom->toArray(), 201);
+        return new JsonResponse($this->present($custom), 201);
     }
 
     #[Route('/api/stations/{slug}/hosts/{id}/check', name: 'api_hosts_check', methods: ['POST'])]
@@ -84,12 +88,44 @@ final readonly class HostController
     {
         $station = $this->access->manage($slug);
         $custom = $this->findHost($station, $id);
-        $result = $this->dns->check($custom->host());
-        $custom->recordDnsCheck($result->ok, $result->message, $this->clock->now());
-        $this->audit->record($user, 'station.host_checked', 'station', $station->slug(), ['host' => $custom->host(), 'dns_ok' => $result->ok]);
+        $this->dns->refresh($custom, $this->clock->now());
+        $this->audit->record($user, 'station.host_checked', 'station', $station->slug(), ['host' => $custom->host(), 'dns_ok' => $custom->dnsOk(), 'tls_ok' => $custom->tlsOk()]);
         $this->em->flush();
 
-        return new JsonResponse($custom->toArray());
+        return new JsonResponse($this->present($custom));
+    }
+
+    #[Route('/api/stations/{slug}/hosts/{id}', name: 'api_hosts_update', methods: ['PATCH'])]
+    public function update(string $slug, string $id, Request $request, #[CurrentUser] User $user): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        $custom = $this->findHost($station, $id);
+        $input = JsonInput::of($request);
+        if ($input->has('tls_method')) {
+            $custom->setTlsMethod($this->tlsMethod($input));
+        }
+        $this->dns->refresh($custom, $this->clock->now());
+        $station->touch($this->clock->now());
+        $this->audit->record($user, 'station.host_updated', 'station', $station->slug(), ['host' => $custom->host(), 'tls_method' => $custom->tlsMethod(), 'tls_ok' => $custom->tlsOk()]);
+        $this->em->flush();
+
+        return new JsonResponse($this->present($custom));
+    }
+
+    private function tlsMethod(JsonInput $input): string
+    {
+        $method = (string) $input->choice('tls_method', 'Weg zum Zertifikat', CustomHost::TLS_METHODS);
+        if ($method === CustomHost::TLS_DNS_ALIAS && $this->platform->acmeAliasDomain === null) {
+            throw new ApiException(422, 'tls_method_off', 'Zertifikate über DNS-Alias sind auf dieser Plattform aus. Wähle HTTP oder frag den Betrieb, ob er ACME_ALIAS_DOMAIN einrichtet.', ['fields' => ['tls_method' => 'Auf dieser Plattform aus.']]);
+        }
+
+        return $method;
+    }
+
+    /** @return array<string, mixed> */
+    private function present(CustomHost $host): array
+    {
+        return $host->toArray() + ['records' => $this->dns->requiredRecords($host)];
     }
 
     #[Route('/api/stations/{slug}/hosts/{id}', name: 'api_hosts_delete', methods: ['DELETE'])]

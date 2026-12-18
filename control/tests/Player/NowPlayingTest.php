@@ -1,0 +1,136 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Player;
+
+use App\Encoder\Domain\TrackPlay;
+use App\Player\Application\NowPlaying;
+use App\Settings\Application\SettingsRegistry;
+use App\Stations\Domain\Station;
+use App\Tests\Support\ApiTestCase;
+use App\Tests\Support\FakeSoundAgent;
+use App\Live\Application\LivePoller;
+use App\Player\Application\CoverLookup;
+use App\Sound\Application\SoundAgent;
+use Psr\Cache\CacheItemPoolInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\HttpClient\MockHttpClient;
+
+final class NowPlayingTest extends ApiTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Cover-Suche aus, damit kein Test nach außen fragt.
+        $this->service(SettingsRegistry::class)->set('player.cover_source', 'off', null);
+    }
+
+    private function nowPlaying(?MockClock $clock = null): NowPlaying
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        $clock ??= new MockClock('2026-12-19 21:10:00');
+        /** @var LivePoller $poller */
+        $poller = $this->service(LivePoller::class);
+        /** @var SoundAgent $sound */
+        $sound = $this->service(SoundAgent::class);
+        /** @var CacheItemPoolInterface $cache */
+        $cache = $this->service(CacheItemPoolInterface::class);
+
+        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger()), $sound, $cache, $clock);
+    }
+
+    /** @param list<array{string, string}> $titles */
+    private function play(Station $station, array $titles, bool $lastRunning = true): void
+    {
+        $previous = null;
+        foreach ($titles as [$time, $raw]) {
+            $at = new \DateTimeImmutable('2026-12-19 '.$time);
+            $previous?->end($at);
+            [$artist, $title] = array_pad(explode(' - ', $raw, 2), 2, null);
+            $previous = new TrackPlay($station, $at, $raw, $title === null ? null : $artist, $title, []);
+            $this->em()->persist($previous);
+        }
+        if (!$lastRunning) {
+            $previous?->end(new \DateTimeImmutable('2026-12-19 23:00'));
+        }
+        $this->em()->flush();
+    }
+
+    public function testCurrentTrackAndHistory(): void
+    {
+        $station = $this->createStation();
+        $this->play($station, [['20:52', 'Peter Schilling - Major Tom'], ['20:56', 'The Weeknd - Blinding Lights'], ['21:04', 'Fleetwood Mac - Dreams']]);
+        $data = $this->nowPlaying()->for($station, 2, false);
+        self::assertSame('Visador Radio', $data['station']['name']);
+        self::assertSame(['artist' => 'Fleetwood Mac', 'title' => 'Dreams'], array_intersect_key($data['track'], ['artist' => 1, 'title' => 1]));
+        self::assertSame(['Blinding Lights', 'Major Tom'], array_column($data['history'], 'title'));
+        self::assertNull($data['listeners']);
+    }
+
+    public function testNoTitleGivesStationOnly(): void
+    {
+        $station = $this->createStation();
+        $this->service(SettingsRegistry::class)->set('player.title_ignore_patterns', [' - live'], null);
+        $this->play($station, [['21:00', 'Visador Radio - Live']]);
+        $data = $this->nowPlaying()->for($station, 5, false);
+        self::assertNull($data['track']);
+        self::assertSame([], $data['history']);
+        self::assertSame('Visador Radio', $data['station']['name']);
+    }
+
+    public function testEndedTrackIsHistoryOnly(): void
+    {
+        $station = $this->createStation();
+        $this->play($station, [['21:00', 'Fleetwood Mac - Dreams']], false);
+        $data = $this->nowPlaying()->for($station, 5, true);
+        self::assertNull($data['track']);
+        self::assertSame('Dreams', $data['history'][0]['title']);
+        self::assertSame(0, $data['listeners']);
+    }
+
+    public function testTitleWithoutArtist(): void
+    {
+        $station = $this->createStation();
+        $this->play($station, [['21:00', 'Nachrichten']]);
+        $track = $this->nowPlaying()->for($station, 5, false)['track'];
+        self::assertNull($track['artist']);
+        self::assertSame('Nachrichten', $track['title']);
+        self::assertNull($track['cover_url']);
+    }
+
+    public function testLevelsFromAirMeterAreCached(): void
+    {
+        $station = $this->createStation();
+        FakeSoundAgent::$meters = ['air' => ['peak' => -1.24, 'momentary' => -14.06]];
+        $now = $this->nowPlaying();
+        $levels = $now->levels($station);
+        self::assertSame(-1.2, $levels['peak']);
+        self::assertSame(-14.1, $levels['momentary']);
+        FakeSoundAgent::$meters = ['air' => ['peak' => -30.0, 'momentary' => -40.0]];
+        self::assertSame(-1.2, $now->levels($station)['peak'], 'Innerhalb von player.levels_cache_ms aus dem Zwischenspeicher');
+    }
+
+    public function testLevelsCacheExpiresAfterSetting(): void
+    {
+        $station = $this->createStation();
+        $this->service(SettingsRegistry::class)->set('player.levels_cache_ms', 200, null);
+        $clock = new MockClock('2026-12-19 21:10:00');
+        $now = $this->nowPlaying($clock);
+        FakeSoundAgent::$meters = ['air' => ['peak' => -1.0, 'momentary' => -14.0]];
+        $now->levels($station);
+        FakeSoundAgent::$meters = ['air' => ['peak' => -6.0, 'momentary' => -20.0]];
+        $clock->modify('+250 milliseconds');
+        self::assertSame(-6.0, $now->levels($station)['peak']);
+    }
+
+    public function testLevelsWhenEncoderSilent(): void
+    {
+        $station = $this->createStation('luebeck', 'Radio Lübeck');
+        FakeSoundAgent::$meters = ['input' => ['momentary' => -14.0]];
+        $levels = $this->nowPlaying()->levels($station);
+        self::assertNull($levels['peak']);
+        self::assertNull($levels['momentary']);
+    }
+}

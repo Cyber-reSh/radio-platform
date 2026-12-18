@@ -77,6 +77,23 @@ check_stats_settings() {
 
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
+# Zone für Zertifikate eigener Domains über DNS-Alias: ein gültiger Name in der Zone von PLATFORM_DOMAIN, die der
+# DNS-Anbieter verwaltet, oder ausdrücklich eine fremde Zone (ACME_ALIAS_DOMAIN_EXTERNAL=1).
+check_acme_alias() {
+  local alias domain external
+  alias="$(setting ACME_ALIAS_DOMAIN "")"
+  [ -z "$alias" ] && return 0
+  alias="${alias%.}"; alias="${alias,,}"
+  [[ "$alias" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] \
+    || fail "ACME_ALIAS_DOMAIN „$alias“ ist kein gültiger Domainname. Erwartet wird etwa acme.<domain>; leer lassen schaltet DNS-Alias ab."
+  domain="$(setting PLATFORM_DOMAIN "")"
+  external="$(setting ACME_ALIAS_DOMAIN_EXTERNAL 0)"
+  [[ "$external" =~ ^[01]$ ]] || fail "ACME_ALIAS_DOMAIN_EXTERNAL muss 0 oder 1 sein, ist aber „$external“."
+  if [ "$external" = 0 ] && [ "$alias" != "$domain" ] && [[ "$alias" != *".$domain" ]]; then
+    fail "ACME_ALIAS_DOMAIN $alias liegt nicht unter PLATFORM_DOMAIN ($domain). Traefik kann TXT-Einträge nur in Zonen von ACME_DNS_PROVIDER schreiben. Nimm etwa acme.$domain oder setze ACME_ALIAS_DOMAIN_EXTERNAL=1, wenn der Anbieter auch diese Zone verwaltet."
+  fi
+}
+
 render() {
   local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public traefik_ports=()
   check_stats_settings
@@ -108,6 +125,7 @@ render() {
       [ "$port" = "$ingest_legacy" ] && fail "Port $port steht in LEGACY_LISTENER_PORTS und in INGEST_LEGACY_PORT. Ein Port kann nur eines von beiden sein."
     done
   fi
+  check_acme_alias
   public="$(setting ENCODER_PORTS_PUBLIC 0)"
   [[ "$public" =~ ^[01]$ ]] \
     || fail "ENCODER_PORTS_PUBLIC muss 0 (Sendeprogramme nur über die Adresse der Zuspielung) oder 1 (Ports aus ENCODER_PORT_RANGE direkt offen) sein, ist aber „$public“."
