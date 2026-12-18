@@ -78,7 +78,7 @@ check_stats_settings() {
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
 render() {
-  local raw ports=() listen="0.0.0.0:8080" range start end port front limits
+  local raw ports=() listen="0.0.0.0:8080" range start end port front service
   check_stats_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
@@ -101,32 +101,41 @@ render() {
     [ -n "$(setting FRONT_PROXY_TRUSTED_IPS "")" ] \
       || fail "FRONT_PROXY_NETWORK ist gesetzt, FRONT_PROXY_TRUSTED_IPS fehlt. Trag die Adresse des vorgelagerten Proxys ein (etwa 172.30.0.10/32), sonst stehen in der Statistik nur dessen Adressen."
   fi
-  limits="$(memory_limits)"
+  read_memory_limits
   {
     say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, FRONT_PROXY_NETWORK und SERVICE_MEMORY_LIMITS."
     say "# Änderungen gehören in .env."
-    if [ "${#ports[@]}" -eq 0 ] && [ -z "$front" ] && [ -z "$limits" ]; then
+    if [ "${#ports[@]}" -eq 0 ] && [ -z "$front" ] && [ "${#MEMORY_LIMITS[@]}" -eq 0 ]; then
       say "services: {}"
     else
       say "services:"
-      if [ "${#ports[@]}" -gt 0 ] || [ -n "$front" ]; then
+      if [ "${#ports[@]}" -gt 0 ] || [ -n "$front" ] || [ -n "${MEMORY_LIMITS[traefik]:-}" ]; then
         say "  traefik:"
+        memory_limit_line traefik
         if [ -n "$front" ]; then
           # Ein anderer Proxy hält 80 und 443 und reicht die Namen der Plattform an Traefik im gemeinsamen Netz weiter.
           say "    networks: [default, front]"
           say "    ports: !override"
           if [ "${#ports[@]}" -eq 0 ]; then say "      []"; fi
-        else
+        elif [ "${#ports[@]}" -gt 0 ]; then
           say "    ports:"
         fi
         for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
       fi
-      if [ "${#ports[@]}" -gt 0 ]; then
+      if [ "${#ports[@]}" -gt 0 ] || [ -n "${MEMORY_LIMITS[balancer]:-}" ]; then
         say "  balancer:"
-        say "    environment:"
-        say "      BALANCER_LISTEN: \"$listen\""
+        memory_limit_line balancer
+        if [ "${#ports[@]}" -gt 0 ]; then
+          say "    environment:"
+          say "      BALANCER_LISTEN: \"$listen\""
+        fi
       fi
-      [ -n "$limits" ] && printf '%s\n' "$limits"
+      for service in $MEMORY_LIMIT_SERVICES; do
+        case "$service" in traefik|balancer) continue ;; esac
+        [ -n "${MEMORY_LIMITS[$service]:-}" ] || continue
+        say "  $service:"
+        memory_limit_line "$service"
+      done
       if [ -n "$front" ]; then
         say "networks:"
         say "  front:"
@@ -138,22 +147,28 @@ render() {
   mv "$PORTS_FILE.tmp" "$PORTS_FILE"
 }
 
-# Speichergrenzen aus SERVICE_MEMORY_LIMITS („dienst=grenze“, durch Komma getrennt, etwa encoder=2g,postgres=512m) als
-# Abschnitte für compose. Gedacht für Server, die die Plattform mit anderen Diensten teilen.
-memory_limits() {
-  local raw item name value known="${REQUIRED_SERVICES[*]} worker migrate"
+# Speichergrenzen aus SERVICE_MEMORY_LIMITS („dienst=grenze“, durch Komma getrennt, etwa encoder=2g,postgres=512m).
+# Gedacht für Server, die die Plattform mit anderen Diensten teilen. Läuft in der aufrufenden Shell, damit ein Fehler
+# render abbricht.
+MEMORY_LIMIT_SERVICES="${REQUIRED_SERVICES[*]} worker migrate"
+declare -A MEMORY_LIMITS=()
+read_memory_limits() {
+  local raw item name value items=()
   raw="$(setting SERVICE_MEMORY_LIMITS "")"
   IFS=',' read -r -a items <<< "${raw// /}"
   for item in "${items[@]}"; do
     [ -z "$item" ] && continue
     name="${item%%=*}"; value="${item#*=}"
-    [[ "$item" == *=* ]] && [[ " $known " == *" $name "* ]] \
-      || fail "SERVICE_MEMORY_LIMITS enthält „$item“. Erlaubt ist „dienst=grenze“ für diese Dienste: $known."
+    [[ "$item" == *=* ]] && [[ " $MEMORY_LIMIT_SERVICES " == *" $name "* ]] \
+      || fail "SERVICE_MEMORY_LIMITS enthält „$item“. Erlaubt ist „dienst=grenze“ für diese Dienste: $MEMORY_LIMIT_SERVICES."
     [[ "$value" =~ ^[1-9][0-9]*[kmg]$ ]] \
       || fail "Die Grenze für $name in SERVICE_MEMORY_LIMITS ist „$value“. Schreib eine Zahl mit k, m oder g, etwa 512m oder 2g."
-    printf '  %s:\n    mem_limit: %s\n' "$name" "$value"
+    [ -z "${MEMORY_LIMITS[$name]:-}" ] \
+      || fail "SERVICE_MEMORY_LIMITS nennt $name zweimal. Lass einen der beiden Einträge weg."
+    MEMORY_LIMITS[$name]="$value"
   done
 }
+memory_limit_line() { [ -z "${MEMORY_LIMITS[$1]:-}" ] || say "    mem_limit: ${MEMORY_LIMITS[$1]}"; }
 
 backup() {
   local version="$1" prune="${2:-prune}" stamp file
