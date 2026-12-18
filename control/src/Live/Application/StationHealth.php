@@ -35,7 +35,7 @@ final readonly class StationHealth
         $errors = [];
         $warnings = [];
         if (!$snapshot->sourceConnected) {
-            $errors[] = 'Quelle getrennt';
+            $errors[] = 'Zuspielung getrennt';
         }
         match ($snapshot->encoderState) {
             LivePoller::ENCODER_STOPPED => $errors[] = 'Encoder gestoppt',
@@ -44,7 +44,7 @@ final readonly class StationHealth
             default => $warnings[] = 'Zustand des Encoders unbekannt',
         };
         if ($snapshot->sourceFormatMismatch) {
-            $warnings[] = 'Quelle sendet ein anderes Format';
+            $warnings[] = 'Zuspielung kommt in einem anderen Format';
         }
 
         $stale = $snapshot->updatedAt === null

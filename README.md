@@ -26,6 +26,20 @@ Einrichtungscode, den nur der Betreiber sieht: auf dem Server mit `./deploy.sh s
 
 Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README.md](deploy/origin/README.md).
 
+## Begriffe der Oberfläche
+
+| Begriff | Bedeutung |
+|---|---|
+| Zuspielung | Das Programm, das vom Sendeprogramm (LibreTime, RadioBOSS …) zur Plattform kommt oder das die Plattform von einem laufenden Stream abholt |
+| Hörer-Stream | Was Hörer abspielen. Jeder Sender bekommt je Stream-Format einen Hörer-Stream, etwa AAC mit 128 kbps |
+| Stream-Format | Format, Bitrate und Adresskürzel eines Hörer-Streams, gültig für alle Sender (Seite „Stream-Formate“ unter Betrieb) |
+| Adresskürzel | Teil jeder Hörer-Adresse, etwa `visador` in `…/visador/mp3` |
+| Ersatzprogramm | Audiodatei, die läuft, solange die Zuspielung fehlt |
+| Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
+| An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
+
+Nach dem Anlegen eines Senders führt eine Einrichtungsliste auf der Senderseite durch die Schritte bis zum ersten Hörer.
+
 ## Klang
 
 Jeder Sender kann sein Programm auf der Plattform bearbeiten lassen: Regelverstärker, Equalizer, Mehrband-Kompressor,
@@ -41,7 +55,7 @@ zuhört. Anleitung: [docs/sound-processing.md](docs/sound-processing.md).
 | Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
-| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzdatei, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
+| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer | `bash tests/e2e/streams.sh` | Wurzel |
 
 Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.

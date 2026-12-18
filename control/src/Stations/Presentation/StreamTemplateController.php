@@ -53,7 +53,7 @@ final readonly class StreamTemplateController
             throw ApiException::invalid('Das Kürzel darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten.', ['slug' => 'Nur a-z, 0-9 und Bindestrich.']);
         }
         if ($this->em->getRepository(StreamTemplate::class)->findOneBy(['slug' => $slug]) !== null) {
-            throw ApiException::conflict('slug_taken', sprintf('Eine Vorlage mit dem Kürzel „%s“ gibt es schon.', $slug));
+            throw ApiException::conflict('slug_taken', sprintf('Ein Stream-Format mit dem Adresskürzel „%s“ gibt es schon. Wähle ein anderes Kürzel.', $slug));
         }
         $template = new StreamTemplate($slug, 'neu', 'mp3', null, 128);
         $this->apply($template, $input);
@@ -78,7 +78,7 @@ final readonly class StreamTemplateController
         $this->access->requireOperator();
         $template = $this->em->getRepository(StreamTemplate::class)->findOneBy(['slug' => $slug]);
         if ($template === null) {
-            throw ApiException::notFound(sprintf('Die Vorlage „%s“ gibt es nicht.', $slug));
+            throw ApiException::notFound(sprintf('Das Stream-Format „%s“ gibt es nicht. Lade die Liste der Formate neu.', $slug));
         }
         $this->apply($template, JsonInput::of($request));
         // Skripte aller Sender ändern sich mit der Vorlage.
@@ -99,7 +99,7 @@ final readonly class StreamTemplateController
         $this->access->requireOperator();
         $template = $this->em->getRepository(StreamTemplate::class)->findOneBy(['slug' => $slug]);
         if ($template === null) {
-            throw ApiException::notFound(sprintf('Die Vorlage „%s“ gibt es nicht. Lade die Liste der Vorlagen neu.', $slug));
+            throw ApiException::notFound(sprintf('Das Stream-Format „%s“ gibt es nicht. Lade die Liste der Formate neu.', $slug));
         }
 
         /** @var array<string, Station> $affected */
@@ -146,7 +146,7 @@ final readonly class StreamTemplateController
         }
         $passthrough = $input->bool('passthrough_when_source_matches', 'Durchleitung', $template->passthroughWhenSourceMatches());
         if ($passthrough && $codec !== 'mp3') {
-            throw ApiException::invalid('Unverändert durchreichen geht nur bei MP3. AAC kodiert die Plattform immer neu, damit die Ersatzdatei im selben Format läuft.', ['passthrough_when_source_matches' => 'Nur bei MP3.']);
+            throw ApiException::invalid('Unverändert durchreichen geht nur bei MP3. AAC kodiert die Plattform immer neu, damit das Ersatzprogramm im selben Format läuft.', ['passthrough_when_source_matches' => 'Nur bei MP3.']);
         }
         $template->update(
             $input->string('name', 'Name', false, 80) ?? $template->name(),

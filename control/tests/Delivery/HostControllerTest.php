@@ -133,7 +133,7 @@ final class HostControllerTest extends ApiTestCase
 
         $body = $this->json('POST', '/api/stations/wismar/aliases', ['port' => 8040, 'path' => '/stream', 'target_kind' => 'stream', 'stream' => 'mp3']);
         $this->assertStatus(409);
-        self::assertSame('Die Altadresse *:8040/stream gehört schon zu „Visador Radio“. Jede Adresse kann nur zu einem Sender führen.', $body['error']['message']);
+        self::assertSame('Die bisherige Adresse *:8040/stream gehört schon zu „Visador Radio“. Jede Adresse kann nur zu einem Sender führen.', $body['error']['message']);
 
         $this->login($admin);
         $body = $this->json('POST', '/api/stations/wismar/aliases', ['port' => 8040, 'path' => '/stream/', 'target_kind' => 'stream', 'stream' => 'mp3']);
@@ -167,7 +167,7 @@ final class HostControllerTest extends ApiTestCase
 
         $body = $this->json('DELETE', '/api/stations/visador/hosts/'.$host['id']);
         $this->assertStatus(409);
-        self::assertSame('Zu listen.visador.example gehören noch 1 Altadressen. Entferne sie zuerst, dann die Domain.', $body['error']['message']);
+        self::assertSame('Zu listen.visador.example gehören noch 1 bisherige Adressen. Entferne sie zuerst, dann die Domain.', $body['error']['message']);
 
         $this->json('DELETE', '/api/stations/visador/aliases/'.$alias['id']);
         $this->assertStatus(200);

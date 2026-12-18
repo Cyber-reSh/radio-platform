@@ -94,16 +94,16 @@ async function addAlias(): Promise<void> {
   }
   const result = await aliasAction.run(() => api<HostAlias>('POST', `/api/stations/${props.station.slug}/aliases`, body))
   if (!result) return
-  message.value = `Die Altadresse ${aliasAddress(result)} führt jetzt zu: ${target(result)}.`
+  message.value = `Die bisherige Adresse ${aliasAddress(result)} führt jetzt zu: ${target(result)}.`
   aliasForm.value = emptyAlias()
   await load()
 }
 
 async function removeAlias(alias: HostAlias): Promise<void> {
   const ok = await confirmAction({
-    title: 'Altadresse entfernen?',
+    title: 'Bisherige Adresse entfernen?',
     lines: [`Player und Verzeichnisse, die noch ${aliasAddress(alias)} nutzen, bekommen danach keinen Stream mehr.`],
-    confirmLabel: 'Altadresse entfernen',
+    confirmLabel: 'Adresse entfernen',
     tone: 'danger',
   })
   if (!ok) return
@@ -167,14 +167,14 @@ onMounted(load)
       </section>
 
       <section class="rp-stack" aria-labelledby="aliases-title">
-        <h3 id="aliases-title" class="rp-section-title">Altadressen</h3>
+        <h3 id="aliases-title" class="rp-section-title">Bisherige Stream-Adressen</h3>
         <p class="rp-hint">
-          Altadressen sind die Stream-Adressen vom bisherigen Server, die noch in Apps, Verzeichnissen und Playern stehen. Die Plattform beantwortet sie
+          Das sind die Stream-Adressen vom bisherigen Server, die noch in Apps, Verzeichnissen und Playern stehen. Die Plattform beantwortet sie
           weiter. Ein alter Port wie 8040 muss dafür auf dem Server freigegeben sein.
           <template v-if="data.legacy_ports.length">Freigegeben: <span class="rp-mono">{{ data.legacy_ports.join(', ') }}</span>.</template>
           <template v-else>Zurzeit ist kein alter Port freigegeben; das richtet der Betrieb der Plattform ein (LEGACY_LISTENER_PORTS).</template>
         </p>
-        <ErrorAlert title="Altadresse nicht gespeichert" :message="aliasAction.error.value" />
+        <ErrorAlert title="Bisherige Adresse nicht gespeichert" :message="aliasAction.error.value" />
         <table v-if="data.aliases.length" class="bc-table">
           <thead>
             <tr><th class="rp-col-wide">Adresse</th><th class="bc-hide-narrow">Führt zu</th><th><span class="bc-sr">Aktionen</span></th></tr>
@@ -187,17 +187,17 @@ onMounted(load)
               </td>
               <td class="bc-hide-narrow">{{ target(alias) }}</td>
               <td class="rp-row-actions">
-                <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Altadresse ${aliasAddress(alias)} entfernen`" :disabled="aliasAction.busy.value" @click="removeAlias(alias)">
-                  <Trash2 aria-hidden="true" /><span class="bc-sr">Altadresse {{ aliasAddress(alias) }} entfernen</span>
+                <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`${aliasAddress(alias)} entfernen`" :disabled="aliasAction.busy.value" @click="removeAlias(alias)">
+                  <Trash2 aria-hidden="true" /><span class="bc-sr">{{ aliasAddress(alias) }} entfernen</span>
                 </button>
               </td>
             </tr>
           </tbody>
         </table>
-        <p v-else class="rp-hint">Noch keine Altadresse eingetragen.</p>
+        <p v-else class="rp-hint">Noch keine bisherige Adresse eingetragen.</p>
 
         <form v-if="manage && canAddAlias" class="rp-stack" @submit.prevent="addAlias">
-          <h4 class="rp-subtitle">Neue Altadresse</h4>
+          <h4 class="rp-subtitle">Bisherige Adresse hinzufügen</h4>
           <div class="rp-grid-2">
             <div>
               <label for="alias-host">Domain</label>
@@ -239,7 +239,7 @@ onMounted(load)
               </select>
             </div>
           </div>
-          <div class="rp-actions"><button class="bc-button" type="submit" :disabled="aliasAction.busy.value">Altadresse anlegen</button></div>
+          <div class="rp-actions"><button class="bc-button" type="submit" :disabled="aliasAction.busy.value">Adresse hinzufügen</button></div>
         </form>
         <p v-else-if="manage" class="rp-hint">Trag zuerst eine eigene Domain ein, oder lass einen alten Port freigeben.</p>
       </section>

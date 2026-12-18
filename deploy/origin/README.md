@@ -71,7 +71,7 @@ Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der P
 
 Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST` und `ORIGIN_HOST` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; die Ports der Sendeprogramme (`ENCODER_PORT_RANGE`) und die Altports bleiben direkt am Server offen.
 
-## Altadressen und eigene Domains
+## Bisherige Stream-Adressen und eigene Domains
 
 - Alte Ports wie `:8040` trägt `LEGACY_LISTENER_PORTS` ein; `deploy.sh` erzeugt daraus `compose.ports.yaml`. Traefik
   nimmt die Ports an und reicht sie an denselben Port des Verteilers weiter, damit auch diese Hörer im

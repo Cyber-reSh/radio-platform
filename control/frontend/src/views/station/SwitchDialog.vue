@@ -25,10 +25,10 @@ const title = computed(() => (props.target ? 'Bearbeitung einschalten' : 'Bearbe
 const consequence = computed(() => {
   const lines = [props.target
     ? 'Die Hörer hören den Sender danach mit der Bearbeitung, die auf Sendung eingestellt ist.'
-    : 'Die Hörer hören den Sender danach so, wie die Quelle ihn liefert.']
+    : 'Die Hörer hören den Sender danach so, wie die Zuspielung ihn liefert.']
   if (props.restarts) {
     const reconnect = reconnectSentence(props.listeners)
-    lines.push(`Der Encoder von ${props.stationName} startet dafür neu, weil Streams oder Weitergaben die Quelle sonst unverändert durchreichen.`)
+    lines.push(`Der Encoder von ${props.stationName} startet dafür neu, weil Streams oder fremde Server die Zuspielung sonst unverändert weitergeben.`)
     if (reconnect) lines.push(`${listenersSentence(props.listeners)} ${reconnect}`)
   } else {
     lines.push(`Die Umstellung blendet weich über; niemand verliert die Verbindung. ${listenersSentence(props.listeners)}`)

@@ -35,7 +35,7 @@ const navigation = computed(() => {
       ]
   const operator = session.user?.is_operator
     ? [
-        { to: '/templates', label: 'Stream-Vorlagen', icon: AudioLines, match: (p: string) => p.startsWith('/templates') },
+        { to: '/templates', label: 'Stream-Formate', icon: AudioLines, match: (p: string) => p.startsWith('/templates') },
         { to: '/settings', label: 'Einstellungen', icon: SlidersHorizontal, match: (p: string) => p.startsWith('/settings') },
         { to: '/audit', label: 'Protokoll', icon: ScrollText, match: (p: string) => p.startsWith('/audit') },
       ]

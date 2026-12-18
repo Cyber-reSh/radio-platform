@@ -57,7 +57,7 @@ final class SettingsRegistryTest extends ApiTestCase
 
     public function testAllowedValuesAreEnforced(): void
     {
-        $this->expectExceptionMessage('Für „Zeichensatz der Titel von Shoutcast-Quellen“ sind nur diese Werte erlaubt');
+        $this->expectExceptionMessage('Für „Zeichensatz der Titel von Shoutcast-Sendeprogrammen“ sind nur diese Werte erlaubt');
         $this->registry->set('encoder.icy_metadata_charset', 'KOI8-R', null);
     }
 

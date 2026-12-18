@@ -178,7 +178,7 @@ watch(() => sound.value?.settings.draft_debounce_ms, (ms) => {
             <StatusIcon :state="sound.enabled ? 'ok' : 'off'" :label="sound.enabled ? 'Bearbeitung an' : 'Bearbeitung aus'" show-label data-testid="sound-enabled" />
             <span v-if="sound.applied_at" class="rp-hint">Werte zuletzt übernommen {{ formatTime(sound.applied_at) }}{{ sound.applied_by ? ` von ${sound.applied_by}` : '' }}</span>
           </p>
-          <p v-if="sound.switch_restarts" class="rp-hint">Das Umschalten startet den Encoder neu, weil Streams oder Weitergaben die Quelle unverändert durchreichen.</p>
+          <p v-if="sound.switch_restarts" class="rp-hint">Das Umschalten startet den Encoder neu, weil Streams oder fremde Server die Zuspielung unverändert weitergeben.</p>
         </div>
         <div v-if="canEdit" class="rp-actions">
           <button class="bc-button" type="button" :disabled="busy" data-testid="sound-switch" @click="openSwitch(!sound.enabled)">

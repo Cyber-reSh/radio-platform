@@ -45,7 +45,7 @@ async function create(): Promise<void> {
   const body = { ...form.value, mount: form.value.protocol === 'icecast' ? form.value.mount : null, username: form.value.protocol === 'icecast' ? form.value.username : null }
   const result = await run(() => api<RelayOutput>('POST', `/api/stations/${props.station.slug}/relays`, body))
   if (!result) return
-  message.value = `Die Weitergabe an ${result.host}:${result.port} ist angelegt. Der Encoder startet sie beim nächsten Abgleich.`
+  message.value = `${result.host}:${result.port} ist eingetragen. Die Plattform sendet ab dem nächsten Abgleich dorthin.`
   form.value = { ...empty(), stream: form.value.stream }
   await load()
 }
@@ -53,7 +53,7 @@ async function create(): Promise<void> {
 async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
   const { total } = await stationListeners(props.station.slug)
   const ok = await confirmAction({
-    title: enabled ? 'Weitergabe einschalten?' : 'Weitergabe abschalten?',
+    title: enabled ? `Wieder an ${relay.host} senden?` : `Senden an ${relay.host} anhalten?`,
     lines: [
       enabled ? `${relay.host}:${relay.port} bekommt den Stream ${streamName(relay.stream)} wieder.` : `${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`,
       ...restartLines(props.station.name, total),
@@ -69,9 +69,9 @@ async function toggle(relay: RelayOutput, enabled: boolean): Promise<void> {
 async function remove(relay: RelayOutput): Promise<void> {
   const { total } = await stationListeners(props.station.slug)
   const ok = await confirmAction({
-    title: 'Weitergabe entfernen?',
+    title: `${relay.host} entfernen?`,
     lines: [`${relay.host}:${relay.port} bekommt den Stream danach nicht mehr.`, ...(relay.enabled ? restartLines(props.station.name, total) : [])],
-    confirmLabel: 'Weitergabe entfernen',
+    confirmLabel: 'Server entfernen',
     tone: 'danger',
   })
   if (!ok) return
@@ -86,13 +86,13 @@ onMounted(load)
 
 <template>
   <section class="bc-panel__body rp-stack" aria-labelledby="relays-title">
-    <h3 id="relays-title" class="rp-section-title">Weitergabe</h3>
+    <h3 id="relays-title" class="rp-section-title">An fremde Server senden</h3>
     <p class="rp-hint">Die Plattform kann einen Stream zusätzlich an fremde Server schicken, etwa an einen bestehenden Shoutcast-Server eines Partners.</p>
     <ErrorAlert :message="loadError" />
-    <ErrorAlert title="Weitergabe nicht geändert" :message="rowAction.error.value" />
+    <ErrorAlert title="Nicht geändert" :message="rowAction.error.value" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
 
-    <p v-if="!relays && !loadError" class="rp-loading" role="status">Lade die Weitergaben …</p>
+    <p v-if="!relays && !loadError" class="rp-loading" role="status">Lade die fremden Server …</p>
     <table v-else-if="relays?.length" class="bc-table">
       <thead>
         <tr><th>Ziel</th><th class="bc-hide-narrow">Stream</th><th class="bc-hide-narrow">Protokoll</th><th>Aktiv</th><th><span class="bc-sr">Aktionen</span></th></tr>
@@ -105,20 +105,20 @@ onMounted(load)
           </td>
           <td class="bc-hide-narrow">{{ streamName(relay.stream) }}</td>
           <td class="bc-hide-narrow">{{ relay.protocol === 'shoutcast' ? 'Shoutcast' : 'Icecast' }}</td>
-          <td><SwitchField :model-value="relay.enabled" :label="`Weitergabe an ${relay.host} aktiv`" :disabled="!manage || rowAction.busy.value" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
+          <td><SwitchField :model-value="relay.enabled" :label="`An ${relay.host} senden`" :disabled="!manage || rowAction.busy.value" @update:model-value="(value: boolean) => toggle(relay, value)" /></td>
           <td>
-            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`Weitergabe an ${relay.host} entfernen`" :disabled="rowAction.busy.value" @click="remove(relay)">
-              <Trash2 aria-hidden="true" /><span class="bc-sr">Weitergabe an {{ relay.host }} entfernen</span>
+            <button v-if="manage" class="bc-button bc-button--icon" type="button" :title="`${relay.host} entfernen`" :disabled="rowAction.busy.value" @click="remove(relay)">
+              <Trash2 aria-hidden="true" /><span class="bc-sr">{{ relay.host }} entfernen</span>
             </button>
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-else-if="relays" class="rp-hint">Noch keine Weitergabe eingerichtet.{{ manage ? ' Unten richtest du die erste ein.' : '' }}</p>
+    <p v-else-if="relays" class="rp-hint">Noch kein fremder Server eingetragen.{{ manage ? ' Unten trägst du den ersten ein.' : '' }}</p>
 
     <form v-if="manage" class="rp-stack" @submit.prevent="create">
-      <h4 class="rp-subtitle">Neue Weitergabe</h4>
-      <ErrorAlert title="Weitergabe nicht angelegt" :message="error" />
+      <h4 class="rp-subtitle">Fremden Server hinzufügen</h4>
+      <ErrorAlert title="Server nicht hinzugefügt" :message="error" />
       <div class="rp-grid-2">
         <div>
           <label for="relay-stream">Stream</label>
@@ -145,7 +145,7 @@ onMounted(load)
         </div>
         <template v-if="form.protocol === 'icecast'">
           <div>
-            <label for="relay-mount">Mount</label>
+            <label for="relay-mount">Einhängepunkt (Mount)</label>
             <input id="relay-mount" v-model="form.mount" class="bc-input rp-mono" required :aria-invalid="!!fields.mount" :aria-describedby="describedBy(fields.mount, 'relay-mount')" />
             <FieldError for-id="relay-mount" :message="fields.mount" />
           </div>
@@ -164,7 +164,7 @@ onMounted(load)
           <input id="relay-label" v-model="form.label" class="bc-input" maxlength="120" placeholder="z. B. Partnersender" />
         </div>
       </div>
-      <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Weitergabe anlegen</button></div>
+      <div class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Server hinzufügen</button></div>
     </form>
   </section>
 </template>

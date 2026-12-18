@@ -50,7 +50,7 @@ final readonly class FallbackController
         $this->em->flush();
 
         return new JsonResponse($this->presenter->detail($station) + [
-            'message' => sprintf('Die Ersatzdatei ist gespeichert. Der Encoder nimmt sie spätestens nach %d Sekunden.', $this->settings->int('encoder.fallback_reload_seconds')),
+            'message' => sprintf('Das Ersatzprogramm ist gespeichert. Der Encoder nimmt sie spätestens nach %d Sekunden.', $this->settings->int('encoder.fallback_reload_seconds')),
         ]);
     }
 
@@ -64,7 +64,7 @@ final readonly class FallbackController
         $this->em->flush();
 
         return new JsonResponse($this->presenter->detail($station) + [
-            'message' => 'Die Ersatzdatei ist entfernt. Fällt die Quelle aus, läuft jetzt Stille.',
+            'message' => 'Das Ersatzprogramm ist entfernt. Fällt die Zuspielung aus, läuft jetzt Stille.',
         ]);
     }
 }

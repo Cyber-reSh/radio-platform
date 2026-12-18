@@ -72,6 +72,6 @@ final class StreamTemplateImpactTest extends LiveTestCase
         $this->login($this->createUser());
         $body = $this->json('GET', '/api/stream-templates/gibtsnicht/impact');
         $this->assertStatus(404);
-        self::assertStringContainsString('Die Vorlage „gibtsnicht“ gibt es nicht.', $body['error']['message']);
+        self::assertStringContainsString('Das Stream-Format „gibtsnicht“ gibt es nicht.', $body['error']['message']);
     }
 }

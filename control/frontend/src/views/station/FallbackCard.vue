@@ -33,9 +33,9 @@ async function upload(): Promise<void> {
 
 async function remove(): Promise<void> {
   const ok = await confirmAction({
-    title: 'Ersatzdatei entfernen?',
-    lines: ['Fällt die Quelle danach aus, hören die Hörer Stille, bis das Sendeprogramm wieder verbunden ist.'],
-    confirmLabel: 'Ersatzdatei entfernen',
+    title: 'Ersatzprogramm entfernen?',
+    lines: ['Fällt die Zuspielung danach aus, hören die Hörer Stille, bis das Sendeprogramm wieder verbunden ist.'],
+    confirmLabel: 'Ersatzprogramm entfernen',
     tone: 'danger',
   })
   if (!ok) return
@@ -50,7 +50,7 @@ async function remove(): Promise<void> {
 
 <template>
   <section class="rp-stack" aria-labelledby="fallback-title">
-    <h3 id="fallback-title" class="rp-section-title">Ersatzdatei</h3>
+    <h3 id="fallback-title" class="rp-section-title">Ersatzprogramm bei Ausfall</h3>
     <p class="rp-hint">Läuft, wenn das Sendeprogramm getrennt ist oder nur Stille sendet, etwa eine Schleife mit Senderkennung und Musik.</p>
     <ErrorAlert :message="error" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
@@ -58,16 +58,16 @@ async function remove(): Promise<void> {
       <FileAudio aria-hidden="true" />
       <span><strong>{{ station.fallback.name }}</strong><br /><span class="rp-hint">hochgeladen {{ formatDateTime(station.fallback.updated_at) }}</span></span>
     </p>
-    <p v-else class="rp-hint">Noch keine Ersatzdatei. Bei einem Ausfall läuft Stille.</p>
+    <p v-else class="rp-hint">Noch kein Ersatzprogramm. Bei einem Ausfall hören die Hörer Stille.</p>
     <div v-if="manage" class="rp-actions">
       <label class="bc-button bc-button--secondary rp-upload" :aria-disabled="busy">
         <Upload aria-hidden="true" /> {{ station.fallback ? 'Andere Datei hochladen' : 'Datei hochladen' }}
         <input ref="input" class="bc-sr" type="file" accept="audio/*,.mp3,.aac,.m4a,.wav,.flac,.ogg" :disabled="busy" @change="upload" />
       </label>
-      <button v-if="station.fallback" class="bc-button bc-button--icon" type="button" title="Ersatzdatei entfernen" :disabled="busy" @click="remove">
-        <Trash2 aria-hidden="true" /><span class="bc-sr">Ersatzdatei entfernen</span>
+      <button v-if="station.fallback" class="bc-button bc-button--icon" type="button" title="Ersatzprogramm entfernen" :disabled="busy" @click="remove">
+        <Trash2 aria-hidden="true" /><span class="bc-sr">Ersatzprogramm entfernen</span>
       </button>
     </div>
-    <p v-if="busy && activity" class="rp-loading" role="status">{{ activity === 'upload' ? 'Die Datei wird hochgeladen und umgewandelt …' : 'Die Ersatzdatei wird entfernt …' }}</p>
+    <p v-if="busy && activity" class="rp-loading" role="status">{{ activity === 'upload' ? 'Die Datei wird hochgeladen und umgewandelt …' : 'Das Ersatzprogramm wird entfernt …' }}</p>
   </section>
 </template>
