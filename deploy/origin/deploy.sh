@@ -78,7 +78,7 @@ check_stats_settings() {
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
 render() {
-  local raw ports=() listen="0.0.0.0:8080" range start end port
+  local raw ports=() listen="0.0.0.0:8080" range start end port front limits
   check_stats_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
@@ -94,21 +94,65 @@ render() {
     fi
     ports+=("$port"); listen="$listen,0.0.0.0:$port"
   done
+  front="$(setting FRONT_PROXY_NETWORK "")"
+  if [ -n "$front" ]; then
+    [[ "$front" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+      || fail "FRONT_PROXY_NETWORK muss der Name eines Docker-Netzes sein (Buchstaben, Ziffern, _ . -), ist aber „$front“."
+    [ -n "$(setting FRONT_PROXY_TRUSTED_IPS "")" ] \
+      || fail "FRONT_PROXY_NETWORK ist gesetzt, FRONT_PROXY_TRUSTED_IPS fehlt. Trag die Adresse des vorgelagerten Proxys ein (etwa 172.30.0.10/32), sonst stehen in der Statistik nur dessen Adressen."
+  fi
+  limits="$(memory_limits)"
   {
-    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS. Änderungen gehören in .env."
-    if [ "${#ports[@]}" -eq 0 ]; then
+    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, FRONT_PROXY_NETWORK und SERVICE_MEMORY_LIMITS."
+    say "# Änderungen gehören in .env."
+    if [ "${#ports[@]}" -eq 0 ] && [ -z "$front" ] && [ -z "$limits" ]; then
       say "services: {}"
     else
       say "services:"
-      say "  traefik:"
-      say "    ports:"
-      for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
-      say "  balancer:"
-      say "    environment:"
-      say "      BALANCER_LISTEN: \"$listen\""
+      if [ "${#ports[@]}" -gt 0 ] || [ -n "$front" ]; then
+        say "  traefik:"
+        if [ -n "$front" ]; then
+          # Ein anderer Proxy hält 80 und 443 und reicht die Namen der Plattform an Traefik im gemeinsamen Netz weiter.
+          say "    networks: [default, front]"
+          say "    ports: !override"
+          if [ "${#ports[@]}" -eq 0 ]; then say "      []"; fi
+        else
+          say "    ports:"
+        fi
+        for port in "${ports[@]}"; do say "      - \"$port:$port\""; done
+      fi
+      if [ "${#ports[@]}" -gt 0 ]; then
+        say "  balancer:"
+        say "    environment:"
+        say "      BALANCER_LISTEN: \"$listen\""
+      fi
+      [ -n "$limits" ] && printf '%s\n' "$limits"
+      if [ -n "$front" ]; then
+        say "networks:"
+        say "  front:"
+        say "    external: true"
+        say "    name: $front"
+      fi
     fi
   } > "$PORTS_FILE.tmp"
   mv "$PORTS_FILE.tmp" "$PORTS_FILE"
+}
+
+# Speichergrenzen aus SERVICE_MEMORY_LIMITS („dienst=grenze“, durch Komma getrennt, etwa encoder=2g,postgres=512m) als
+# Abschnitte für compose. Gedacht für Server, die die Plattform mit anderen Diensten teilen.
+memory_limits() {
+  local raw item name value known="${REQUIRED_SERVICES[*]} worker migrate"
+  raw="$(setting SERVICE_MEMORY_LIMITS "")"
+  IFS=',' read -r -a items <<< "${raw// /}"
+  for item in "${items[@]}"; do
+    [ -z "$item" ] && continue
+    name="${item%%=*}"; value="${item#*=}"
+    [[ "$item" == *=* ]] && [[ " $known " == *" $name "* ]] \
+      || fail "SERVICE_MEMORY_LIMITS enthält „$item“. Erlaubt ist „dienst=grenze“ für diese Dienste: $known."
+    [[ "$value" =~ ^[1-9][0-9]*[kmg]$ ]] \
+      || fail "Die Grenze für $name in SERVICE_MEMORY_LIMITS ist „$value“. Schreib eine Zahl mit k, m oder g, etwa 512m oder 2g."
+    printf '  %s:\n    mem_limit: %s\n' "$name" "$value"
+  done
 }
 
 backup() {

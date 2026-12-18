@@ -179,4 +179,48 @@ echo 'INGEST_TOKEN=kurz' >> "$WORK/.env"
 out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen"
 report $? "zu kurzes ingest-token wird erklärt" "$out"
 
+echo "INGEST_TOKEN=0123456789abcdef0123456789abcdef" >> "$WORK/.env"
+
+# Geteilter Server: ein anderer Proxy hält 80 und 443, Traefik hängt im fremden Netz und gibt nur Altports frei.
+printf '%s\n' FRONT_PROXY_NETWORK=root_netbird FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32 LEGACY_LISTENER_PORTS= >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "vorgelagerter proxy wird angenommen" "$(cat "$WORK/ports.yaml")"
+grep -q 'ports: !override' "$WORK/ports.yaml" && grep -q '^      \[\]$' "$WORK/ports.yaml" \
+  && grep -q 'networks: \[default, front\]' "$WORK/ports.yaml" && grep -q '    name: root_netbird' "$WORK/ports.yaml" \
+  && grep -q 'external: true' "$WORK/ports.yaml"
+report $? "traefik ohne eigene ports im netz des proxys" "$(cat "$WORK/ports.yaml")"
+echo 'LEGACY_LISTENER_PORTS=8040' >> "$WORK/.env"
+run render > /dev/null 2>&1
+sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q '"8040:8040"' && ! grep -q '^      \[\]$' "$WORK/ports.yaml"
+report $? "altports bleiben hinter dem proxy frei" "$(cat "$WORK/ports.yaml")"
+echo 'FRONT_PROXY_TRUSTED_IPS=' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "FRONT_PROXY_TRUSTED_IPS fehlt"
+report $? "proxy ohne vertraute adressen wird erklärt" "$out"
+printf '%s\n' 'FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32' 'FRONT_PROXY_NETWORK=netz mit leerzeichen' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "FRONT_PROXY_NETWORK muss der Name eines Docker-Netzes sein"
+report $? "ungültiger netzname wird erklärt" "$out"
+printf '%s\n' FRONT_PROXY_NETWORK= LEGACY_LISTENER_PORTS= >> "$WORK/.env"
+run render > /dev/null 2>&1
+[ "$(grep -v '^#' "$WORK/ports.yaml")" = "services: {}" ]
+report $? "ohne proxy, altports und grenzen bleibt die datei leer" "$(cat "$WORK/ports.yaml")"
+
+# Speichergrenzen je Dienst.
+echo 'SERVICE_MEMORY_LIMITS=encoder=2g, postgres=512m' >> "$WORK/.env"
+run render > /dev/null 2>&1
+sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'mem_limit: 2g' \
+  && sed -n '/^  postgres:/,$p' "$WORK/ports.yaml" | grep -q 'mem_limit: 512m'
+report $? "speichergrenzen landen beim dienst" "$(cat "$WORK/ports.yaml")"
+printf '%s\n' FRONT_PROXY_NETWORK=root_netbird >> "$WORK/.env"
+run render > /dev/null 2>&1
+grep -q '^    mem_limit: 512m$' "$WORK/ports.yaml" && grep -q '^networks:$' "$WORK/ports.yaml"
+report $? "grenzen und proxy zusammen ergeben gültige abschnitte" "$(cat "$WORK/ports.yaml")"
+echo 'FRONT_PROXY_NETWORK=' >> "$WORK/.env"
+echo 'SERVICE_MEMORY_LIMITS=datenbank=1g' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“"
+report $? "unbekannter dienst bei speichergrenzen wird erklärt" "$out"
+echo 'SERVICE_MEMORY_LIMITS=encoder=viel' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "Die Grenze für encoder"
+report $? "ungültige speichergrenze wird erklärt" "$out"
+echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
+
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi
