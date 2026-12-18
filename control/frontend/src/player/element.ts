@@ -118,7 +118,7 @@ export class RadioPlayer extends HTMLElement {
     const cfg = this.cfg
     if (!cfg) return
     const o = cfg.options
-    const primary = cfg.streams[o.stream] ?? null
+    const primary = (o.stream ? cfg.streams[o.stream] : null) ?? null
     const fallback = o.fallback_stream ? (cfg.streams[o.fallback_stream] ?? null) : null
     this.stream = new StreamPlayer(this.audio, primary, fallback, cfg.timing.retry_delays, (state) => this.renderState(state))
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -134,7 +134,8 @@ export class RadioPlayer extends HTMLElement {
     this.applyLook()
     this.renderTrack()
     this.renderState('idle')
-    if (this.form() !== 'button' && this.isConnected) {
+    // Vorschau im Baukasten (data-preview) zeigt Beispieltitel und fragt nichts ab.
+    if (this.form() !== 'button' && this.isConnected && !this.hasAttribute('data-preview')) {
       this.feed = new Feed(cfg.now_playing_url, cfg.timing.poll_seconds, (data) => { this.data = data; this.renderTrack() })
       this.feed.start()
     }

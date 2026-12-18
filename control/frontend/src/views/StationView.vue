@@ -13,6 +13,7 @@ import SourceTab from './station/SourceTab.vue'
 import StreamsTab from './station/StreamsTab.vue'
 import RelaysTab from './station/RelaysTab.vue'
 import HostsTab from './station/HostsTab.vue'
+import PlayersTab from './station/PlayersTab.vue'
 import MigrationTab from './station/MigrationTab.vue'
 import TeamTab from './station/TeamTab.vue'
 import GeneralTab from './station/GeneralTab.vue'
@@ -33,7 +34,7 @@ const manage = computed(() => canManage(slug.value))
 
 /**
  * Zwei Gruppen: „Im Betrieb“ für das, was läuft und wie gehört wird, „Einrichtung“ in der Reihenfolge, in der ein neuer
- * Sender eingerichtet wird: Zuspielung, Hörer-Streams, Klang, Adressen, Team, Allgemein. Die Schlüssel bleiben die
+ * Sender eingerichtet wird: Zuspielung, Hörer-Streams, Klang, Adressen, Player, Team, Allgemein. Die Schlüssel bleiben die
  * Adressen der Reiter.
  */
 const tabs = computed<StationTab[]>(() => [
@@ -45,6 +46,7 @@ const tabs = computed<StationTab[]>(() => [
   { key: 'streams', label: 'Hörer-Streams', group: 'setup', parts: manage.value ? [StreamsTab, RelaysTab] : [StreamsTab] },
   { key: 'sound', label: 'Klang', group: 'setup', parts: [SoundTab] },
   { key: 'addresses', label: 'Adressen', group: 'setup', parts: [HostsTab, MigrationTab] },
+  { key: 'players', label: 'Player', group: 'setup', parts: [PlayersTab] },
   ...(manage.value ? [{ key: 'team', label: 'Team', group: 'setup' as const, parts: [TeamTab] }] : []),
   { key: 'general', label: 'Allgemein', group: 'setup', parts: [GeneralTab] },
 ])

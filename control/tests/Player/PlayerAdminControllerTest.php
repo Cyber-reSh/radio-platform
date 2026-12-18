@@ -40,6 +40,25 @@ final class PlayerAdminControllerTest extends ApiTestCase
         self::assertCount(0, $this->json('GET', '/api/stations/visador/players')['players']);
     }
 
+    public function testListCarriesEmbedDetailsForTheBuilder(): void
+    {
+        $user = $this->createUser();
+        $this->login($user);
+        $this->createStation();
+
+        $body = $this->json('GET', '/api/stations/visador/players');
+        $this->assertStatus(200);
+        self::assertSame('https://visador.listen.radio.localhost', $body['embed']['base_url']);
+        self::assertSame([], $body['embed']['hosts']);
+        self::assertMatchesRegularExpression('~^sha384-~', (string) $body['embed']['integrity']);
+        self::assertNotSame('', $body['embed']['version']);
+        self::assertSame('glass', $body['defaults']['style']);
+        self::assertSame(20, $body['limits']['history_max']);
+
+        $this->service(SettingsRegistry::class)->set('player.history_max', 8, $user);
+        self::assertSame(8, $this->json('GET', '/api/stations/visador/players')['limits']['history_max']);
+    }
+
     public function testPlayerOfOtherStationIsNotFound(): void
     {
         $this->login($this->createUser());

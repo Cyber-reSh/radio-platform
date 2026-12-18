@@ -20,7 +20,7 @@ export interface PlayerOptions {
   history_length: number
   listeners: boolean
   volume: number
-  stream: string
+  stream: string | null
   fallback_stream: string | null
   button_text: string
   host: string | null

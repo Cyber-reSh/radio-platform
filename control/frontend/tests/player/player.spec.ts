@@ -3,6 +3,7 @@ import { RadioPlayer } from '../../src/player/element'
 import { StreamPlayer } from '../../src/player/audio'
 import { contrastRatio, readableOn } from '../../src/player/contrast'
 import { Meter } from '../../src/player/meter'
+import { isNowPlaying } from '../../src/player/feed'
 import { config, playing } from './fixtures'
 
 beforeAll(() => {
@@ -265,6 +266,17 @@ describe('Player: Laden und Pegel', () => {
     vi.stubGlobal('AudioContext', class {})
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')
     expect(Meter.browserCanAnalyse()).toBe(false)
+  })
+
+  it('übergeht Antworten in fremdem Aufbau', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"wartung"}', { status: 200 })))
+    const el = mount()
+    el.nowPlaying = playing
+    await vi.waitFor(() => expect((fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBeGreaterThan(0))
+    await Promise.resolve()
+    expect(q<HTMLElement>(el, '.title').textContent).toBe('Dreams')
+    expect(isNowPlaying({ station: { name: 'X' }, track: null, history: [] })).toBe(true)
+    expect(isNowPlaying({ station: { name: 'X' }, track: { artist: null }, history: [] })).toBe(false)
   })
 
   it('öffnet beim Knopf das Popup-Fenster', () => {

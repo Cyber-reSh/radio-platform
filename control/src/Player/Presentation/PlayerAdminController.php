@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Player\Presentation;
 
 use App\Accounts\Domain\User;
+use App\Delivery\Domain\CustomHost;
+use App\Player\Application\PlayerHosts;
 use App\Player\Application\PlayerOptions;
+use App\Player\Application\PlayerScript;
 use App\Player\Domain\PlayerWidget;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
@@ -34,6 +37,8 @@ final readonly class PlayerAdminController
         private SettingsRegistry $settings,
         private AuditRecorder $audit,
         private ClockInterface $clock,
+        private PlayerHosts $hosts,
+        private PlayerScript $script,
     ) {
     }
 
@@ -42,7 +47,23 @@ final readonly class PlayerAdminController
     {
         $station = $this->access->view($slug);
 
-        return new JsonResponse(['players' => array_map(static fn (PlayerWidget $p): array => $p->toArray(), $this->players($station))]);
+        // Eigene Domains, die bereit sind (DNS und Zertifikat): nur dort kann der Player schon laufen.
+        $hosts = array_values(array_map(
+            static fn (CustomHost $h): string => $h->host(),
+            array_filter($this->em->getRepository(CustomHost::class)->findBy(['station' => $station], ['host' => 'ASC']), static fn (CustomHost $h): bool => $h->isReady()),
+        ));
+
+        return new JsonResponse([
+            'players' => array_map(static fn (PlayerWidget $p): array => $p->toArray(), $this->players($station)),
+            'defaults' => $this->options->defaults($station),
+            'limits' => ['max_per_station' => $this->settings->int('player.max_per_station'), 'history_max' => $this->settings->int('player.history_max')],
+            'embed' => [
+                'base_url' => $this->hosts->baseUrl($station, null),
+                'hosts' => $hosts,
+                'version' => $this->script->version(),
+                'integrity' => $this->script->integrity(),
+            ],
+        ]);
     }
 
     #[Route('/api/stations/{slug}/players', name: 'api_players_create', methods: ['POST'])]

@@ -7,7 +7,8 @@ import vue from '@vitejs/plugin-vue'
 const controlUrl = process.env.CONTROL_DEV_URL ?? 'http://127.0.0.1:8180'
 
 export default defineConfig({
-  plugins: [vue()],
+  // <radio-player> ist die Web Component aus src/player/; Vue reicht sie an den Browser durch.
+  plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === 'radio-player' } } })],
   base: '/app/',
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: { outDir: '../public/app', emptyOutDir: true },

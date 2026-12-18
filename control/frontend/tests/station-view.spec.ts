@@ -78,7 +78,7 @@ describe('Senderseite', () => {
   it('öffnet mit Live und ordnet die Reiter nach Häufigkeit', async () => {
     login('operator')
     const { wrapper } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Team', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Team', 'Allgemein'])
     expect(wrapper.get('[aria-current="page"]').text()).toBe('Live')
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual(['LiveTab'])
   })
@@ -94,7 +94,7 @@ describe('Senderseite', () => {
   it('zeigt Mitgliedern ohne Verwaltungsrecht weder Team noch Weitergabe', async () => {
     login('station_viewer')
     const { wrapper, router } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Allgemein'])
     expect(wrapper.find('[data-testid="setup-checklist"]').exists()).toBe(false)
     await router.push('/stations/visador/streams')
     await flushPromises()

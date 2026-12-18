@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Player\Application;
 
+use App\Delivery\Domain\CustomHost;
 use App\Reports\Domain\StationBranding;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
@@ -85,6 +86,12 @@ final readonly class PlayerOptions
         $o['fallback_stream'] = $o['fallback_stream'] === null || $o['fallback_stream'] === '' ? null : $this->stream($station, $o['fallback_stream'], 'fallback_stream');
         if ($o['host'] !== null && (!\is_string($o['host']) || preg_match('~^[a-z0-9.-]{1,253}$~', $o['host']) !== 1)) {
             $this->fail('host', 'Die Adresse des Players muss ein Hostname sein, etwa radio.example.org.');
+        }
+        if ($o['host'] !== null) {
+            $custom = $this->em->getRepository(CustomHost::class)->findOneBy(['station' => $station, 'host' => $o['host']]);
+            if (!$custom instanceof CustomHost || !$custom->isReady()) {
+                $this->fail('host', \sprintf('Die Domain %s ist bei diesem Sender noch nicht bereit. Warte, bis DNS und Zertifikat unter Adressen geprüft sind, oder nimm die Hörer-Adresse.', $o['host']));
+            }
         }
 
         return $o;

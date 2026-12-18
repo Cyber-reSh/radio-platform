@@ -94,6 +94,8 @@ svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .rp[data-form="bar"] .volume { flex: 0 1 160px; }
 .rp[data-form="bar"] .hist-wrap { display: none; }
 .rp[data-form="bar"] .failed { position: absolute; inset: 0; justify-content: center; background: var(--rp-surface); }
+/* Eingebettet (Baukasten, data-inline): so breit wie der Platz. */
+:host([data-inline]) .rp[data-form="bar"] .panel { width: 100%; }
 @media (max-width: 640px) { .rp[data-form="bar"] .volume, .rp[data-form="bar"] .meter, .rp[data-form="bar"] .listeners { display: none; } }
 
 /* Karte: fest in der Seite */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Player;
 
+use App\Delivery\Domain\CustomHost;
 use App\Player\Application\PlayerOptions;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
@@ -21,6 +22,25 @@ final class PlayerOptionsTest extends ApiTestCase
             'history' => true, 'history_length' => 5, 'listeners' => false, 'volume' => 80, 'stream' => 'mp3',
             'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null,
         ], $options);
+    }
+
+    public function testHostMustBeAReadyDomainOfTheStation(): void
+    {
+        $station = $this->createStation();
+        $host = new CustomHost($station, 'listen.visador.example');
+        $this->em()->persist($host);
+        $this->em()->flush();
+        $options = $this->service(PlayerOptions::class);
+        try {
+            $options->normalize($station, ['stream' => 'mp3', 'host' => 'listen.visador.example']);
+            self::fail('Eine Domain ohne bestandene Prüfung darf der Player nicht nutzen.');
+        } catch (ApiException $e) {
+            self::assertSame('Die Domain listen.visador.example ist bei diesem Sender noch nicht bereit. Warte, bis DNS und Zertifikat unter Adressen geprüft sind, oder nimm die Hörer-Adresse.', $e->details['fields']['host']);
+        }
+        $host->recordDnsCheck(true, 'ok', new \DateTimeImmutable());
+        $host->recordTlsCheck(true, 'ok');
+        $this->em()->flush();
+        self::assertSame('listen.visador.example', $options->normalize($station, ['stream' => 'mp3', 'host' => 'listen.visador.example'])['host']);
     }
 
     public function testRejectsUnknownStyle(): void

@@ -37,7 +37,8 @@ export class Feed {
           const text = await response.text()
           if (text !== this.last) {
             this.last = text
-            this.onData(JSON.parse(text) as NowPlayingData)
+            const data = JSON.parse(text) as unknown
+            if (isNowPlaying(data)) this.onData(data)
           }
         }
       } catch {
@@ -61,4 +62,13 @@ export async function fetchLevels(url: string): Promise<Levels | null> {
   } catch {
     return null
   }
+}
+
+/** Antwort im erwarteten Aufbau? Eine fremde oder halbe Antwort (Proxy, Wartungsseite) bleibt unbeachtet. */
+export function isNowPlaying(data: unknown): data is NowPlayingData {
+  if (typeof data !== 'object' || data === null) return false
+  const d = data as Record<string, unknown>
+  const station = d.station as Record<string, unknown> | undefined
+  return typeof station === 'object' && station !== null && typeof station.name === 'string' && Array.isArray(d.history)
+    && (d.track === null || (typeof d.track === 'object' && typeof (d.track as Record<string, unknown>).title === 'string'))
 }

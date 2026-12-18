@@ -257,3 +257,23 @@ export interface MigrationResponse {
   kinds: { key: string; label: string }[]
   summary: { total: number; switched: number }
 }
+
+/** Player zum Einbetten (Reiter „Player“). Die Optionen teilt er mit der Player-Datei. */
+export type { PlayerOptions } from './player/types'
+
+export interface PlayerWidget {
+  id: string
+  name: string
+  src: string
+  enabled: boolean
+  options: import('./player/types').PlayerOptions
+  created_at: string
+  updated_at: string
+}
+
+export interface PlayersResponse {
+  players: PlayerWidget[]
+  defaults: import('./player/types').PlayerOptions
+  limits: { max_per_station: number; history_max: number }
+  embed: { base_url: string; hosts: string[]; version: string; integrity: string | null }
+}
