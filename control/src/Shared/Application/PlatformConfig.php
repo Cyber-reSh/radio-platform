@@ -136,6 +136,19 @@ final readonly class PlatformConfig
     }
 
     /** Stream unter der Hörer-Adresse des Senders, etwa https://wismar.out.example.org/mp3. */
+    /** Kürzel des Senders zur Hörer-Adresse `<kürzel>.<outDomain>`, sonst null. */
+    public function stationSlugFromOutHost(string $host): ?string
+    {
+        $host = mb_strtolower(rtrim(explode(':', $host, 2)[0], '.'));
+        $suffix = '.'.$this->outDomain;
+        if (!str_ends_with($host, $suffix)) {
+            return null;
+        }
+        $label = mb_substr($host, 0, -mb_strlen($suffix));
+
+        return preg_match('~^[a-z0-9-]+$~', $label) === 1 ? $label : null;
+    }
+
     public function outStreamUrl(string $station, string $path, string $scheme = 'https'): string
     {
         return sprintf('%s://%s/%s', $scheme, $this->outHostFor($station), ltrim($path, '/'));

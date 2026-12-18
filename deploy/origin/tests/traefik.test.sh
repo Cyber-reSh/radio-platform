@@ -96,6 +96,18 @@ out="$(get '/mp3' a.wismar.out.radio.test 'Hoerer/4.0')"
 ! printf '%s' "$out" | grep -q 'port='
 report $? "zweite ebene unter OUT_DOMAIN geht nicht zum verteiler" "$out"
 
+# Player auf der Hörer-Adresse: Datei, Einstellungen, Popup und Titel gehen an control (ohne Zugriffsprotokoll),
+# der Stream daneben weiter an den Verteiler.
+for path in /player.js /player-0.9.0.js /player/0190a0b0-0000-7000-8000-000000000000.json /now-playing.json?player=x /now-playing/levels.json; do
+  out="$(get "$path" wismar.out.radio.test 'Spieler/1.0')"
+  [ "$out" = "port=8080 path=$path" ]
+  report $? "player-pfad $path erreicht control" "$out"
+done
+out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
+  -U 'Spieler/1.0' "https://$RUN-traefik/player.js" 2>&1)"
+[ "$out" = "port=8080 path=/player.js" ]
+report $? "player-datei über https" "$out"
+
 # Zuspielung: Kopf und Ton ohne Längenangabe kommen unverändert beim Gateway an, mit TLS über 443 (Servername) und
 # ohne TLS über INGEST_LEGACY_PORT. Die TLS-Verbindung läuft länger als die Lesefrist von Traefik (60 s).
 source_client='import socket, ssl, sys, time
@@ -130,6 +142,10 @@ printf '%s\n' "$log" | grep -q '"RequestPath":"/visador.mp3?src=radiode"' && pri
 report $? "zugriffsprotokoll hat pfad samt parametern und user-agent" "$log"
 printf '%s\n' "$log" | grep -q '"RouterName":"legacy-8040@file"' && printf '%s\n' "$log" | grep -q '"RouterName":"origin@file\|"RouterName":"origin-http@file'
 report $? "altport und origin stehen im protokoll" "$log"
+! printf '%s\n' "$log" | grep -q 'Spieler/1.0'
+report $? "abrufe des players stehen nicht im protokoll" "$log"
+printf '%s\n' "$log" | grep -q '"RequestPath":"/mp3?src=web"'
+report $? "stream auf der hörer-adresse steht im protokoll" "$log"
 ! printf '%s\n' "$log" | grep -q 'app.radio.test\|/api/me\|Browser/1.0'
 report $? "oberfläche steht nicht im protokoll" "$log"
 ! printf '%s\n' "$log" | grep -q '"request_Host"\|"request_Accept'

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stats\Application;
 
+use App\Player\Application\PlayerSources;
 use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\HttpFoundation\IpUtils;
 
@@ -18,7 +19,7 @@ final readonly class Classifier
     public const EXCLUDED_ASN = 'asn';
     public const EXCLUDED_NETWORK = 'network';
 
-    public function __construct(private SettingsRegistry $settings)
+    public function __construct(private SettingsRegistry $settings, private PlayerSources $players)
     {
     }
 
@@ -41,7 +42,7 @@ final readonly class Classifier
             $known[explode('=', $entry, 2)[0]] = true;
         }
         $src = mb_strtolower($access->query['src'] ?? '');
-        if ($src !== '' && isset($known[$src])) {
+        if ($src !== '' && (isset($known[$src]) || $this->players->has($src))) {
             return $src;
         }
         $haystack = mb_strtolower($access->referer ?? '')."\n".$agent;

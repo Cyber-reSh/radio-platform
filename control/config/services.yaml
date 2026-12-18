@@ -22,6 +22,10 @@ services:
         arguments:
             $path: '%env(SETUP_CODE_PATH)%'
 
+    App\Player\Application\PlayerScript:
+        arguments:
+            $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
+
     App\Shared\Infrastructure\Crypto:
         arguments:
             $base64Key: '%env(APP_ENCRYPTION_KEY)%'

@@ -58,6 +58,30 @@ http:
       entryPoints: [web]
       service: balancer
 
+    # Player zum Einbetten auf der Hörer-Adresse: Player-Datei, Einstellungen, Popup, Titel und Pegel kommen von control,
+    # alles andere (Streams, Playlists, Status) weiter vom Verteiler.
+    out-player:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`) || PathPrefix(`/now-playing`))
+      priority: 100
+      entryPoints: [websecure]
+      service: control
+      middlewares: [hsts]
+      # Abrufe des Players sind kein Hören und gehören nicht ins Zugriffsprotokoll der Statistik.
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "OUT_DOMAIN" }}'
+            sans: ['*.{{ env "OUT_DOMAIN" }}']
+    out-player-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`) || PathPrefix(`/now-playing`))
+      priority: 100
+      entryPoints: [web]
+      service: control
+      observability:
+        accessLogs: false
+
     # Origin-Icecast für Weiterleitungen des Verteilers.
     origin:
       rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
