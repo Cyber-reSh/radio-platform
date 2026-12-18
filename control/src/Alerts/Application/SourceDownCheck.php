@@ -40,7 +40,7 @@ final readonly class SourceDownCheck
             return false;
         }
 
-        return $this->send($station, AlertSent::SOURCE_DOWN, \sprintf('%s: Die Quelle ist getrennt', $station->name()), 'source_down', [
+        return $this->send($station, AlertSent::SOURCE_DOWN, \sprintf('%s: Die Zuspielung ist getrennt', $station->name()), 'source_down', [
             'since' => $disconnectedAt,
             'minutes' => max(1, intdiv($now->getTimestamp() - $disconnectedAt->getTimestamp(), 60)),
         ]);
@@ -54,7 +54,7 @@ final readonly class SourceDownCheck
             return false;
         }
 
-        return $this->send($station, AlertSent::SOURCE_BACK, \sprintf('%s: Die Quelle läuft wieder', $station->name()), 'source_back', [
+        return $this->send($station, AlertSent::SOURCE_BACK, \sprintf('%s: Die Zuspielung läuft wieder', $station->name()), 'source_back', [
             'since' => $connectedAt,
             'down_since' => $last->sentAt(),
         ]);

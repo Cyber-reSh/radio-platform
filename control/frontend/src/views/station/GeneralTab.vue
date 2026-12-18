@@ -37,7 +37,7 @@ async function save(): Promise<void> {
     const ok = await confirmAction({
       title: `${props.station.name} ausschalten?`,
       lines: [
-        'Die Plattform nimmt danach keine Quelle mehr an, und alle Streams des Senders verstummen.',
+        'Die Plattform nimmt danach keine Zuspielung mehr an, und alle Streams des Senders verstummen.',
         total ? `${listenersSentence(total)} ${total === 1 ? 'Er verliert' : 'Sie verlieren'} die Verbindung.` : listenersSentence(total),
       ],
       confirmLabel: 'Sender ausschalten',
@@ -64,13 +64,13 @@ async function save(): Promise<void> {
         <span class="bc-formgrid__label" id="station-enabled-label">Eingeschaltet</span>
         <div>
           <SwitchField v-model="enabled" label="Sender eingeschaltet" :disabled="!session.user?.is_operator" aria-labelledby="station-enabled-label" />
-          <p class="rp-hint">Ausgeschaltet nimmt die Plattform keine Quelle an und liefert keine Streams. Das schaltet der Betreiber.</p>
+          <p class="rp-hint">Ausgeschaltet nimmt die Plattform keine Zuspielung an und liefert keine Streams. Das schaltet der Betreiber.</p>
         </div>
         <label for="station-alerts">Kontakte für Alarme</label>
         <div>
           <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" :aria-describedby="describedBy(fields.alert_emails, 'station-alerts', 'station-alerts-hint')"></textarea>
           <FieldError for-id="station-alerts" :message="fields.alert_emails" />
-          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Quelle ausfällt und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.</p>
+          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Zuspielung ausfällt und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.</p>
           <div v-if="manage" class="rp-inline-action">
             <button class="bc-button bc-button--secondary" type="button" :disabled="testForm.busy.value" data-testid="alert-test" @click="sendTestAlert">Testalarm schicken</button>
             <p class="rp-hint">Schickt eine Testmail an die gespeicherten Kontakte. Speichere neue Adressen vorher.</p>

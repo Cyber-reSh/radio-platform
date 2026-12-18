@@ -51,13 +51,13 @@ async function save(): Promise<void> {
   saved.value = null
   if (changesEncoder()) {
     const { total } = await stationListeners(props.station.slug)
-    const ok = await confirmAction({ title: 'Quelle ändern?', lines: restartLines(props.station.name, total), confirmLabel: 'Quelle ändern' })
+    const ok = await confirmAction({ title: 'Zuspielung ändern?', lines: restartLines(props.station.name, total), confirmLabel: 'Zuspielung ändern' })
     if (!ok) return
   }
   const body = { ...form.value, pull_url: form.value.source_mode === 'pull' ? form.value.pull_url : null }
   const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
   if (result === undefined) return
-  saved.value = 'Die Quelle ist gespeichert. Der Encoder übernimmt sie beim nächsten Abgleich.'
+  saved.value = 'Die Zuspielung ist gespeichert. Der Encoder übernimmt sie beim nächsten Abgleich.'
   emit('changed')
   await loadConnection()
 }
@@ -66,7 +66,7 @@ async function newPassword(): Promise<void> {
   const { total } = await stationListeners(props.station.slug)
   const ok = await confirmAction({
     title: 'Neues Passwort erzeugen?',
-    lines: ['Das Sendeprogramm wird getrennt und verbindet sich erst wieder, wenn du dort das neue Passwort einträgst. Bis dahin läuft die Ersatzdatei oder Stille.', ...restartLines(props.station.name, total)],
+    lines: ['Das Sendeprogramm wird getrennt und verbindet sich erst wieder, wenn du dort das neue Passwort einträgst. Bis dahin läuft das Ersatzprogramm oder Stille.', ...restartLines(props.station.name, total)],
     confirmLabel: 'Neues Passwort erzeugen',
     tone: 'danger',
   })
@@ -85,24 +85,24 @@ onMounted(loadConnection)
     <ErrorAlert :message="error" />
     <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Übernommen</p><p>{{ saved }}</p></div>
     <div v-if="station.source_format_mismatch" class="bc-alert bc-alert--warn" role="status">
-      <p class="bc-alert__title">Die Quelle sendet ein anderes Format</p>
+      <p class="bc-alert__title">Die Zuspielung kommt in einem anderen Format</p>
       <p>Eingestellt ist {{ station.source_codec.toUpperCase() }} mit {{ station.source_bitrate }} kbps, ankommt {{ station.detected_format }}. Der MP3-Stream wird deshalb neu codiert. Passe die Angabe unten an oder stell das Sendeprogramm um.</p>
     </div>
 
     <div class="rp-grid-2">
       <form class="rp-stack" @submit.prevent="save">
-        <h3 style="margin: 0">So kommt das Programm herein</h3>
+        <h3 style="margin: 0">So kommt dein Programm zur Plattform</h3>
         <div>
-          <label for="source-mode">Art der Quelle</label>
+          <label for="source-mode">Art der Zuspielung</label>
           <select id="source-mode" v-model="form.source_mode" class="bc-select" :disabled="!manage">
-            <option value="push">Das Sendeprogramm verbindet sich mit der Plattform</option>
-            <option value="pull">Die Plattform holt einen bestehenden Stream ab</option>
+            <option value="push">Mein Sendeprogramm sendet zur Plattform</option>
+            <option value="pull">Die Plattform holt einen laufenden Stream ab</option>
           </select>
         </div>
         <div v-if="form.source_mode === 'push'">
           <label for="source-protocol">Protokoll des Sendeprogramms</label>
           <select id="source-protocol" v-model="form.source_protocol" class="bc-select" :disabled="!manage">
-            <option value="icecast">Icecast (Mount /live, Benutzer source)</option>
+            <option value="icecast">Icecast (Einhängepunkt /live, Benutzer source)</option>
             <option value="shoutcast">Shoutcast v1 (nur Passwort, Port + 1)</option>
           </select>
         </div>
@@ -113,34 +113,34 @@ onMounted(loadConnection)
         </div>
         <div class="rp-grid-2">
           <div>
-            <label for="source-codec">Format der Quelle</label>
+            <label for="source-codec">Format der Zuspielung</label>
             <select id="source-codec" v-model="form.source_codec" class="bc-select" :disabled="!manage">
               <option value="mp3">MP3</option>
               <option value="aac">AAC</option>
             </select>
           </div>
           <div>
-            <label for="source-bitrate">Bitrate der Quelle</label>
+            <label for="source-bitrate">Bitrate der Zuspielung</label>
             <div class="bc-addon"><input id="source-bitrate" v-model.number="form.source_bitrate" class="bc-input" type="number" min="16" max="512" :disabled="!manage" :aria-invalid="!!fields.source_bitrate" :aria-describedby="describedBy(fields.source_bitrate, 'source-bitrate')" /><span>kbps</span></div>
             <FieldError for-id="source-bitrate" :message="fields.source_bitrate" />
           </div>
         </div>
-        <p class="rp-hint">Sendet die Quelle MP3 in der Bitrate des MP3-Streams, reicht die Plattform sie unverändert durch.</p>
-        <div v-if="manage" class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Quelle speichern</button></div>
+        <p class="rp-hint">Kommt die Zuspielung als MP3 in der Bitrate des MP3-Streams, gibt die Plattform sie unverändert an die Hörer weiter.</p>
+        <div v-if="manage" class="rp-actions"><button class="bc-button" type="submit" :disabled="busy">Zuspielung speichern</button></div>
       </form>
 
       <div v-if="manage && form.source_mode === 'push'">
-        <h3 style="margin-top: 0">Zugangsdaten für das Sendeprogramm</h3>
+        <h3 style="margin-top: 0">Diese Daten trägst du im Sendeprogramm ein</h3>
         <ErrorAlert :message="connectionError" />
         <dl v-if="connection" class="rp-facts">
           <dt>Server</dt><dd><CopyField :value="connection.host" label="Server" /></dd>
           <dt>Port</dt>
           <dd>
             <CopyField :value="String(connection.protocol === 'shoutcast' ? connection.shoutcast_port : connection.port)" label="Port" />
-            <p class="rp-hint">{{ connection.protocol === 'shoutcast' ? `Shoutcast v1 sendet auf Port ${connection.shoutcast_port}.` : `Icecast-Quellen nutzen Port ${connection.port}, Shoutcast-v1-Quellen Port ${connection.shoutcast_port}.` }}</p>
+            <p class="rp-hint">{{ connection.protocol === 'shoutcast' ? `Shoutcast v1 sendet auf Port ${connection.shoutcast_port}.` : `Icecast-Sendeprogramme nutzen Port ${connection.port}, Shoutcast-v1-Sendeprogramme Port ${connection.shoutcast_port}.` }}</p>
           </dd>
           <template v-if="connection.protocol === 'icecast'">
-            <dt>Mount</dt><dd><CopyField :value="connection.mount" label="Mount" /></dd>
+            <dt>Einhängepunkt (Mount)</dt><dd><CopyField :value="connection.mount" label="Einhängepunkt" /></dd>
             <dt>Benutzer</dt><dd><CopyField :value="connection.user" label="Benutzer" /></dd>
           </template>
           <dt>Passwort</dt>

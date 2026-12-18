@@ -327,3 +327,46 @@
   .rp-report__rules { grid-template-columns: minmax(0, 1fr); }
   .rp-report__rules dd { margin-bottom: 8px; }
 }
+
+/* Reitergruppen der Senderseite: „Im Betrieb“ und „Einrichtung“ als leise Beschriftung vor dem ersten Reiter. */
+.rp-tab-group {
+  align-self: center; padding: 0 6px 0 4px; color: var(--bc-text-quiet);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+}
+.rp-tab-group--next { margin-left: 14px; padding-left: 18px; border-left: 1px solid var(--bc-rule); }
+/* Mit den Gruppen brauchen die Reiter etwas weniger Innenabstand, damit sie auf einem Laptop in eine Zeile passen. */
+.bc .rp-station-tabs a { padding-left: 11px; padding-right: 11px; }
+
+/* Einrichtungsliste über den Reitern. */
+.rp-setup__count { margin: 0; color: var(--bc-text-quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rp-setup__steps { margin: 0; padding: 0; list-style: none; }
+.rp-setup__step {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 16px; align-items: start;
+  padding: 16px 20px; border-top: 1px solid var(--bc-rule-soft);
+}
+.rp-setup__step:first-child { border-top: 0; }
+.rp-setup__number {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--bc-yellow); color: var(--bc-ink); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.rp-setup__step--done .rp-setup__number { background: var(--bc-head); color: var(--bc-text-quiet); }
+.rp-setup__title { margin: 2px 0 0; font-size: 15px; color: var(--bc-text-loud); }
+.rp-setup__step--done .rp-setup__title { color: var(--bc-text); }
+.rp-setup__text { margin: 4px 0 0; max-width: 68ch; color: var(--bc-text); text-wrap: pretty; }
+.rp-setup__status { margin: 6px 0 0; }
+.rp-setup__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+@media (max-width: 640px) {
+  .rp-setup__step { grid-template-columns: 28px minmax(0, 1fr); }
+  .rp-setup__actions { grid-column: 2; justify-content: flex-start; margin-top: 8px; }
+}
+
+/* Hörer-Streams: je Stream ein Block mit den Adressen gleich sichtbar. */
+.rp-stream { padding: 16px 0 4px; border-top: 1px solid var(--bc-rule-soft); }
+.rp-stream:first-of-type { border-top: 0; }
+.rp-stream--off .rp-stream__urls { opacity: 0.6; }
+.rp-stream__head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
+.rp-stream__title { margin: 0; font-size: 15px; color: var(--bc-text-loud); }
+.rp-stream__sub { margin: 2px 0 0; color: var(--bc-text-quiet); font-size: 13px; }
+.rp-stream__state { display: flex; gap: 10px; align-items: center; font-weight: 700; color: var(--bc-text); }
+.rp-stream .rp-guide { margin-top: 12px; }
+.rp-streams { display: grid; gap: 16px; }

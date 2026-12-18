@@ -13,7 +13,7 @@ Die Bearbeitung läuft in dieser Reihenfolge. Jede Stufe außer dem Eingang läs
 
 | Stufe | Was sie tut |
 |---|---|
-| Eingang | hebt oder senkt das Signal der Quelle, bevor die Bearbeitung beginnt |
+| Eingang | hebt oder senkt das Signal der Zuspielung, bevor die Bearbeitung beginnt |
 | Trittschallfilter | entfernt tiefes Rumpeln, das niemand hört, das aber Lautheit und Begrenzer belastet |
 | Regelverstärker | gleicht leise und laute Beiträge langsam auf eine gemeinsame Lautheit an (Ziel in LUFS, also Lautheit, wie das Ohr sie empfindet) |
 | Equalizer | hebt oder senkt Bass, Präsenz und Höhen |
@@ -57,7 +57,7 @@ Die ruhigste Zeit kommt aus Hörerproben, die die Plattform alle `planning.sampl
 `planning.history_days` Tage aufbewahrt. Gibt es genug gleiche Wochentage (`planning.min_history_days`), zählt der
 Wochentag, sonst das Mittel über alle Tage. Ohne Verlauf ist dieser Weg gesperrt.
 
-Leitet ein Stream die Quelle unverändert durch (gleiches Format, gleiche Bitrate) oder gibt es Weitergaben, startet
+Gibt ein Stream die Zuspielung unverändert weiter (gleiches Format, gleiche Bitrate) oder sendet der Sender an fremde Server, startet
 das Umschalten den Encoder neu, damit die Durchleitung auf die bearbeitete Fassung wechselt. Der Dialog nennt das und
 die Zahl der Hörer vorher.
 

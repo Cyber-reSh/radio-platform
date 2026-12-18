@@ -39,14 +39,14 @@ final readonly class FallbackFileProcessor
         }
         $maxMb = $this->settings->int('encoder.fallback_max_upload_mb');
         if ((int) $file->getSize() > $maxMb * 1024 * 1024) {
-            throw new ApiException(413, 'fallback_too_large', sprintf('Die Datei ist %s MB groß, erlaubt sind höchstens %d MB (Einstellung „Größte Ersatzdatei“). Kürze sie oder speichere sie mit niedrigerer Bitrate.', number_format((int) $file->getSize() / 1048576, 1, ',', '.'), $maxMb));
+            throw new ApiException(413, 'fallback_too_large', sprintf('Die Datei ist %s MB groß, erlaubt sind höchstens %d MB (Einstellung „Größte Datei für das Ersatzprogramm“). Kürze sie oder speichere sie mit niedrigerer Bitrate.', number_format((int) $file->getSize() / 1048576, 1, ',', '.'), $maxMb));
         }
 
         $incoming = $this->platform->fallbackDir.'/.incoming';
         $target = $this->directory($station);
         foreach ([$incoming, $target] as $dir) {
             if (!is_dir($dir) && !mkdir($dir, 0o755, true) && !is_dir($dir)) {
-                throw new ApiException(500, 'fallback_storage_failed', 'Die Ersatzdatei ließ sich nicht speichern, weil das Verzeichnis fehlt. Melde das dem Betrieb (FALLBACK_DIR prüfen).');
+                throw new ApiException(500, 'fallback_storage_failed', 'Das Ersatzprogramm ließ sich nicht speichern, weil das Verzeichnis fehlt. Melde das dem Betrieb (FALLBACK_DIR prüfen).');
             }
         }
         $temporary = $incoming.'/'.$station->slug().'-'.bin2hex(random_bytes(6)).'.wav';
@@ -60,7 +60,7 @@ final readonly class FallbackFileProcessor
             throw new ApiException(422, 'fallback_timeout', 'Das Umwandeln der Datei hat zu lange gedauert. Lade eine kürzere Datei hoch oder erhöhe die Einstellung „Höchstdauer für das Umwandeln der Ersatzdatei“.');
         }
         if (!$process->isSuccessful() || !is_file($temporary) || (int) filesize($temporary) < self::MIN_BYTES) {
-            $this->logger->warning('Ersatzdatei für {station} ließ sich nicht umwandeln: {error}', ['station' => $station->slug(), 'error' => mb_substr($process->getErrorOutput(), 0, 500)]);
+            $this->logger->warning('Ersatzprogramm für {station} ließ sich nicht umwandeln: {error}', ['station' => $station->slug(), 'error' => mb_substr($process->getErrorOutput(), 0, 500)]);
             @unlink($temporary);
             throw new ApiException(422, 'fallback_unreadable', 'Die Datei ließ sich nicht als Audio lesen oder ist kürzer als eine Sekunde. Lade eine MP3-, AAC-, WAV- oder FLAC-Datei hoch.');
         }
@@ -68,7 +68,7 @@ final readonly class FallbackFileProcessor
         chmod($temporary, 0o644);
         if (!rename($temporary, $target.'/'.self::FILE_NAME)) {
             @unlink($temporary);
-            throw new ApiException(500, 'fallback_storage_failed', 'Die Ersatzdatei ließ sich nicht ablegen. Melde das dem Betrieb (Schreibrechte in FALLBACK_DIR prüfen).');
+            throw new ApiException(500, 'fallback_storage_failed', 'Das Ersatzprogramm ließ sich nicht ablegen. Melde das dem Betrieb (Schreibrechte in FALLBACK_DIR prüfen).');
         }
     }
 

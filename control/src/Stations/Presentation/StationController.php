@@ -74,7 +74,7 @@ final readonly class StationController
             $changes[] = 'name';
         }
         if ($input->has('source_mode') || $input->has('source_protocol') || $input->has('pull_url')) {
-            $mode = $input->choice('source_mode', 'Art der Quelle', [Station::SOURCE_PUSH, Station::SOURCE_PULL], false) ?? $station->sourceMode();
+            $mode = $input->choice('source_mode', 'Art der Zuspielung', [Station::SOURCE_PUSH, Station::SOURCE_PULL], false) ?? $station->sourceMode();
             $protocol = $input->choice('source_protocol', 'Protokoll', [Station::PROTOCOL_ICECAST, Station::PROTOCOL_SHOUTCAST], false) ?? $station->sourceProtocol();
             $pullUrl = $input->has('pull_url') ? $input->string('pull_url', 'Adresse des Streams', false, 500) : $station->pullUrl();
             if ($mode === Station::SOURCE_PULL) {
@@ -86,8 +86,8 @@ final readonly class StationController
             $changes[] = 'source';
         }
         if ($input->has('source_codec') || $input->has('source_bitrate')) {
-            $codec = $input->choice('source_codec', 'Format der Quelle', Station::CODECS, false) ?? $station->sourceCodec();
-            $bitrate = $input->has('source_bitrate') ? $input->int('source_bitrate', 'Bitrate der Quelle', false, 16, 512) : $station->sourceBitrate();
+            $codec = $input->choice('source_codec', 'Format der Zuspielung', Station::CODECS, false) ?? $station->sourceCodec();
+            $bitrate = $input->has('source_bitrate') ? $input->int('source_bitrate', 'Bitrate der Zuspielung', false, 16, 512) : $station->sourceBitrate();
             $station->declareSourceFormat($codec, $bitrate);
             $changes[] = 'source_format';
         }

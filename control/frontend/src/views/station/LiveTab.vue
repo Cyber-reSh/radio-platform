@@ -74,10 +74,10 @@ const number = new Intl.NumberFormat('de-DE')
         <p>Der letzte Stand ist {{ ageText(age ?? 0) }} entstanden. Icecast antwortet gerade nicht; die Zahlen unten zeigen den letzten bekannten Stand.</p>
       </div>
       <div v-if="live.source_format_mismatch && live.detected_format" class="bc-alert bc-alert--warn" role="status" data-testid="live-mismatch">
-        <p class="bc-alert__title">Die Quelle sendet ein anderes Format</p>
+        <p class="bc-alert__title">Die Zuspielung kommt in einem anderen Format</p>
         <p>
-          Die Quelle sendet {{ live.detected_format }}, eingetragen ist {{ declared }}. Der {{ declared }}-Stream wird deshalb neu kodiert.
-          Passe das Format der Quelle im Reiter „Quelle“ an.
+          Die Zuspielung kommt als {{ live.detected_format }}, eingetragen ist {{ declared }}. Der {{ declared }}-Stream wird deshalb neu kodiert.
+          Passe das Format im Reiter „Zuspielung“ an.
         </p>
       </div>
 
@@ -90,14 +90,14 @@ const number = new Intl.NumberFormat('de-DE')
       </div>
 
       <dl class="rp-facts">
-        <dt>Quelle</dt>
-        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="live.source_connected ? 'Quelle verbunden' : 'Quelle getrennt'" show-label data-testid="live-source" /></dd>
+        <dt>Zuspielung</dt>
+        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="live.source_connected ? 'Sendeprogramm verbunden' : 'Zuspielung getrennt'" show-label data-testid="live-source" /></dd>
         <dt>Encoder</dt>
         <dd>
           <StatusIcon :state="encoder.state" :label="encoder.label" show-label data-testid="live-encoder" />
           <span v-if="live.encoder_restarts > 0" class="rp-hint"> · {{ live.encoder_restarts }} Neustarts seit dem Start des Agents</span>
         </dd>
-        <dt>Format der Quelle</dt>
+        <dt>Format der Zuspielung</dt>
         <dd>{{ live.detected_format ?? 'noch nicht erkannt' }}</dd>
         <dt>Aktueller Titel</dt>
         <dd class="rp-title">{{ live.current_title ?? 'kein Titel gemeldet' }}</dd>

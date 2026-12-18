@@ -127,7 +127,7 @@ onMounted(load)
   <section class="bc-panel">
     <div class="bc-panel__head"><h2 class="bc-panel__title">Betreiber einladen</h2></div>
     <form class="bc-panel__body" @submit.prevent="inviteOperator">
-      <p style="margin-top: 0">Betreiber verwalten alle Sender, Vorlagen und Einstellungen.</p>
+      <p style="margin-top: 0">Betreiber verwalten alle Sender, Stream-Formate und Einstellungen.</p>
       <ErrorAlert title="Einladung nicht verschickt" :message="invite.error.value" />
       <MailSentNotice title="Einladung verschickt" :message="invited" />
       <div class="bc-formgrid">

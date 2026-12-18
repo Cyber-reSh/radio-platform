@@ -98,7 +98,7 @@ describe('Domains', () => {
     await flushPromises()
     const post = calls.find((c) => c.method === 'POST')
     expect(post?.body).toEqual({ host: null, port: 8040, path: '/;', target_kind: 'stream', stream: 'mp3', status_format: null })
-    expect(wrapper.text()).toContain('Die Altadresse *:8040/ führt jetzt zu: Stream MP3 128.')
+    expect(wrapper.text()).toContain('Die bisherige Adresse *:8040/ führt jetzt zu: Stream MP3 128.')
   })
 
   it('zeigt dem Team keine Formulare', async () => {

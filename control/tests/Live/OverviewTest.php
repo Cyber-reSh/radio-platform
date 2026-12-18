@@ -62,7 +62,7 @@ final class OverviewTest extends LiveTestCase
         $body = $this->json('GET', '/api/overview');
         $entry = $body['stations'][0];
         self::assertSame('error', $entry['state']);
-        self::assertSame(['Quelle getrennt', 'Encoder gestoppt'], $entry['problems']);
+        self::assertSame(['Zuspielung getrennt', 'Encoder gestoppt'], $entry['problems']);
         self::assertSame(['kind' => 'source_down', 'sent_at' => '2026-12-16T07:12:00+01:00'], $entry['last_alert']);
         self::assertSame(1, $body['totals']['disturbed']);
     }
@@ -130,7 +130,7 @@ final class OverviewTest extends LiveTestCase
         $snapshot = static fn (string $encoder, bool $mismatch): LiveSnapshot => new LiveSnapshot([], 0, 0, '2026-12-16', true, null, null, $mismatch, $encoder, 0, $now);
 
         self::assertSame(['state' => 'warn', 'problems' => ['Encoder startet neu'], 'stale' => false], $this->health()->assess($station, $snapshot('restarting', false), $now));
-        self::assertSame(['state' => 'warn', 'problems' => ['Zustand des Encoders unbekannt', 'Quelle sendet ein anderes Format'], 'stale' => false], $this->health()->assess($station, $snapshot('unknown', true), $now));
+        self::assertSame(['state' => 'warn', 'problems' => ['Zustand des Encoders unbekannt', 'Zuspielung kommt in einem anderen Format'], 'stale' => false], $this->health()->assess($station, $snapshot('unknown', true), $now));
 
         $never = new LiveSnapshot([], 0, 0, '2026-12-16', true, null, null, false, 'running', 0, null);
         self::assertSame(['state' => 'warn', 'problems' => ['Icecast hat noch nicht geantwortet'], 'stale' => true], $this->health()->assess($station, $never, $now));

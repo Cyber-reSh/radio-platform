@@ -42,18 +42,20 @@ async function create(): Promise<void> {
   const station = await run(() => api<StationDetail>('POST', '/api/stations', { slug: slug.value, name: name.value }))
   if (!station) return
   await loadSession(true)
-  await router.push(`/stations/${station.slug}/source`)
+  // Die Senderseite zeigt die Einrichtungsliste; der erste Schritt führt zur Zuspielung.
+  await router.push(`/stations/${station.slug}`)
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <PageTitle title="Sender" lead="Jeder Sender hat eine Quelle, aus der die Plattform alle Streams erzeugt." />
+  <PageTitle title="Sender" lead="Ein Sender nimmt das Programm deines Sendeprogramms an und macht daraus die Streams für die Hörer." />
   <ErrorAlert :message="loadError" />
 
   <section v-if="session.user?.is_operator && showCreate" class="bc-panel">
     <div class="bc-panel__head"><h2 class="bc-panel__title">Neuer Sender</h2></div>
+    <p class="bc-panel__body rp-hint" style="padding-bottom: 0">Die Hörer-Streams legt die Plattform aus den Stream-Formaten von selbst an. Danach führt dich eine Liste durch die Einrichtung.</p>
     <form @submit.prevent="create">
       <div class="bc-panel__body">
         <ErrorAlert title="Sender nicht angelegt" :message="error" />
@@ -61,11 +63,11 @@ onMounted(load)
           <label for="station-name">Name</label>
           <input id="station-name" v-model="name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'station-name')" @blur="suggestSlug" />
           <FieldError for-id="station-name" :message="fields.name" />
-          <label for="station-slug">Kurzname</label>
+          <label for="station-slug">Adresskürzel</label>
           <div>
             <input id="station-slug" v-model="slug" class="bc-input rp-mono" required maxlength="40" :aria-invalid="!!fields.slug" :aria-describedby="describedBy(fields.slug, 'station-slug', 'station-slug-hint')" />
             <FieldError for-id="station-slug" :message="fields.slug" />
-            <p id="station-slug-hint" class="rp-hint">Steht in jeder Stream-Adresse, zum Beispiel /{{ slug || 'visador' }}/aac-high. Kleinbuchstaben, Ziffern und Bindestriche.</p>
+            <p id="station-slug-hint" class="rp-hint">Steht in jeder Hörer-Adresse, zum Beispiel …/{{ slug || 'visador' }}/mp3. Kleinbuchstaben, Ziffern und Bindestriche.</p>
           </div>
         </div>
       </div>
@@ -87,7 +89,7 @@ onMounted(load)
     </p>
     <div v-else-if="stations" class="bc-table-wrap">
       <table class="bc-table">
-        <thead><tr><th>Sender</th><th class="bc-hide-narrow">Quelle</th><th class="bc-hide-narrow">Zustand</th><th class="bc-num bc-hide-narrow">Streams</th></tr></thead>
+        <thead><tr><th>Sender</th><th class="bc-hide-narrow">Zuspielung</th><th class="bc-hide-narrow">Zustand</th><th class="bc-num bc-hide-narrow">Streams</th></tr></thead>
         <tbody>
           <tr v-for="station in stations" :key="station.slug">
             <td>

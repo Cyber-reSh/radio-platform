@@ -94,13 +94,13 @@ async function confirmImpact(d: Draft): Promise<boolean> {
   const reconnect = reconnectSentence(known)
 
   return confirmAction({
-    title: editing.value ? 'Vorlage ändern?' : 'Vorlage bei allen Sendern ergänzen?',
+    title: editing.value ? 'Format ändern?' : 'Format bei allen Sendern ergänzen?',
     lines: [
       `${count === 1 ? 'Der Encoder dieses Senders startet' : `Die Encoder dieser ${count} Sender starten`} mit den neuen Werten neu.`,
       `${listenersSentence(known, known === null ? 0 : result.listeners_unknown)}${reconnect ? ` ${reconnect}` : ''}`,
     ],
     items: result.stations.map((s) => (s.listeners === null ? `${s.name} (Hörer unbekannt)` : `${s.name} (${s.listeners} Hörer)`)),
-    confirmLabel: editing.value ? 'Vorlage ändern' : 'Vorlage anlegen',
+    confirmLabel: editing.value ? 'Format ändern' : 'Format anlegen',
   })
 }
 
@@ -114,8 +114,8 @@ async function save(): Promise<void> {
   )
   if (result === undefined) return
   saved.value = editing.value
-    ? 'Die Vorlage ist geändert. Alle Sender mit diesem Stream bekommen die neuen Werte beim nächsten Abgleich.'
-    : 'Die Vorlage ist angelegt.'
+    ? 'Das Format ist geändert. Alle Sender mit diesem Hörer-Stream bekommen die neuen Werte beim nächsten Abgleich.'
+    : 'Das Format ist angelegt.'
   draft.value = null
   editing.value = null
   await load()
@@ -125,12 +125,12 @@ onMounted(load)
 </script>
 
 <template>
-  <PageTitle title="Stream-Vorlagen" lead="Vorlagen legen Format und Bitrate der Streams fest. Jeder Sender bekommt die Streams der Vorlagen, die für neue Sender gelten." />
+  <PageTitle title="Stream-Formate" lead="Aus jedem Format wird bei jedem Sender ein Hörer-Stream, etwa AAC mit 128 kbps. Formate mit „Für neue Sender“ bekommt jeder neu angelegte Sender von selbst." />
   <ErrorAlert :message="loadError" />
   <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Gespeichert</p><p>{{ saved }}</p></div>
 
   <section v-if="draft" class="bc-panel">
-    <div class="bc-panel__head"><h2 class="bc-panel__title">{{ editing ? 'Vorlage bearbeiten' : 'Neue Vorlage' }}</h2></div>
+    <div class="bc-panel__head"><h2 class="bc-panel__title">{{ editing ? 'Format bearbeiten' : 'Neues Format' }}</h2></div>
     <form @submit.prevent="save">
       <div class="bc-panel__body">
         <ErrorAlert title="Nicht gespeichert" :message="error" />
@@ -138,7 +138,7 @@ onMounted(load)
           <label for="tpl-name">Name</label>
           <input id="tpl-name" v-model="draft.name" class="bc-input" required maxlength="80" :aria-invalid="!!fields.name" :aria-describedby="describedBy(fields.name, 'tpl-name')" />
           <FieldError for-id="tpl-name" :message="fields.name" />
-          <label for="tpl-slug">Kürzel</label>
+          <label for="tpl-slug">Adresskürzel</label>
           <div>
             <input id="tpl-slug" v-model="draft.slug" class="bc-input rp-mono" required maxlength="40" :disabled="!!editing" :aria-invalid="!!fields.slug" :aria-describedby="describedBy(fields.slug, 'tpl-slug', 'tpl-slug-hint')" />
             <FieldError for-id="tpl-slug" :message="fields.slug" />
@@ -174,7 +174,7 @@ onMounted(load)
           <div>
             <SwitchField v-model="draft.passthrough_when_source_matches" label="Unverändert durchreichen" :aria-describedby="describedBy(fields.passthrough_when_source_matches, 'tpl-passthrough', 'tpl-passthrough-hint')" />
             <FieldError for-id="tpl-passthrough" :message="fields.passthrough_when_source_matches" />
-            <p id="tpl-passthrough-hint" class="rp-hint">Hat die Quelle dasselbe Format, geht sie ohne neue Codierung hinaus. Das spart Rechenzeit und Qualität.</p>
+            <p id="tpl-passthrough-hint" class="rp-hint">Kommt die Zuspielung im selben Format, geht sie ohne neue Codierung an die Hörer. Das spart Rechenzeit und Qualität.</p>
           </div>
           <span class="bc-formgrid__label">Für neue Sender</span>
           <SwitchField v-model="draft.add_to_new_stations" label="Für neue Sender" />
@@ -193,14 +193,14 @@ onMounted(load)
 
   <section class="bc-panel">
     <div class="bc-panel__head">
-      <h2 class="bc-panel__title">Vorlagen</h2>
-      <button v-if="!draft" class="bc-button" type="button" @click="edit(null)">Neue Vorlage</button>
+      <h2 class="bc-panel__title">Formate</h2>
+      <button v-if="!draft" class="bc-button" type="button" @click="edit(null)">Neues Format</button>
     </div>
-    <p v-if="!templates && !loadError" class="rp-loading bc-panel__body" role="status">Lade die Vorlagen …</p>
-    <p v-else-if="templates && templates.length === 0" class="rp-empty">Noch keine Vorlage. Mit „Neue Vorlage“ legst du die erste an; jeder Sender bekommt daraus seine Streams.</p>
+    <p v-if="!templates && !loadError" class="rp-loading bc-panel__body" role="status">Lade die Formate …</p>
+    <p v-else-if="templates && templates.length === 0" class="rp-empty">Noch kein Format. Mit „Neues Format“ legst du das erste an; jeder Sender bekommt daraus einen Hörer-Stream.</p>
     <div v-else-if="templates" class="bc-table-wrap">
       <table class="bc-table">
-        <thead><tr><th>Vorlage</th><th class="bc-hide-narrow">Format</th><th class="bc-hide-narrow">Neue Sender</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
+        <thead><tr><th>Format</th><th class="bc-hide-narrow">Codec und Bitrate</th><th class="bc-hide-narrow">Neue Sender</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
         <tbody>
           <tr v-for="template in templates" :key="template.slug">
             <td>

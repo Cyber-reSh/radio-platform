@@ -99,7 +99,7 @@ final readonly class HostController
         $custom = $this->findHost($station, $id);
         $inUse = $this->em->getRepository(HostAlias::class)->count(['station' => $station, 'host' => $custom->host()]);
         if ($inUse > 0) {
-            throw ApiException::conflict('host_in_use', \sprintf('Zu %s gehören noch %d Altadressen. Entferne sie zuerst, dann die Domain.', $custom->host(), $inUse));
+            throw ApiException::conflict('host_in_use', \sprintf('Zu %s gehören noch %d bisherige Adressen. Entferne sie zuerst, dann die Domain.', $custom->host(), $inUse));
         }
         $this->em->remove($custom);
         $station->touch($this->clock->now());
@@ -119,7 +119,7 @@ final readonly class HostController
         $host = $host !== null ? mb_strtolower(rtrim(trim($host), '.')) : null;
         $port = $input->int('port', 'Port', false, 1, 65535);
         if ($host === null && $port === null) {
-            throw ApiException::invalid('Eine Altadresse braucht eine Domain, einen Port oder beides.', ['host' => 'Domain oder Port angeben.']);
+            throw ApiException::invalid('Eine bisherige Adresse braucht eine Domain, einen Port oder beides.', ['host' => 'Domain oder Port angeben.']);
         }
         if ($host !== null && !\in_array($host, array_map(static fn (CustomHost $h) => $h->host(), $this->hosts($station)), true)) {
             throw ApiException::invalid(\sprintf('%s ist keine eigene Domain dieses Senders. Trag sie zuerst unter „Eigene Domains“ ein.', $host), ['host' => 'Unbekannte Domain.']);
@@ -159,8 +159,8 @@ final readonly class HostController
         $existing = $taken->setMaxResults(1)->getQuery()->getOneOrNullResult();
         if ($existing instanceof HostAlias) {
             throw ApiException::conflict('alias_taken', $existing->station() === $station
-                ? \sprintf('Die Altadresse %s gibt es bei diesem Sender schon.', self::describe($host, $port, $path))
-                : \sprintf('Die Altadresse %s gehört schon zu %s. Jede Adresse kann nur zu einem Sender führen.', self::describe($host, $port, $path), $this->stationName($existing->station(), $user)));
+                ? \sprintf('Die bisherige Adresse %s gibt es bei diesem Sender schon.', self::describe($host, $port, $path))
+                : \sprintf('Die bisherige Adresse %s gehört schon zu %s. Jede Adresse kann nur zu einem Sender führen.', self::describe($host, $port, $path), $this->stationName($existing->station(), $user)));
         }
 
         $alias = new HostAlias($station, $host, $port, $path, $kind, $stream, $format);
@@ -178,7 +178,7 @@ final readonly class HostController
         $station = $this->access->manage($slug);
         $alias = Uuid::isValid($id) ? $this->em->getRepository(HostAlias::class)->findOneBy(['id' => Uuid::fromString($id), 'station' => $station]) : null;
         if (!$alias instanceof HostAlias) {
-            throw ApiException::notFound('Diese Altadresse gibt es bei diesem Sender nicht. Lade die Seite neu.');
+            throw ApiException::notFound('Diese bisherige Adresse gibt es bei diesem Sender nicht. Lade die Seite neu.');
         }
         $described = self::describe($alias->host(), $alias->port(), $alias->path());
         $this->em->remove($alias);
@@ -186,7 +186,7 @@ final readonly class HostController
         $this->audit->record($user, 'station.alias_removed', 'station', $station->slug(), ['alias' => $described]);
         $this->em->flush();
 
-        return new JsonResponse(['message' => \sprintf('Die Altadresse %s ist entfernt.', $described)]);
+        return new JsonResponse(['message' => \sprintf('Die bisherige Adresse %s ist entfernt.', $described)]);
     }
 
     private function validHost(string $raw): string

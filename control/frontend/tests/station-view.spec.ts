@@ -78,15 +78,24 @@ describe('Senderseite', () => {
   it('öffnet mit Live und ordnet die Reiter nach Häufigkeit', async () => {
     login('operator')
     const { wrapper } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Quelle', 'Klang', 'Streams', 'Adressen', 'Team', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Team', 'Allgemein'])
     expect(wrapper.get('[aria-current="page"]').text()).toBe('Live')
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual(['LiveTab'])
+  })
+
+  it('teilt die Reiter in „Im Betrieb“ und „Einrichtung“ und zeigt Verwaltern die Einrichtungsliste', async () => {
+    login('operator')
+    const { wrapper } = await open('/stations/visador')
+    expect(wrapper.findAll('.rp-tab-group').map((g) => g.text())).toEqual(['Im Betrieb', 'Einrichtung'])
+    expect(wrapper.get('a[aria-current="page"]').attributes('aria-label')).toBe('Im Betrieb: Live')
+    expect(wrapper.find('[data-testid="setup-checklist"]').exists()).toBe(true)
   })
 
   it('zeigt Mitgliedern ohne Verwaltungsrecht weder Team noch Weitergabe', async () => {
     login('station_viewer')
     const { wrapper, router } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Quelle', 'Klang', 'Streams', 'Adressen', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Allgemein'])
+    expect(wrapper.find('[data-testid="setup-checklist"]').exists()).toBe(false)
     await router.push('/stations/visador/streams')
     await flushPromises()
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual(['StreamsTab'])
@@ -118,7 +127,7 @@ describe('Senderseite', () => {
     expect(pageCrumbs.value).toEqual([{ label: 'Sender', to: '/stations' }, { label: 'Visador Radio' }])
     await router.push('/stations/visador/source')
     await flushPromises()
-    expect(document.title).toBe('Quelle · Visador Radio – Funkhaus Nord')
+    expect(document.title).toBe('Zuspielung · Visador Radio – Funkhaus Nord')
   })
 
   it('nennt einen unbekannten Sender mit Ursache und Weg zurück', async () => {

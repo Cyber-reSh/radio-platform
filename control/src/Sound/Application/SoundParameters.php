@@ -25,7 +25,7 @@ final class SoundParameters
     public static function stages(): array
     {
         return [
-            'input' => ['label' => 'Eingang', 'description' => 'Hebt oder senkt das Signal der Quelle, bevor die Bearbeitung beginnt.'],
+            'input' => ['label' => 'Eingang', 'description' => 'Hebt oder senkt das Signal der Zuspielung, bevor die Bearbeitung beginnt.'],
             'highpass' => ['label' => 'Trittschallfilter', 'description' => 'Entfernt tiefes Rumpeln, das niemand hört, das aber Lautheit und Begrenzer belastet.'],
             'agc' => ['label' => 'Regelverstärker', 'description' => 'Gleicht leise und laute Beiträge langsam auf eine gemeinsame Lautheit an.'],
             'eq' => ['label' => 'Equalizer', 'description' => 'Hebt oder senkt Bass, Präsenz und Höhen.'],

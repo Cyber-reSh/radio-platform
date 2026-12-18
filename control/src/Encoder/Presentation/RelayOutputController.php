@@ -71,7 +71,7 @@ final readonly class RelayOutputController
         $password = $input->string('password', 'Passwort', false, 255);
         $relay->update($template, $protocol, $host, $port, $mount, $username, $password !== null && $password !== '' ? $this->crypto->encrypt($password) : null, $label);
         if ($input->has('enabled')) {
-            $relay->setEnabled($input->bool('enabled', 'Weitergabe aktiv'));
+            $relay->setEnabled($input->bool('enabled', 'Senden an den fremden Server'));
         }
         $station->touch($this->clock->now());
         $this->audit->record($user, 'station.relay_updated', 'station', $station->slug(), ['host' => $host, 'port' => $port, 'enabled' => $relay->isEnabled()]);
@@ -90,7 +90,7 @@ final readonly class RelayOutputController
         $this->audit->record($user, 'station.relay_deleted', 'station', $station->slug(), ['host' => $relay->host(), 'port' => $relay->port()]);
         $this->em->flush();
 
-        return new JsonResponse(['message' => sprintf('Die Weitergabe an %s:%d ist entfernt.', $relay->host(), $relay->port())]);
+        return new JsonResponse(['message' => sprintf('%s:%d bekommt den Stream nicht mehr.', $relay->host(), $relay->port())]);
     }
 
     /**
@@ -115,7 +115,7 @@ final readonly class RelayOutputController
         if ($protocol === 'icecast') {
             $mount = $input->string('mount', 'Mount', false, 255) ?? $current?->mount();
             if ($mount === null || preg_match('~^/[A-Za-z0-9._/-]+$~', $mount) !== 1) {
-                throw ApiException::invalid('Für Icecast braucht die Weitergabe einen Mount wie /live oder /sender.mp3.', ['mount' => 'Mount mit / am Anfang.']);
+                throw ApiException::invalid('Für Icecast braucht der fremde Server einen Einhängepunkt (Mount) wie /live oder /sender.mp3.', ['mount' => 'Einhängepunkt mit / am Anfang.']);
             }
             $username = $input->string('username', 'Benutzer', false, 100) ?? $current?->username() ?? 'source';
         }
@@ -135,7 +135,7 @@ final readonly class RelayOutputController
     {
         $relay = Uuid::isValid($id) ? $this->em->getRepository(RelayOutput::class)->findOneBy(['id' => Uuid::fromString($id), 'station' => $station]) : null;
         if (!$relay instanceof RelayOutput) {
-            throw ApiException::notFound('Diese Weitergabe gibt es bei diesem Sender nicht. Lade die Seite neu.');
+            throw ApiException::notFound('Diesen fremden Server gibt es bei diesem Sender nicht. Lade die Seite neu.');
         }
 
         return $relay;

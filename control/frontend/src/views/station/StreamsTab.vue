@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Link2 } from '@lucide/vue'
+import { RouterLink } from 'vue-router'
 import CopyField from '@/components/CopyField.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
@@ -10,16 +10,16 @@ import { api, errorMessage } from '@/api'
 import { codecLabel } from '@/format'
 import { confirmAction } from '@/lib/confirm'
 import { restartLines, stationListeners } from '@/lib/impact'
+import { session } from '@/session'
 import type { StationDetail, StationStream } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const streams = ref<StationStream[] | null>(null)
 const error = ref<string | null>(null)
-const open = ref<string | null>(null)
 const pending = ref<string | null>(null)
 const deliveryOptions: { value: StationStream['delivery_mode']; label: string }[] = [
-  { value: 'redirect', label: 'Weiterleitung zum nächsten Server' },
-  { value: 'proxy', label: 'Direkt über die Plattform-Adresse' },
+  { value: 'redirect', label: 'Zum nächsten freien Server weiterleiten (empfohlen)' },
+  { value: 'proxy', label: 'Immer über die Adresse der Plattform' },
 ]
 
 async function load(): Promise<void> {
@@ -71,59 +71,59 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="bc-panel__body" style="padding-bottom: 0">
+  <div class="bc-panel__body rp-streams">
     <ErrorAlert :message="error" />
-    <p style="margin-top: 0">Alle Streams entstehen aus einer Quelle. Die Adressen enthalten den Verbreitungsweg (<code class="rp-mono">?src=</code>), damit die Statistik später zeigt, woher die Hörer kommen.</p>
-  </div>
-  <p v-if="!streams && !error" class="rp-loading bc-panel__body">Lade Streams …</p>
-  <div v-else-if="streams" class="bc-table-wrap">
-    <table class="bc-table">
-      <thead><tr><th>Stream</th><th class="bc-hide-narrow">Format</th><th class="bc-hide-narrow">Auslieferung</th><th>Aktiv</th><th><span class="bc-sr">Adressen</span></th></tr></thead>
-      <tbody>
-        <template v-for="stream in streams" :key="stream.template">
-          <tr>
-            <td>
-              <span class="bc-row-title">{{ stream.name }}</span>
-              <span class="bc-row-sub"><span class="rp-mono">{{ stream.mount }}</span><span class="bc-only-narrow"> · {{ codecLabel(stream.codec, stream.aac_profile) }} {{ stream.bitrate }} kbps{{ stream.passthrough ? ' · unverändert durchgereicht' : '' }}</span></span>
-            </td>
-            <td class="bc-hide-narrow">
-              {{ codecLabel(stream.codec, stream.aac_profile) }} · {{ stream.bitrate }} kbps
-              <span v-if="stream.passthrough" class="rp-muted"> · unverändert durchgereicht</span>
-            </td>
-            <td class="bc-hide-narrow">
-              <ApplySelect
-                v-if="manage"
-                :model-value="stream.delivery_mode"
-                :options="deliveryOptions"
-                :label="`Auslieferung von ${stream.name}`"
-                :busy="pending === stream.template"
-                @apply="(value: StationStream['delivery_mode']) => update(stream, { delivery_mode: value })"
-              />
-              <span v-else>{{ stream.delivery_mode === 'redirect' ? 'Weiterleitung' : 'Direkt' }}</span>
-            </td>
-            <td>
-              <SwitchField v-if="manage" :model-value="stream.enabled" :label="`${stream.name} aktiv`" :disabled="pending === stream.template" @update:model-value="(value: boolean) => toggle(stream, value)" />
-              <StatusIcon v-else :state="stream.enabled ? 'ok' : 'off'" :label="stream.enabled ? 'aktiv' : 'aus'" />
-            </td>
-            <td class="bc-num">
-              <button class="bc-button bc-button--icon" type="button" :title="`Adressen von ${stream.name}`" :aria-expanded="open === stream.template" @click="open = open === stream.template ? null : stream.template">
-                <Link2 aria-hidden="true" /><span class="bc-sr">Adressen von {{ stream.name }}</span>
-              </button>
-            </td>
-          </tr>
-          <tr v-if="open === stream.template">
-            <td colspan="5">
-              <dl class="rp-facts">
-                <template v-for="url in stream.urls" :key="url.channel">
-                  <dt>{{ url.label }}</dt><dd><CopyField :value="url.url" :label="`Adresse für ${url.label}`" /></dd>
-                </template>
-                <dt>Playlist M3U</dt><dd><CopyField :value="stream.playlists.m3u" label="M3U-Playlist" /></dd>
-                <dt>Playlist PLS</dt><dd><CopyField :value="stream.playlists.pls" label="PLS-Playlist" /></dd>
-              </dl>
-            </td>
-          </tr>
+    <p style="margin: 0">
+      Aus der Zuspielung macht die Plattform diese Streams. Gib jedem Ort, an dem gehört wird, seine eigene Adresse: So zeigt
+      die Statistik später, woher die Hörer kommen.
+    </p>
+    <p class="rp-hint" style="margin: 0">
+      Ein weiteres Format, etwa AAC mit 64 kbps, kommt als Stream-Format für alle Sender dazu.
+      <RouterLink v-if="session.user?.is_operator" to="/templates">Stream-Formate verwalten</RouterLink>
+      <template v-else>Das richtet der Betreiber der Plattform ein.</template>
+    </p>
+    <p v-if="!streams && !error" class="rp-loading">Lade die Hörer-Streams …</p>
+    <p v-else-if="streams && streams.length === 0" class="rp-empty">
+      Dieser Sender hat noch keinen Hörer-Stream. Lege unter „Stream-Formate“ ein Format an und schalte „Bei bestehenden Sendern ergänzen“ ein.
+    </p>
+    <article v-for="stream in streams ?? []" :key="stream.template" class="rp-stream" :class="{ 'rp-stream--off': !stream.enabled }" :data-testid="`stream-${stream.template}`">
+      <header class="rp-stream__head">
+        <div>
+          <h3 class="rp-stream__title">{{ codecLabel(stream.codec, stream.aac_profile) }} · {{ stream.bitrate }} kbps</h3>
+          <p class="rp-stream__sub">
+            <span class="rp-mono">{{ stream.mount }}</span>
+            <span v-if="stream.passthrough"> · wird unverändert aus der Zuspielung weitergegeben</span>
+          </p>
+        </div>
+        <div v-if="manage" class="rp-stream__state">
+          <span aria-hidden="true">{{ stream.enabled ? 'Läuft' : 'Abgeschaltet' }}</span>
+          <SwitchField :model-value="stream.enabled" :label="`${stream.name} läuft`" :disabled="pending === stream.template" @update:model-value="(value: boolean) => toggle(stream, value)" />
+        </div>
+        <StatusIcon v-else :state="stream.enabled ? 'ok' : 'off'" :label="stream.enabled ? 'Läuft' : 'Abgeschaltet'" show-label />
+      </header>
+      <dl class="rp-facts rp-stream__urls">
+        <template v-for="url in stream.urls" :key="url.channel">
+          <dt>{{ url.label }}</dt><dd><CopyField :value="url.url" :label="`Adresse für ${url.label}`" /></dd>
         </template>
-      </tbody>
-    </table>
+        <dt>Playlist M3U</dt><dd><CopyField :value="stream.playlists.m3u" label="M3U-Playlist" /></dd>
+        <dt>Playlist PLS</dt><dd><CopyField :value="stream.playlists.pls" label="PLS-Playlist" /></dd>
+      </dl>
+      <details v-if="manage" class="rp-guide">
+        <summary>Erweitert</summary>
+        <div class="rp-stack" style="padding-top: 12px">
+          <ApplySelect
+            :model-value="stream.delivery_mode"
+            :options="deliveryOptions"
+            :label="`Wie Hörer von ${stream.name} verbunden werden`"
+            :busy="pending === stream.template"
+            @apply="(value: StationStream['delivery_mode']) => update(stream, { delivery_mode: value })"
+          />
+          <p class="rp-hint" style="margin: 0">
+            Mit Weiterleitung schickt die Plattform jeden Hörer zu einem Server mit freier Kapazität. „Immer über die Adresse der
+            Plattform“ brauchen alte Empfänger, die keiner Weiterleitung folgen.
+          </p>
+        </div>
+      </details>
+    </article>
   </div>
 </template>

@@ -107,8 +107,8 @@ final class SourceDownCheckTest extends ApiTestCase
 
         self::assertEmailCount(1);
         $mail = $this->mailText();
-        self::assertStringContainsString('bei Visador Radio ist die Quelle seit 16.12.2026 um 10:00 Uhr getrennt', $mail);
-        self::assertStringContainsString('Stille, weil keine Ersatzdatei hinterlegt ist', $mail);
+        self::assertStringContainsString('bei Visador Radio ist die Zuspielung vom Sendeprogramm seit 16.12.2026 um 10:00 Uhr getrennt', $mail);
+        self::assertStringContainsString('Stille, weil kein Ersatzprogramm hinterlegt ist', $mail);
         self::assertStringContainsString('Läuft das Sendeprogramm', $mail);
         self::assertSame(['alarm@example.org'], $this->recipientsOf(0));
         self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
@@ -156,7 +156,7 @@ final class SourceDownCheckTest extends ApiTestCase
         $this->event('source_connected');
 
         self::assertEmailCount(2);
-        self::assertStringContainsString('Entwarnung für Visador Radio: Die Quelle sendet seit 16.12.2026 um 10:02 Uhr wieder.', $this->mailText(1));
+        self::assertStringContainsString('Entwarnung für Visador Radio: Die Zuspielung läuft seit 16.12.2026 um 10:02 Uhr wieder.', $this->mailText(1));
     }
 
     public function testFallsBackToStationAdminsWithoutAlertEmails(): void

@@ -20,8 +20,9 @@ import SoundTab from './station/SoundTab.vue'
 import StatsTab from './station/StatsTab.vue'
 import ProgrammeTab from './station/ProgrammeTab.vue'
 import ReportsTab from './station/ReportsTab.vue'
+import SetupChecklist from './station/SetupChecklist.vue'
 
-interface StationTab { key: string; label: string; parts: Component[] }
+interface StationTab { key: string; label: string; group: 'live' | 'setup'; parts: Component[] }
 
 const route = useRoute()
 const station = ref<StationDetail | null>(null)
@@ -30,19 +31,29 @@ const tabList = ref<HTMLElement | null>(null)
 const slug = computed(() => String(route.params.slug))
 const manage = computed(() => canManage(slug.value))
 
-/** Reihenfolge nach Häufigkeit: Was läuft und wie gehört wird, dann die Einrichtung von Quelle über Klang und Streams und Adressen bis zum Team. */
+/**
+ * Zwei Gruppen: „Im Betrieb“ für das, was läuft und wie gehört wird, „Einrichtung“ in der Reihenfolge, in der ein neuer
+ * Sender eingerichtet wird: Zuspielung, Hörer-Streams, Klang, Adressen, Team, Allgemein. Die Schlüssel bleiben die
+ * Adressen der Reiter.
+ */
 const tabs = computed<StationTab[]>(() => [
-  { key: '', label: 'Live', parts: [LiveTab] },
-  { key: 'stats', label: 'Statistik', parts: [StatsTab] },
-  { key: 'programme', label: 'Sendeplan', parts: [ProgrammeTab] },
-  { key: 'reports', label: 'Mediadaten', parts: [ReportsTab] },
-  { key: 'source', label: 'Quelle', parts: [SourceTab] },
-  { key: 'sound', label: 'Klang', parts: [SoundTab] },
-  { key: 'streams', label: 'Streams', parts: manage.value ? [StreamsTab, RelaysTab] : [StreamsTab] },
-  { key: 'addresses', label: 'Adressen', parts: [HostsTab, MigrationTab] },
-  ...(manage.value ? [{ key: 'team', label: 'Team', parts: [TeamTab] }] : []),
-  { key: 'general', label: 'Allgemein', parts: [GeneralTab] },
+  { key: '', label: 'Live', group: 'live', parts: [LiveTab] },
+  { key: 'stats', label: 'Statistik', group: 'live', parts: [StatsTab] },
+  { key: 'programme', label: 'Sendeplan', group: 'live', parts: [ProgrammeTab] },
+  { key: 'reports', label: 'Mediadaten', group: 'live', parts: [ReportsTab] },
+  { key: 'source', label: 'Zuspielung', group: 'setup', parts: [SourceTab] },
+  { key: 'streams', label: 'Hörer-Streams', group: 'setup', parts: manage.value ? [StreamsTab, RelaysTab] : [StreamsTab] },
+  { key: 'sound', label: 'Klang', group: 'setup', parts: [SoundTab] },
+  { key: 'addresses', label: 'Adressen', group: 'setup', parts: [HostsTab, MigrationTab] },
+  ...(manage.value ? [{ key: 'team', label: 'Team', group: 'setup' as const, parts: [TeamTab] }] : []),
+  { key: 'general', label: 'Allgemein', group: 'setup', parts: [GeneralTab] },
 ])
+const GROUP_LABELS: Record<StationTab['group'], string> = { live: 'Im Betrieb', setup: 'Einrichtung' }
+/** Beschriftung der Gruppe vor ihrem ersten Reiter, sonst null. */
+function groupStart(index: number): string | null {
+  const tab = tabs.value[index]!
+  return index === 0 || tabs.value[index - 1]!.group !== tab.group ? GROUP_LABELS[tab.group] : null
+}
 const current = computed(() => tabs.value.find((t) => t.key === String(route.params.tab ?? '')) ?? tabs.value[0]!)
 
 function tabPath(tab: StationTab): string {
@@ -98,12 +109,16 @@ watch([current, station], async () => {
         <span class="rp-muted rp-mono">{{ station.slug }}</span>
       </p>
     </PageTitle>
+    <SetupChecklist v-if="manage" :key="station.slug" :station="station" />
     <section class="bc-panel" aria-labelledby="station-tab-title">
       <nav aria-label="Bereiche des Senders">
         <ul ref="tabList" class="bc-tabs rp-station-tabs" data-testid="station-tabs">
-          <li v-for="tab in tabs" :key="tab.key">
-            <RouterLink :to="tabPath(tab)" :aria-current="current.key === tab.key ? 'page' : undefined">{{ tab.label }}</RouterLink>
-          </li>
+          <template v-for="(tab, index) in tabs" :key="tab.key">
+            <li v-if="groupStart(index)" class="rp-tab-group" :class="{ 'rp-tab-group--next': index > 0 }" aria-hidden="true">{{ groupStart(index) }}</li>
+            <li>
+              <RouterLink :to="tabPath(tab)" :aria-current="current.key === tab.key ? 'page' : undefined" :aria-label="`${GROUP_LABELS[tab.group]}: ${tab.label}`">{{ tab.label }}</RouterLink>
+            </li>
+          </template>
         </ul>
       </nav>
       <h2 id="station-tab-title" class="bc-sr">{{ current.label }}</h2>
