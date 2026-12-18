@@ -69,6 +69,9 @@ tools sh -c 'ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=40:c=pink:
 code="$("${COMPOSE[@]}" exec -T control php bin/console app:setup-code | tr -d '\r\n')"
 api POST /api/setup "{\"code\":\"$code\",\"name\":\"E2E Betrieb\",\"email\":\"betrieb@example.org\",\"password\":\"$PASSWORD\"}" >/dev/null
 report $? "ersteinrichtung mit einrichtungscode"
+meta_version="$(api GET /api/meta | json 'd["version"]')"
+[ "$meta_version" = "$(tr -d '[:space:]' < "$ROOT/VERSION")" ]
+report $? "oberfläche nennt die version aus VERSION" "gemeldet: $meta_version"
 api POST /api/stations '{"slug":"e2e","name":"E2E-Sender"}' >/dev/null
 report $? "sender angelegt"
 api PATCH /api/stations/e2e '{"source_codec":"mp3","source_bitrate":128}' >/dev/null
