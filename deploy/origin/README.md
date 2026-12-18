@@ -59,6 +59,18 @@ Sicherungen liegen unter `DEPLOY_STATE_DIR/backup` als `radio-<zeit>-<version>.d
 Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle). Daten, die zwischen Sicherung und
 `restore` entstanden sind, stehen nur noch in der Sicherung, die `restore` vorher anlegt.
 
+## Geteilter Server
+
+Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der Plattform diese Ports nicht selbst frei. Es hängt sich stattdessen in das Docker-Netz des anderen Proxys. Dafür gibt es drei Einstellungen in `.env`:
+
+| Einstellung | Wirkung |
+|---|---|
+| `FRONT_PROXY_NETWORK` | Name des Docker-Netzes, in dem der andere Proxy hängt, etwa `root_netbird` |
+| `FRONT_PROXY_TRUSTED_IPS` | Adresse des anderen Proxys als CIDR, etwa `172.30.0.10/32`. Nur von dort übernimmt Traefik `X-Forwarded-For`, damit die Statistik die Adressen der Hörer sieht |
+| `SERVICE_MEMORY_LIMITS` | Speichergrenzen je Dienst, etwa `encoder=2g,postgres=512m,control=384m` |
+
+Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST` und `ORIGIN_HOST` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; die Ports der Sendeprogramme (`ENCODER_PORT_RANGE`) und die Altports bleiben direkt am Server offen.
+
 ## Altadressen und eigene Domains
 
 - Alte Ports wie `:8040` trägt `LEGACY_LISTENER_PORTS` ein; `deploy.sh` erzeugt daraus `compose.ports.yaml`. Traefik

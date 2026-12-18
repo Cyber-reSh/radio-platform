@@ -66,6 +66,10 @@ services:
     command:
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      # Vorgelagerter Proxy (FRONT_PROXY_NETWORK): Traefik übernimmt X-Forwarded-For nur von diesen Adressen, damit
+      # das Zugriffsprotokoll die Adresse der Hörer zeigt. Die Vorgabe vertraut niemandem außer Traefik selbst.
+      - --entrypoints.web.forwardedHeaders.trustedIPs=${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}
+      - --entrypoints.websecure.forwardedHeaders.trustedIPs=${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --providers.file.watch=true
       # Eigene Domains der Sender: control liefert nur Domains mit bestandener DNS-Prüfung.
