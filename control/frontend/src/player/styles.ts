@@ -30,6 +30,7 @@ svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .rp[data-style="station"] .panel { box-shadow: 0 14px 36px color-mix(in srgb, var(--rp-accent) 45%, transparent); }
 /* Glas: das Cover färbt die Fläche weich ein. */
 .tint { position: absolute; inset: -40%; z-index: -1; background: var(--rp-cover, none) center / cover; filter: blur(42px) saturate(1.6); opacity: .55; transition: opacity .6s ease; }
+.rp[data-style="glass"][data-theme="light"] .tint { opacity: .32; }
 .rp:not([data-style="glass"]) .tint, .rp[data-cover="off"] .tint { display: none; }
 
 /* Bausteine */
@@ -132,7 +133,7 @@ svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .rp[data-form="button"] .play { width: 36px; height: 36px; }
 .rp[data-form="button"] .play .icon { width: 14px; height: 14px; }
 .rp[data-form="button"] .label { font-size: 15px; font-weight: 650; }
-.rp[data-form="button"] .art, .rp[data-form="button"] .meta, .rp[data-form="button"] .meter, .rp[data-form="button"] .volume, .rp[data-form="button"] .hist-wrap, .rp[data-form="button"] .collapse, .rp[data-form="button"] .open-popup, .rp[data-form="button"] .failed { display: none; }
+.rp[data-form="button"] .art, .rp[data-form="button"] .meta, .rp[data-form="button"] .listeners, .rp[data-form="button"] .meter, .rp[data-form="button"] .volume, .rp[data-form="button"] .hist-wrap, .rp[data-form="button"] .collapse, .rp[data-form="button"] .open-popup, .rp[data-form="button"] .failed { display: none; }
 .label { display: none; }
 .rp[data-form="button"] .label { display: inline; }
 

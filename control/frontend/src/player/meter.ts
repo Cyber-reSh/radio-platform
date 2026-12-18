@@ -88,6 +88,16 @@ export class Meter {
     this.paint(new Array<number>(this.bands()).fill(0))
   }
 
+  /** Ruhebild: flache Balken, damit die Anzeige vor dem Start nicht als leere Lücke wirkt. */
+  idle(): void {
+    this.paint(new Array<number>(this.bands()).fill(0))
+  }
+
+  /** Ton bricht ab, solange der Browser analysiert (etwa ein Stream ohne CORS): weiter mit den Messwerten des Servers. */
+  fallBackToServer(): void {
+    if (!this.server) this.useServer()
+  }
+
   get usesServer(): boolean {
     return this.server
   }

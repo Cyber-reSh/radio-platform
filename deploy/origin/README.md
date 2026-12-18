@@ -112,6 +112,18 @@ Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOS
   Die Plattform prüft beide Einträge regelmäßig und legt Router erst an, wenn der Eintrag für den gewählten Weg stimmt.
   Auf eigenen Domains laufen auch die Player-Pfade (`/player.js`, `/player/…`, `/now-playing…`) zu control.
 
+## Player zum Einbetten
+
+- Traefik leitet auf jeder Hörer-Adresse `<kürzel>.OUT_DOMAIN` die Pfade `/player.js`, `/player-<version>.js`,
+  `/player/…` und `/now-playing…` an control (Router `out-player` und `out-player-http`, Priorität 100). Diese Aufrufe
+  stehen nicht im Zugriffsprotokoll und zählen nicht als Hörer.
+- Die Player-Datei baut das control-Abbild mit; die CI bricht ab, wenn sie gepackt größer als `PLAYER_MAX_GZIP_BYTES`
+  (Vorgabe 30 KB) wird.
+- Der Verteiler sendet auf jeder Antwort `Access-Control-Allow-Origin: *` und die Kopfzeilen aus `CORS_EXPOSE_HEADERS`,
+  damit der Player auf fremden Seiten Titel und Ton lesen kann.
+- Abfragetakt, Zwischenspeicher, Wartezeiten bei Abbruch und Cover-Quelle stehen unter Einstellungen → „Player zum
+  Einbetten“ (`player.*`).
+
 ## Zugriffsprotokoll für die Statistik
 
 - Traefik schreibt je Hörerverbindung eine JSON-Zeile nach `/logs/access.log` (Volume `traefik-logs`), beim Ende der

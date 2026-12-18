@@ -134,6 +134,8 @@ export class RadioPlayer extends HTMLElement {
     this.applyLook()
     this.renderTrack()
     this.renderState('idle')
+    // Erst nach dem Einhängen hat die Zeichenfläche eine Größe.
+    requestAnimationFrame(() => this.meter?.idle())
     // Vorschau im Baukasten (data-preview) zeigt Beispieltitel und fragt nichts ab.
     if (this.form() !== 'button' && this.isConnected && !this.hasAttribute('data-preview')) {
       this.feed = new Feed(cfg.now_playing_url, cfg.timing.poll_seconds, (data) => { this.data = data; this.renderTrack() })
@@ -316,6 +318,7 @@ export class RadioPlayer extends HTMLElement {
     }
     this.el<HTMLInputElement>('.vol').setAttribute('aria-label', t.volume)
     this.el<HTMLElement>('.meter').setAttribute('aria-label', t.meter)
+    if (state === 'retrying') this.meter?.fallBackToServer()
     if (state !== 'playing' && state !== 'loading') this.meter?.stop()
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state === 'playing' ? 'playing' : state === 'idle' ? 'none' : 'paused'
     this.dispatchEvent(new CustomEvent('radio-player:state', { detail: { state }, bubbles: true, composed: true }))

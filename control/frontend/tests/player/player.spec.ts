@@ -262,6 +262,18 @@ describe('Player: Laden und Pegel', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://s.test/now-playing/levels.json', expect.anything())
   })
 
+  it('spielt nach einem Abbruch ohne Klanganalyse weiter', () => {
+    const fallback = vi.fn()
+    vi.stubGlobal('AudioContext', class { destination = {}; createMediaElementSource() { return { connect() {} } } createAnalyser() { return { frequencyBinCount: 8, connect() {} } } close() { return Promise.resolve() } })
+    vi.spyOn(Meter, 'browserCanAnalyse').mockReturnValue(true)
+    const meter = new Meter(document.createElement('canvas'), 'level', 1500, 'https://s.test/l', 500, fallback, () => '#fff', false)
+    meter.attach(new Audio())
+    meter.fallBackToServer()
+    meter.fallBackToServer()
+    expect(meter.usesServer).toBe(true)
+    expect(fallback).toHaveBeenCalledOnce()
+  })
+
   it('misst auf iOS gar nicht erst im Browser', () => {
     vi.stubGlobal('AudioContext', class {})
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')

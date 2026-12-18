@@ -40,6 +40,8 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Ersatzprogramm | Audiodatei, die läuft, solange die Zuspielung fehlt |
 | Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
+| Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
+| Einbettungscode | Die Zeile HTML, die den Player auf einer Website einbindet; drei Fassungen, siehe „Player einbetten“ |
 
 Nach dem Anlegen eines Senders führt eine Einrichtungsliste auf der Senderseite durch die Schritte bis zum ersten Hörer.
 
@@ -49,6 +51,30 @@ Jeder Sender kann sein Programm auf der Plattform bearbeiten lassen: Regelverst�
 Stereobreite und Begrenzer aus Liquidsoap, einstellbar im Reiter „Klang“ mit Pegeln, Vorhör-Stream und Entwurf. Das
 Ein- und Ausschalten lässt sich planen: zu einer Uhrzeit, zur ruhigsten Zeit laut Hörerverlauf oder sobald niemand
 zuhört. Anleitung: [docs/sound-processing.md](docs/sound-processing.md).
+
+## Player einbetten
+
+Im Reiter „Player“ einer Senderseite legt der Sender Player für seine Websites an. Jeder Player hat drei Stile
+(Glas und Cover, Konsole, Senderfarbe), vier Formen (Kapsel in der Ecke, Leiste über die ganze Breite, Karte in der
+Seite, Knopf) und eine Popup-Seite. Farben, Logo, Cover, Pegelanzeige, Verlauf, Hörerzahl, Stream und Ersatz-Stream
+stellt der Sender ein; die Vorschau zeigt jede Änderung sofort.
+
+Der Einbettungscode kommt in drei Fassungen:
+
+- **Immer aktuell:** `<script src="https://<kürzel>.out.<domain>/player.js" data-player="<id>" async></script>`
+  lädt die jeweils neueste Fassung des Players.
+- **Feste Version:** `/player-<version>.js` mit `integrity="sha384-…"` und `crossorigin="anonymous"`, für Seiten mit
+  strenger Sicherheitsrichtlinie. Neue Funktionen kommen erst mit neuem Code.
+- **Popup-Link:** ein Link auf `/player/<id>`, der den Player im eigenen Fenster öffnet.
+
+Jeder Stream des Players trägt `?src=<kennung>`. Die Statistik zeigt die Hörer je Kennung, so sieht der Sender, über
+welche Seite gehört wird. Statt der Hörer-Adresse kann der Player eine eigene Domain des Senders nutzen, sobald DNS und
+Zertifikat dort geprüft sind.
+
+Die Pegelanzeige misst den laufenden Ton im Browser. Wo der Browser keine Tondaten liefert, etwa auf dem iPhone, zeigt
+sie die Messwerte des Encoders. Der Player setzt keine Cookies und speichert nur die Lautstärke im Browser. Cover
+sucht control serverseitig über die iTunes-Suche (oder MusicBrainz, Einstellung `player.cover_source`); der Browser
+der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 
 ## Prüfen
 
