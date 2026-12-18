@@ -123,6 +123,8 @@ jobs:
         run: npm test
       - name: Bauen
         run: npx vite build
+      - name: Player bauen und Größe prüfen
+        run: npx vite build --config vite.player.config.ts && node scripts/size-player.mjs
 
   rust:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

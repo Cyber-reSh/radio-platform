@@ -4,6 +4,7 @@
 /control/.env.local
 /control/.env.*.local
 /control/public/app/
+/control/public/player/
 /control/.phpunit.cache/
 /control/phpstan-result.txt
 

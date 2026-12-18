@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "build": "vue-tsc -b && vite build && vite build --config vite.player.config.ts",
     "test": "vitest run",
-    "typecheck": "vue-tsc -b"
+    "typecheck": "vue-tsc -b",
+    "build:player": "vite build --config vite.player.config.ts",
+    "size:player": "node scripts/size-player.mjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.92.0",
