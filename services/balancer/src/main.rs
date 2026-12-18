@@ -75,6 +75,7 @@ async fn run(config: Config) -> ExitCode {
             client: upstream.clone(),
             control_url: config.control_url.clone(),
             proxy_origin: config.proxy_origin_url.clone(),
+            cors_expose: config.cors_expose.clone(),
         });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(

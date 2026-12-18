@@ -54,6 +54,7 @@ async fn balancer(table: Option<RoutingTable>) -> (SocketAddr, SharedTable) {
         client: upstream_client(Duration::from_secs(2)),
         control_url: Url::parse("http://127.0.0.1:9").unwrap(),
         proxy_origin: None,
+        cors_expose: "icy-name, icy-genre, icy-br".into(),
     };
     (serve(router(state)).await, shared)
 }
@@ -85,6 +86,22 @@ async fn redirect_keeps_query_string() {
         "https://origin.radio.example/visador/mp3?src=radiode"
     );
     assert_eq!(response.headers()["cache-control"], "no-store");
+}
+
+#[tokio::test]
+async fn redirect_carries_cors_headers() {
+    let (addr, _) = balancer(Some(table("https://origin.radio.example", Mode::Redirect))).await;
+    let response = get_with_host(addr, "stream.radio.example", "/visador/mp3?src=web").await;
+    assert_eq!(response.status(), 302);
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+    assert_eq!(
+        response.headers()["access-control-expose-headers"],
+        "icy-name, icy-genre, icy-br"
+    );
+    // Auch Fehler sind für fremde Seiten lesbar, damit der Player die Meldung zeigen kann.
+    let missing = get_with_host(addr, "stream.radio.example", "/gibtsnicht/mp3").await;
+    assert_eq!(missing.status(), 404);
+    assert_eq!(missing.headers()["access-control-allow-origin"], "*");
 }
 
 #[tokio::test]
@@ -194,6 +211,7 @@ async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
         client: upstream_client(Duration::from_secs(2)),
         control_url: Url::parse(&format!("http://{control_addr}")).unwrap(),
         proxy_origin: None,
+        cors_expose: "icy-name".into(),
     }))
     .await;
     let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;

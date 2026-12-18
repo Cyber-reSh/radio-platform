@@ -39,6 +39,8 @@ pub struct AppState {
     pub control_url: Url,
     /// Ziel für `proxy`, etwa das interne Icecast; sonst `origin_url` der Tabelle.
     pub proxy_origin: Option<String>,
+    /// Kopfzeilen, die Player auf fremden Seiten lesen dürfen (CORS_EXPOSE_HEADERS).
+    pub cors_expose: String,
 }
 
 pub fn upstream_client(connect_timeout: Duration) -> reqwest::Client {
@@ -69,7 +71,20 @@ fn text(status: StatusCode, body: &'static str) -> Response {
         .into_response()
 }
 
+/// Jede Antwort ist für Player auf fremden Seiten lesbar: Weiterleitung, Stream, Playlist, Status und Fehler.
 async fn handle(State(state): State<AppState>, request: Request) -> Response {
+    let mut response = respond(&state, request).await;
+    let headers = response.headers_mut();
+    headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    if let Ok(value) = HeaderValue::from_str(&state.cors_expose) {
+        if !state.cors_expose.is_empty() {
+            headers.insert("access-control-expose-headers", value);
+        }
+    }
+    response
+}
+
+async fn respond(state: &AppState, request: Request) -> Response {
     let Some(table) = current(&state.table) else {
         return text(StatusCode::SERVICE_UNAVAILABLE, NO_TABLE);
     };
@@ -95,9 +110,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
         None => text(StatusCode::NOT_FOUND, NOT_FOUND),
         Some(Target::Stream(entry)) => match entry.mode {
             Mode::Redirect => redirect(&table, &entry, &query),
-            Mode::Proxy => {
-                proxy(&state, &table, &entry, &query, request.headers(), client_ip).await
-            }
+            Mode::Proxy => proxy(state, &table, &entry, &query, request.headers(), client_ip).await,
         },
         Some(Target::Playlist(entry, format)) => playlist(&table, &host, &entry, format),
         Some(Target::Status {
@@ -110,7 +123,7 @@ async fn handle(State(state): State<AppState>, request: Request) -> Response {
                 Some(stream) => format!("?stream={stream}"),
                 None => query,
             };
-            status(&state, &station, &format, &query).await
+            status(state, &station, &format, &query).await
         }
     }
 }

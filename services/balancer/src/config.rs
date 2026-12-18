@@ -20,6 +20,8 @@ pub struct Config {
     /// Gateway für die Zuspielung (`INGEST_GATEWAY_LISTEN`); ohne Angabe aus.
     pub ingest_listen: Option<SocketAddr>,
     pub ingest: crate::ingest::IngestSettings,
+    /// Kopfzeilen für `Access-Control-Expose-Headers`, durch Komma getrennt.
+    pub cors_expose: String,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
@@ -90,7 +92,19 @@ impl Config {
             ));
         }
 
+        let cors_expose = get("CORS_EXPOSE_HEADERS")
+            .unwrap_or_else(|| "icy-name, icy-genre, icy-br, icy-description, icy-url".into());
+        if !cors_expose.split(',').map(str::trim).all(|name| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        }) && !cors_expose.trim().is_empty()
+        {
+            return Err(format!(
+                "CORS_EXPOSE_HEADERS muss eine Liste von Kopfzeilen sein, durch Komma getrennt, etwa icy-name, icy-br, ist aber „{cors_expose}“."
+            ));
+        }
+
         Ok(Self {
+            cors_expose: cors_expose.trim().to_owned(),
             ingest_listen,
             ingest: crate::ingest::IngestSettings {
                 encoder_host,
@@ -216,6 +230,10 @@ mod tests {
         .unwrap();
         assert!(c.ingest_listen.is_none());
         assert_eq!(c.ingest.header_max_bytes, 16384);
+        assert_eq!(
+            c.cors_expose,
+            "icy-name, icy-genre, icy-br, icy-description, icy-url"
+        );
         assert_eq!(c.ingest.encoder_host, "encoder");
 
         let c = Config::from_lookup(lookup(&[
@@ -226,8 +244,10 @@ mod tests {
             ("INGEST_HEADER_MAX_BYTES", "4096"),
             ("INGEST_HEADER_TIMEOUT", "3s"),
             ("ENCODER_HOST", "encoder-2"),
+            ("CORS_EXPOSE_HEADERS", "icy-name"),
         ]))
         .unwrap();
+        assert_eq!(c.cors_expose, "icy-name");
         assert_eq!(c.ingest_listen.unwrap().port(), 9100);
         assert_eq!(c.ingest.header_max_bytes, 4096);
         assert_eq!(c.ingest.header_timeout, Duration::from_secs(3));
@@ -241,6 +261,11 @@ mod tests {
             ),
             ("INGEST_HEADER_MAX_BYTES", "100", "zwischen 1024 und 65536"),
             ("ENCODER_HOST", "enc oder", "ENCODER_HOST muss"),
+            (
+                "CORS_EXPOSE_HEADERS",
+                "icy name;",
+                "CORS_EXPOSE_HEADERS muss",
+            ),
         ] {
             let vars: Vec<(String, String)> = vec![
                 ("PLATFORM_HOST".into(), "s".into()),

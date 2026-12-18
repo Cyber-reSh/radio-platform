@@ -245,6 +245,7 @@ services:
       ENCODER_HOST: encoder
       INGEST_HEADER_TIMEOUT: ${INGEST_HEADER_TIMEOUT:-10s}
       INGEST_HEADER_MAX_BYTES: ${INGEST_HEADER_MAX_BYTES:-16384}
+      CORS_EXPOSE_HEADERS: ${CORS_EXPOSE_HEADERS:-icy-name, icy-genre, icy-br, icy-description, icy-url}
     volumes:
       - balancer-data:/data
     depends_on:
