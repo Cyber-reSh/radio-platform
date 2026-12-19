@@ -294,6 +294,9 @@ deploy() {
   fi
   compose "$version" pull --ignore-buildable \
     || fail "Die Abbilder für Version $version ließen sich nicht holen. Prüfe die Version und die Verbindung zu ghcr.io. Es läuft weiter ${previous:-nichts}."
+  # Das Volume für GeoIP entstand bis 0.9.2 mit root als Besitzer; control (ohne root) konnte dort nichts schreiben (#49).
+  compose "$version" run --rm --no-deps --user root --entrypoint chown migrate -R control:control /geoip \
+    || fail "Die Rechte im Volume für GeoIP ließen sich nicht setzen. Es läuft weiter ${previous:-nichts}. Prüfe „docker volume ls“ und die Protokolle."
   compose "$version" run --rm migrate \
     || fail "Die Migration auf Version $version ist fehlgeschlagen. Es läuft weiter ${previous:-nichts}. Sicherung: ${LAST_BACKUP:-keine}."
   compose "$version" up -d --remove-orphans \

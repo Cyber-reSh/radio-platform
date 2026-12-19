@@ -55,6 +55,9 @@ report $rc "erste installation läuft durch" "$out"
 order="$(grep -oE 'build encoder|pg_dump|pull|run --rm migrate|up -d|ps --format' "$WORK/calls.log" | uniq | tr '\n' ',')"
 [ "$order" = "build encoder,pull,run --rm migrate,up -d,ps --format," ]
 report $? "reihenfolge ohne sicherung bei erster installation" "$order"
+order="$(grep -oE 'entrypoint chown migrate -R control:control /geoip|run --rm migrate' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "entrypoint chown migrate -R control:control /geoip,run --rm migrate," ]
+report $? "volume für geoip gehört control, vor der migration" "$order"
 grep -q '^v=0.1.0 build encoder$' "$WORK/calls.log"
 report $? "encoder wird für 0.1.0 gebaut" "$(cat "$WORK/calls.log")"
 grep ' pull' "$WORK/calls.log" | grep -q -- '--ignore-buildable'
