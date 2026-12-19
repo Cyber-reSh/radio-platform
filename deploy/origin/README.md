@@ -88,7 +88,9 @@ Nach jedem erfolgreichen Ausrollen räumt `deploy.sh` auf, damit die Platte nich
 Plattform (control, icecast, balancer, Encoder) bleiben die laufende und die vorige Version, aufgefüllt mit den neuesten
 bis `DEPLOY_IMAGE_KEEP` (Vorgabe 2, 0 behält alle). Ältere entfernt es; ein Abbild, das noch ein Container nutzt, bleibt
 mit Hinweis liegen. Der Build-Cache von Docker wird auf `DEPLOY_BUILD_CACHE_MAX` begrenzt (Vorgabe `10gb`, 0 lässt ihn
-unberührt). Dieser Cache gehört dem ganzen Server; die zuletzt genutzten Einträge bleiben, auch die anderer Projekte.
+unberührt). Dieser Cache gehört dem ganzen Server; die zuletzt genutzten Einträge bleiben, auch die anderer Projekte. `docker buildx du`
+kann danach mehr zeigen: Unter „Shared“ stehen Schichten, die der Cache mit vorhandenen Abbildern teilt. Sie zählen nicht
+zur Grenze und werden frei, sobald die Abbilder weg sind.
 
 ## Geteilter Server
 
