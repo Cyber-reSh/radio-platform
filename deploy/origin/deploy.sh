@@ -33,6 +33,8 @@ BACKUP_DIR="$STATE_DIR/backup"
 HEALTH_TIMEOUT="$(setting DEPLOY_HEALTH_TIMEOUT 180)"
 AUTO_ROLLBACK="$(setting DEPLOY_AUTO_ROLLBACK 1)"
 BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
+IMAGE_KEEP="$(setting DEPLOY_IMAGE_KEEP 2)"
+BUILD_CACHE_MAX="$(setting DEPLOY_BUILD_CACHE_MAX 10gb)"
 DB_USER="$(setting POSTGRES_USER radio)"
 DB_NAME="$(setting POSTGRES_DB radio)"
 HEALTH_POLL="$(setting DEPLOY_HEALTH_POLL_SECONDS 3)"
@@ -42,6 +44,10 @@ ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/Cyber-reSh/radio-pla
   || fail "DEPLOY_HEALTH_TIMEOUT muss eine Zahl von 10 bis 3600 sein (Sekunden), ist aber „$HEALTH_TIMEOUT“."
 [[ "$AUTO_ROLLBACK" =~ ^[01]$ ]] || fail "DEPLOY_AUTO_ROLLBACK muss 0 oder 1 sein, ist aber „$AUTO_ROLLBACK“."
 [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || fail "BACKUP_KEEP muss eine Zahl sein (0 behält alle Sicherungen), ist aber „$BACKUP_KEEP“."
+{ [ "$IMAGE_KEEP" = 0 ] || { [[ "$IMAGE_KEEP" =~ ^[0-9]+$ ]] && [ "$IMAGE_KEEP" -ge 2 ] && [ "$IMAGE_KEEP" -le 50 ]; }; } \
+  || fail "DEPLOY_IMAGE_KEEP muss 0 (alle Abbilder behalten) oder eine Zahl von 2 bis 50 sein, ist aber „$IMAGE_KEEP“. Unter 2 fehlte dem Rückweg das Abbild der vorigen Version."
+{ [ "$BUILD_CACHE_MAX" = 0 ] || [[ "${BUILD_CACHE_MAX,,}" =~ ^[1-9][0-9]*(b|kb|mb|gb)$ ]]; } \
+  || fail "DEPLOY_BUILD_CACHE_MAX muss 0 (Build-Cache nicht anfassen) oder eine Größe wie 10gb oder 500mb sein, ist aber „$BUILD_CACHE_MAX“."
 [[ "$ENCODER_SOURCE" =~ ^(https://|ssh://|git@)[^#[:space:]]+$ ]] \
   || fail "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein (https://, ssh:// oder git@, ohne # und Leerzeichen), ist aber „$ENCODER_SOURCE“. Das Tag der Version hängt deploy.sh selbst an."
 
@@ -275,6 +281,41 @@ wait_healthy() {
 
 remember() { printf '%s\n' "$2" > "$STATE_DIR/$1.tmp"; mv "$STATE_DIR/$1.tmp" "$STATE_DIR/$1"; }
 
+# Räumt nach einem erfolgreichen Ausrollen auf, damit die Platte nicht vollläuft: Von den Abbildern der Plattform
+# bleiben die laufende und die vorige Version und weitere der neuesten bis DEPLOY_IMAGE_KEEP; der Build-Cache von Docker
+# wird auf DEPLOY_BUILD_CACHE_MAX begrenzt (die zuletzt genutzten Einträge bleiben). Fehler hier halten nichts an.
+prune() {
+  local version="$1" previous ref repo tag kept
+  previous="$(previous_version)"
+  if [ "$IMAGE_KEEP" != 0 ]; then
+    local -a repos=()
+    while read -r ref; do
+      [ "${ref##*:}" = "$version" ] && repos+=("${ref%:*}")
+    done < <(compose "$version" config --images 2>/dev/null | sort -u)
+    for repo in "${repos[@]}"; do
+      local -a tags=() keep=("$version")
+      mapfile -t tags < <(docker image ls --format '{{.Tag}}' "$repo" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r)
+      [ -n "$previous" ] && keep+=("$previous")
+      for tag in "${tags[@]}"; do
+        [ "${#keep[@]}" -ge "$IMAGE_KEEP" ] && break
+        printf '%s\n' "${keep[@]}" | grep -qx "$tag" || keep+=("$tag")
+      done
+      for tag in "${tags[@]}"; do
+        printf '%s\n' "${keep[@]}" | grep -qx "$tag" && continue
+        if docker image rm "$repo:$tag" >/dev/null 2>&1; then
+          say "Altes Abbild $repo:$tag entfernt."
+        else
+          say "Hinweis: Das Abbild $repo:$tag ließ sich nicht entfernen, vermutlich nutzt es noch ein Container. Es bleibt liegen."
+        fi
+      done
+    done
+  fi
+  if [ "$BUILD_CACHE_MAX" != 0 ]; then
+    docker builder prune -f --max-used-space "$BUILD_CACHE_MAX" >/dev/null 2>&1 \
+      || say "Hinweis: Der Build-Cache ließ sich nicht auf $BUILD_CACHE_MAX begrenzen. Prüfe „docker buildx du“; das Ausrollen selbst ist fertig."
+  fi
+}
+
 deploy() {
   local version="${1:-}" previous
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
@@ -312,6 +353,7 @@ deploy() {
   fi
   [ -n "$previous" ] && remember previous-version "$previous"
   remember current-version "$version"
+  prune "$version"
   say "Version $version läuft."
 }
 

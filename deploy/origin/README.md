@@ -84,6 +84,12 @@ Sicherungen liegen unter `DEPLOY_STATE_DIR/backup` als `radio-<zeit>-<version>.d
 Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle). Daten, die zwischen Sicherung und
 `restore` entstanden sind, stehen nur noch in der Sicherung, die `restore` vorher anlegt.
 
+Nach jedem erfolgreichen Ausrollen räumt `deploy.sh` auf, damit die Platte nicht vollläuft. Von den Abbildern der
+Plattform (control, icecast, balancer, Encoder) bleiben die laufende und die vorige Version, aufgefüllt mit den neuesten
+bis `DEPLOY_IMAGE_KEEP` (Vorgabe 2, 0 behält alle). Ältere entfernt es; ein Abbild, das noch ein Container nutzt, bleibt
+mit Hinweis liegen. Der Build-Cache von Docker wird auf `DEPLOY_BUILD_CACHE_MAX` begrenzt (Vorgabe `10gb`, 0 lässt ihn
+unberührt). Dieser Cache gehört dem ganzen Server; die zuletzt genutzten Einträge bleiben, auch die anderer Projekte.
+
 ## Geteilter Server
 
 Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der Plattform diese Ports nicht selbst frei. Es hängt sich stattdessen in das Docker-Netz des anderen Proxys. Dafür gibt es drei Einstellungen in `.env`:

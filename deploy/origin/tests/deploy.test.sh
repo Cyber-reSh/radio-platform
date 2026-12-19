@@ -21,6 +21,8 @@ echo "v=$version ${args#*-f * -f * }" >> "$MOCK_LOG"
 if [ -n "${MOCK_FAIL:-}" ] && [[ "$args" == *"$MOCK_FAIL"* ]]; then exit 1; fi
 case "$args" in
   *" pg_dump "*) printf 'PGDMP-attrappe' ;;
+  *" config --images"*) for r in ghcr.io/x/radio-platform-control radio-platform-encoder; do echo "$r:$version"; done; echo "traefik:v3.6" ;;
+  "image ls "*) for t in ${MOCK_IMAGE_TAGS:-}; do echo "$t"; done ;;
   *" pg_restore --list"*) cat > /dev/null ;;
   *" pg_restore "*) cat > /dev/null ;;
   *" ps --format "*)
@@ -128,6 +130,39 @@ report $? "meldung nennt die sicherung für restore" "$out"
 # Aufbewahrung: BACKUP_KEEP=2 lässt die zwei neuesten Sicherungen.
 [ "$(ls -1 "$WORK/state/backup/"radio-*.dump | wc -l | tr -d ' ')" -le 2 ]
 report $? "aufbewahrung nach BACKUP_KEEP"
+
+cp -a "$WORK/state" "$WORK/state.saved"
+# Aufräumen: laufende und vorige Version bleiben, mit DEPLOY_IMAGE_KEEP aufgefüllt; fremde Abbilder bleiben unberührt.
+prune_run() {
+  echo 0.2.0 > "$WORK/state/current-version"; : > "$WORK/calls.log"
+  MOCK_IMAGE_TAGS="0.1.0 0.2.0 0.2.1 0.3.0 latest" run deploy 0.3.0 >/dev/null 2>&1
+  grep -oE '^v= image rm [^ ]+' "$WORK/calls.log" | sed 's/^v= image rm //' | sort | tr '\n' ','
+}
+removed="$(prune_run)"
+[ "$removed" = "ghcr.io/x/radio-platform-control:0.1.0,ghcr.io/x/radio-platform-control:0.2.1,radio-platform-encoder:0.1.0,radio-platform-encoder:0.2.1," ]
+report $? "aufräumen behält laufende und vorige version" "$removed"
+removed="$(DEPLOY_IMAGE_KEEP=3 prune_run)"
+[ "$removed" = "ghcr.io/x/radio-platform-control:0.1.0,radio-platform-encoder:0.1.0," ]
+report $? "aufräumen folgt DEPLOY_IMAGE_KEEP=3" "$removed"
+removed="$(DEPLOY_IMAGE_KEEP=0 prune_run)"
+[ -z "$removed" ]
+report $? "DEPLOY_IMAGE_KEEP=0 behält alle abbilder" "$removed"
+prune_run >/dev/null; grep -q '^v= builder prune -f --max-used-space 10gb$' "$WORK/calls.log"
+report $? "build-cache wird auf die vorgabe begrenzt" "$(grep builder "$WORK/calls.log")"
+DEPLOY_BUILD_CACHE_MAX=500mb prune_run >/dev/null; grep -q -- '--max-used-space 500mb$' "$WORK/calls.log"
+report $? "build-cache folgt DEPLOY_BUILD_CACHE_MAX" "$(grep builder "$WORK/calls.log")"
+DEPLOY_BUILD_CACHE_MAX=0 prune_run >/dev/null; ! grep -q 'builder prune' "$WORK/calls.log"
+report $? "DEPLOY_BUILD_CACHE_MAX=0 lässt den cache unberührt"
+out="$(DEPLOY_IMAGE_KEEP=1 run status 2>&1)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_IMAGE_KEEP muss 0"
+report $? "DEPLOY_IMAGE_KEEP=1 wird mit meldung abgelehnt" "$out"
+out="$(DEPLOY_BUILD_CACHE_MAX=viel run status 2>&1)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CACHE_MAX muss 0"
+report $? "DEPLOY_BUILD_CACHE_MAX=viel wird mit meldung abgelehnt" "$out"
+out="$(MOCK_IMAGE_TAGS="0.1.0 0.2.0 0.3.0" MOCK_FAIL="image rm" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -q "ließ sich nicht entfernen"
+report $? "fehlgeschlagenes entfernen hält das ausrollen nicht an" "$out"
+rm -rf "$WORK/state" && mv "$WORK/state.saved" "$WORK/state"
 
 # Rollback von Hand: vorige Version starten, Stände tauschen.
 : > "$WORK/calls.log"
