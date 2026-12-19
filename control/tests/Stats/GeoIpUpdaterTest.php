@@ -73,6 +73,24 @@ final class GeoIpUpdaterTest extends TestCase
         self::assertFileDoesNotExist($this->dir.'/c.mmdb.download');
     }
 
+    /** Die Stadt-Datenbank ist entpackt über 130 MB groß; am Stück entpackt sprengte sie den Worker (#47). */
+    public function testLargeFileIsUnpackedInChunks(): void
+    {
+        $packed = (string) gzencode(str_repeat('A', 64 * 1024 * 1024), 9);
+        $updater = $this->updater(new MockHttpClient(new MockResponse($packed)), '2027-06-01 00:00:00');
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        try {
+            $updater->update();
+            self::fail('Die Datei ist keine mmdb-Datenbank und darf nicht übernommen werden.');
+        } catch (GeoIpUpdateFailed $e) {
+            self::assertStringContainsString('keine lesbare mmdb-Datenbank', $e->getMessage());
+        }
+        self::assertLessThan(16 * 1024 * 1024, memory_get_peak_usage() - $before, 'Entpacken braucht Speicher in der Größe der Datei');
+        self::assertFileDoesNotExist($this->dir.'/c.mmdb.download');
+    }
+
     public function testMissingDatabaseLeavesFieldsEmpty(): void
     {
         $geo = (new DbIpGeoLookup($this->dir, 'fehlt.mmdb', 'fehlt-auch.mmdb', new NullLogger()))->lookup('203.0.113.5');
