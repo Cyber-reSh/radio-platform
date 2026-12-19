@@ -209,6 +209,9 @@ report $? "shoutcast-statusseite stats" "$out"
 out="$("${COMPOSE[@]}" exec -T control php bin/console debug:container --parameter=kernel.cache_dir 2>&1 | tr -d '\r')"
 printf '%s' "$out" | grep -q '/app/cache/prod'
 report $? "zwischenspeicher liegt im abbild unter /app/cache" "$out"
+# /geoip gehört control im Abbild; ein neues Volume übernimmt den Besitzer (#49).
+"${COMPOSE[@]}" exec -T control sh -c 'test -w /geoip'
+report $? "control darf in /geoip schreiben"
 
 # Player zum Einbetten: über die API anlegen, dann die öffentlichen Pfade auf der Hörer-Adresse über Traefik.
 player="$(api POST /api/stations/e2e/players '{"name":"Gesamtlauf","src":"e2e-player","options":{"stream":"aac-high","fallback_stream":"mp3"}}')"
