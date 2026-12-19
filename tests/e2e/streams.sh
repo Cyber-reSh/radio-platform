@@ -205,6 +205,11 @@ out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/stats?sid=1')
 printf '%s' "$out" | grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' && printf '%s' "$out" | grep -q '<STREAMSTATUS>1</STREAMSTATUS>'
 report $? "shoutcast-statusseite stats" "$out"
 
+# Zwischenspeicher im Abbild, nicht im Volume für var/: sonst überlebt er Updates, und neue Routen fehlen (#44).
+out="$("${COMPOSE[@]}" exec -T control php bin/console debug:container --parameter=kernel.cache_dir 2>&1 | tr -d '\r')"
+printf '%s' "$out" | grep -q '/app/cache/prod'
+report $? "zwischenspeicher liegt im abbild unter /app/cache" "$out"
+
 # Player zum Einbetten: über die API anlegen, dann die öffentlichen Pfade auf der Hörer-Adresse über Traefik.
 player="$(api POST /api/stations/e2e/players '{"name":"Gesamtlauf","src":"e2e-player","options":{"stream":"aac-high","fallback_stream":"mp3"}}')"
 report $? "player über die api angelegt" "$player"

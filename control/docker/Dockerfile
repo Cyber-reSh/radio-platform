@@ -29,6 +29,7 @@ ENV APP_ENV=prod \
     FFMPEG_BIN=/usr/bin/ffmpeg \
     FALLBACK_DIR=/fallback \
     SETUP_CODE_PATH=/app/var/setup-code \
+    APP_CACHE_DIR=/app/cache \
     PHP_TIMEZONE=Europe/Berlin \
     PHP_UPLOAD_MAX_FILESIZE=60M \
     PHP_POST_MAX_SIZE=64M \
@@ -44,13 +45,14 @@ COPY VERSION ./VERSION
 COPY --from=vendor /build/vendor ./vendor
 COPY --from=frontend /build/public/app ./public/app
 COPY --from=frontend /build/public/player ./public/player
+# Der Zwischenspeicher liegt unter /app/cache im Abbild, nicht im Volume für /app/var: Jede Version bringt ihren eigenen mit.
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
- && mkdir -p var/cache var/log /fallback \
+ && mkdir -p var/log cache /fallback \
  && composer dump-autoload --no-dev --classmap-authoritative --no-interaction \
  && APP_SECRET=build-only php bin/console cache:warmup --no-optional-warmers \
  && chmod 0755 /usr/local/bin/control-entrypoint \
  && useradd --system --uid 10002 --home-dir /app --shell /usr/sbin/nologin control \
- && chown -R control:control var /fallback /data /config
+ && chown -R control:control var cache /fallback /data /config
 USER control
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]
