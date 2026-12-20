@@ -86,6 +86,9 @@ jobs:
           tools: composer:v2
       - name: Abhängigkeiten installieren
         run: composer install --no-interaction --no-progress --prefer-dist
+      # Bekannte Sicherheitslücken in den Paketen aus composer.lock lassen den Lauf scheitern (Issue 19).
+      - name: Pakete auf Sicherheitshinweise prüfen
+        run: composer audit --locked --no-interaction
       - name: Container prüfen
         run: php bin/console lint:container --env=prod
         env:
