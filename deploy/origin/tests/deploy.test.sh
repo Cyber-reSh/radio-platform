@@ -329,4 +329,8 @@ out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q
 report $? "ungültige speichergrenze wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
 
+# control sieht hinter Traefik die Adresse des Besuchers (Issue 61): sonst zählt die Anmeldesperre alle in einem Topf.
+grep -qF 'TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}' "$(dirname "$0")/../compose.yaml"
+report $? "control vertraut traefik und dem vorgelagerten proxy" "$(grep -n TRUSTED_PROXIES "$(dirname "$0")/../compose.yaml")"
+
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

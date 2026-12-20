@@ -21,19 +21,24 @@ final readonly class LoginThrottle
     ) {
     }
 
-    public function isBlocked(string $key): bool
+    /** $setting nennt die Einstellung mit der Höchstzahl; 0 schaltet die Sperre ab. */
+    public function isBlocked(string $key, string $setting = 'auth.login_attempts'): bool
     {
-        return $this->limiter($key)->consume(0)->getRemainingTokens() <= 0;
+        return $this->settings->int($setting) > 0 && $this->limiter($key, $setting)->consume(0)->getRemainingTokens() <= 0;
     }
 
-    public function recordFailure(string $key): void
+    public function recordFailure(string $key, string $setting = 'auth.login_attempts'): void
     {
-        $this->limiter($key)->consume(1);
+        if ($this->settings->int($setting) > 0) {
+            $this->limiter($key, $setting)->consume(1);
+        }
     }
 
-    public function clear(string $key): void
+    public function clear(string $key, string $setting = 'auth.login_attempts'): void
     {
-        $this->limiter($key)->reset();
+        if ($this->settings->int($setting) > 0) {
+            $this->limiter($key, $setting)->reset();
+        }
     }
 
     public function windowMinutes(): int
@@ -41,9 +46,9 @@ final readonly class LoginThrottle
         return $this->settings->int('auth.login_window_minutes');
     }
 
-    private function limiter(string $key): LimiterInterface
+    private function limiter(string $key, string $setting): LimiterInterface
     {
-        $limit = $this->settings->int('auth.login_attempts');
+        $limit = $this->settings->int($setting);
         $window = $this->settings->int('auth.login_window_minutes');
         $factory = new RateLimiterFactory([
             'id' => sprintf('login_%d_%d', $limit, $window),

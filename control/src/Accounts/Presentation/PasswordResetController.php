@@ -8,6 +8,7 @@ use App\Accounts\Application\LoginThrottle;
 use App\Accounts\Application\PasswordPolicy;
 use App\Accounts\Domain\PasswordReset;
 use App\Accounts\Domain\User;
+use App\Accounts\Infrastructure\LoginAuthenticator;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
 use App\Shared\Application\AuditRecorder;
@@ -79,6 +80,7 @@ final readonly class PasswordResetController
         $user = $reset->user();
         $user->setPasswordHash($this->hasher->hashPassword($user, $password));
         $reset->use($this->clock->now());
+        $this->throttle->clear(LoginAuthenticator::accountKey($user->email()), LoginAuthenticator::ACCOUNT_LIMIT);
         $this->audit->record($user, 'password.reset', 'user', $user->id()->toRfc4122());
         $this->em->flush();
 

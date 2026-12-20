@@ -20,6 +20,8 @@ final class Definitions
                 'So viele Zeichen muss ein Passwort mindestens haben.', 8, 128, 'Zeichen'),
             new SettingDefinition('auth.login_attempts', 'Anmeldeversuche', SettingDefinition::TYPE_INT, 10,
                 'So viele fehlgeschlagene Anmeldungen sind je Adresse und Zeitfenster erlaubt, danach wird gesperrt.', 3, 100, 'Versuche'),
+            new SettingDefinition('auth.login_account_attempts', 'Anmeldeversuche je Konto', SettingDefinition::TYPE_INT, 30,
+                'So viele fehlgeschlagene Anmeldungen sind je Konto und Zeitfenster erlaubt, egal von wie vielen Adressen sie kommen. 0 schaltet die Sperre je Konto ab. „Passwort vergessen“ hebt sie wieder auf.', 0, 1000, 'Versuche'),
             new SettingDefinition('auth.login_window_minutes', 'Zeitfenster für Anmeldeversuche', SettingDefinition::TYPE_INT, 15,
                 'In diesem Zeitraum zählen die fehlgeschlagenen Anmeldungen.', 1, 1440, 'Minuten'),
             new SettingDefinition('auth.invitation_ttl_hours', 'Gültigkeit von Einladungen', SettingDefinition::TYPE_INT, 168,

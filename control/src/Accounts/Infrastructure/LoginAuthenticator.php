@@ -28,6 +28,8 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
  */
 final class LoginAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
+    public const ACCOUNT_LIMIT = 'auth.login_account_attempts';
+
     public function __construct(
         private readonly LoginThrottle $throttle,
         private readonly EntityManagerInterface $em,
@@ -48,7 +50,8 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
         $password = (string) $input->raw('password');
         $request->attributes->set('_login_email', $email);
 
-        if ($this->throttle->isBlocked($this->throttleKey($request))) {
+        if ($this->throttle->isBlocked($this->throttleKey($request))
+            || ($email !== '' && $this->throttle->isBlocked(self::accountKey($email), self::ACCOUNT_LIMIT))) {
             throw new CustomUserMessageAuthenticationException(sprintf(
                 'Zu viele Versuche. Warte %d Minuten oder setze dein Passwort über „Passwort vergessen“ zurück.',
                 $this->throttle->windowMinutes(),
@@ -64,6 +67,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
     {
         $this->throttle->clear($this->throttleKey($request));
+        $this->throttle->clear(self::accountKey((string) $request->attributes->get('_login_email')), self::ACCOUNT_LIMIT);
         $user = $token->getUser();
         if (!$user instanceof User) {
             return null;
@@ -83,6 +87,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
             return new JsonResponse(['error' => ['code' => $code, 'message' => $exception->getMessageKey()]], $exception->getCode());
         }
         $this->throttle->recordFailure($this->throttleKey($request));
+        $this->throttle->recordFailure(self::accountKey((string) $request->attributes->get('_login_email')), self::ACCOUNT_LIMIT);
 
         return new JsonResponse(['error' => [
             'code' => 'invalid_credentials',
@@ -96,6 +101,12 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
             'code' => 'not_logged_in',
             'message' => 'Du bist nicht angemeldet. Melde dich an und versuch es noch einmal.',
         ]], 401);
+    }
+
+    /** Schlüssel der Sperre je Konto, auch für Adressen ohne Konto, damit die Antwort nichts verrät. */
+    public static function accountKey(string $email): string
+    {
+        return 'account|'.mb_strtolower($email);
     }
 
     private function throttleKey(Request $request): string
