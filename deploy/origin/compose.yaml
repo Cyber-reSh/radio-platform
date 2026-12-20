@@ -6,6 +6,9 @@ name: radio-platform
 x-control-env: &control-env
   APP_ENV: prod
   APP_SECRET: ${APP_SECRET:?APP_SECRET fehlt in .env}
+  # Von diesen Adressen übernimmt control X-Forwarded-For und -Proto: der Traefik davor (REMOTE_ADDR) und, hinter
+  # einem vorgelagerten Proxy, dessen Adresse. Ohne das zählt die Anmeldesperre alle Besucher gemeinsam.
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}
   DEFAULT_URI: https://${APP_HOST:-app.${PLATFORM_DOMAIN}}
   DATABASE_URL: postgresql://${POSTGRES_USER:-radio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt in .env}@postgres:5432/${POSTGRES_DB:-radio}?serverVersion=17&charset=utf8
   MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
