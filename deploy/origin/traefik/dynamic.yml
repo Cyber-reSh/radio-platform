@@ -18,11 +18,13 @@ http:
         domains:
           - main: '{{ env "PLATFORM_DOMAIN" }}'
             sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    # Hinter einem vorgelagerten Proxy kommt die Oberfläche hier an (X-Forwarded-Proto: https, keine Weiterleitung):
+    # dann gelten dieselben Kopfzeilen und dieselbe Sperre der internen Pfade wie oben.
     app-http:
-      rule: Host(`{{ env "APP_HOST" }}`)
+      rule: Host(`{{ env "APP_HOST" }}`) && !PathPrefix(`/api/internal`)
       entryPoints: [web]
       service: control
-      middlewares: [to-https]
+      middlewares: [to-https, secure-headers]
       observability:
         accessLogs: false
 
@@ -117,6 +119,8 @@ http:
         stsIncludeSubdomains: false
     secure-headers:
       headers:
+        sslProxyHeaders:
+          X-Forwarded-Proto: https
         stsSeconds: {{ env "TRAEFIK_HSTS_SECONDS" }}
         stsIncludeSubdomains: false
         contentTypeNosniff: true

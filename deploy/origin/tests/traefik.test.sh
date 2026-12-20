@@ -48,16 +48,17 @@ docker run -d --name "$RUN-backend" --network "$RUN" --network-alias control --n
 
 # Start wie in compose.yaml: Eingänge aus LEGACY_LISTENER_PORTS, dazu die festen Schalter des Zugriffsprotokolls.
 start="$(sed -n '/^  traefik:/,/^    command:/p' "$ORIGIN/compose.yaml" | sed -n '/- |/,/- traefik$/p' | sed '1d;$d' | sed 's/^        //; s/\$\$/$/g')"
-args=(--entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --providers.file.filename=/etc/traefik/dynamic.yml
+args=(--entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --entrypoints.web.forwardedHeaders.insecure=true --providers.file.filename=/etc/traefik/dynamic.yml
   --accesslog=true --accesslog.filepath=/logs/access.log --accesslog.format=json --accesslog.filters.statuscodes=200-299
   --accesslog.fields.headers.defaultmode=drop --accesslog.fields.headers.names.User-Agent=keep
   --accesslog.fields.headers.names.Referer=keep)
 for a in "${args[@]}"; do
+  case "$a" in *forwardedHeaders.insecure*) continue ;; esac
   grep -qF -- "- ${a%%=*}" "$ORIGIN/compose.yaml" || report 1 "compose.yaml setzt $a"
 done
 docker run -d --name "$RUN-traefik" --network "$RUN" --network-alias traefik -v "$RUN-logs:/logs" \
   -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
-  -e TRAEFIK_HSTS_SECONDS=0 -e "LEGACY_LISTENER_PORTS=8040, 8000" \
+  -e TRAEFIK_HSTS_SECONDS=100 -e "LEGACY_LISTENER_PORTS=8040, 8000" \
   -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_LEGACY_PORT=8010 -e INGEST_GATEWAY_PORT=9000 \
   --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
 $(cat "$ORIGIN/traefik/dynamic.yml")
@@ -83,6 +84,18 @@ out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-
 [ "$out" = "port=8080 path=/api/me" ]
 report $? "oberfläche antwortet über https" "$out"
 get '/visador/mp3' origin.radio.test 'Origin/1.0' > /dev/null
+
+# Hinter einem vorgelagerten Proxy kommt die Oberfläche über HTTP mit X-Forwarded-Proto: https an.
+behind_proxy() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - -U 'Browser/1.0' \
+  --header 'Host: app.radio.test' --header 'X-Forwarded-Proto: https' "http://$RUN-traefik$1" 2>&1; }
+out="$(behind_proxy /api/me)"
+for header in 'Strict-Transport-Security: max-age=100' 'X-Frame-Options: DENY' 'X-Content-Type-Options: nosniff' 'Referrer-Policy: same-origin'; do
+  printf '%s' "$out" | grep -qi "$header"
+  report $? "oberfläche hinter dem proxy sendet $header" "$out"
+done
+out="$(behind_proxy /api/internal/traefik)"
+! printf '%s' "$out" | grep -q 'port=8080' && printf '%s' "$out" | grep -q '404'
+report $? "interne pfade sind hinter dem proxy gesperrt" "$out"
 
 # Hörer-Adresse je Sender über HTTP und HTTPS; andere Ebenen gehen nicht dorthin.
 out="$(get '/mp3?src=web' wismar.out.radio.test 'Hoerer/4.0')"
