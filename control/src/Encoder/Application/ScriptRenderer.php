@@ -28,6 +28,7 @@ final readonly class ScriptRenderer
     private const FDK_AOT = ['lc' => 'mpeg4_aac_lc', 'he' => 'mpeg4_he_aac', 'he_v2' => 'mpeg4_he_aac_v2'];
 
     public function __construct(
+        private \App\Stations\Application\TargetGuard $targets,
         private Environment $twig,
         private SettingsRegistry $settings,
         private Crypto $crypto,
@@ -83,6 +84,10 @@ final readonly class ScriptRenderer
         /** @var list<RelayOutput> $relayOutputs */
         $relayOutputs = $this->em->getRepository(RelayOutput::class)->findBy(['station' => $station, 'enabled' => true], ['id' => 'ASC']);
         foreach ($relayOutputs as $index => $relay) {
+            // Noch einmal direkt vor dem Verbinden: Ein Name kann seit dem Speichern ins interne Netz zeigen.
+            if ($this->targets->problem($relay->host()) !== null) {
+                continue;
+            }
             $stream = $station->stream($relay->template()->slug());
             $passthrough = $stream?->isPassthrough() ?? false;
             $relays[] = [
@@ -108,7 +113,7 @@ final readonly class ScriptRenderer
             'mode' => $station->sourceMode(),
             'icy' => $station->sourceProtocol() === Station::PROTOCOL_SHOUTCAST,
             'harbor_port' => $station->harborPort(),
-            'pull_url' => $station->pullUrl(),
+            'pull_url' => $station->pullUrl() !== null && $this->targets->urlProblem($station->pullUrl()) !== null ? 'http://blocked.invalid/' : $station->pullUrl(),
             'source_password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
             'icy_charset' => self::CHARSETS[$this->settings->string('encoder.icy_metadata_charset')] ?? 'ISO-8859-1',
             'metadata_charset' => self::CHARSETS[$this->settings->string('encoder.metadata_charset')] ?? 'UTF-8',

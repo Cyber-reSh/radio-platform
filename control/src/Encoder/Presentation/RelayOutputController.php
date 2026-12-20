@@ -28,6 +28,7 @@ final readonly class RelayOutputController
     private const HOST_PATTERN = '~^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$~';
 
     public function __construct(
+        private \App\Stations\Application\TargetGuard $targets,
         private EntityManagerInterface $em,
         private StationAccess $access,
         private AuditRecorder $audit,
@@ -108,6 +109,9 @@ final readonly class RelayOutputController
         $host = $input->string('host', 'Server', $required, 253) ?? (string) $current?->host();
         if (preg_match(self::HOST_PATTERN, $host) !== 1 && filter_var($host, \FILTER_VALIDATE_IP) === false) {
             throw ApiException::invalid(sprintf('„%s“ ist kein gültiger Servername. Trag einen Namen wie stream.example.org oder eine IP-Adresse ein, ohne http:// und ohne Port.', $host), ['host' => 'Ungültiger Servername.']);
+        }
+        if (($problem = $this->targets->problem($host)) !== null) {
+            throw ApiException::invalid($problem, ['host' => $problem]);
         }
         $port = $input->int('port', 'Port', $required, 1, 65535) ?? (int) $current?->port();
         $mount = null;
