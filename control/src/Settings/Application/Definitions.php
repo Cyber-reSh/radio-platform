@@ -21,6 +21,8 @@ final class Definitions
             new SettingDefinition('security.blocked_networks', 'Gesperrte Netze für Ziele', SettingDefinition::TYPE_LIST,
                 ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '::/128', '::1/128', 'fc00::/7', 'fe80::/10'],
                 'Abholadressen und Weiterleitungen, deren Ziel in einem dieser Netze liegt, werden abgelehnt. Ein Netz je Zeile, etwa 10.0.0.0/8.', itemPattern: '~^[0-9a-fA-F.:]+(/[0-9]{1,3})?$~', itemHint: 'IP-Netz, etwa 10.0.0.0/8'),
+            new SettingDefinition('security.allowed_origins', 'Erlaubte fremde Herkunft', SettingDefinition::TYPE_LIST, [],
+                'Änderungen aus dem Browser nimmt die Plattform nur von der eigenen Oberfläche an. Hier steht je Zeile eine weitere Herkunft, etwa https://panel.example.org, wenn eine andere Seite die API mit Anmeldung nutzen soll.', itemPattern: '~^https?://[^/\\s]+$~', itemHint: 'Herkunft, etwa https://panel.example.org'),
             new SettingDefinition('security.allowed_targets', 'Freigegebene Ziele', SettingDefinition::TYPE_LIST, [],
                 'Ausnahmen von den gesperrten Netzen, etwa ein eigener Relais-Server im internen Netz. Ein Name oder Netz je Zeile.', itemPattern: '~^[0-9a-zA-Z.:_-]+(/[0-9]{1,3})?$~', itemHint: 'Name oder IP-Netz'),
             new SettingDefinition('auth.login_attempts', 'Anmeldeversuche', SettingDefinition::TYPE_INT, 10,
