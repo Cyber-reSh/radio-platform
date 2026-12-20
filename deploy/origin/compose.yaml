@@ -205,6 +205,9 @@ services:
       ICECAST_HOSTNAME: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
       ICECAST_MAX_CLIENTS: ${ICECAST_MAX_CLIENTS:-5000}
       ICECAST_LOCATION: ${ICECAST_LOCATION:-Deutschland}
+      # So viel Ton bekommt ein neuer Hörer sofort. Unter etwa 128 KB wartet der Browser Sekunden bis zum ersten Ton.
+      ICECAST_BURST_SIZE: ${ICECAST_BURST_SIZE:-131072}
+      ICECAST_QUEUE_SIZE: ${ICECAST_QUEUE_SIZE:-524288}
     volumes:
       - icecast-logs:/var/log/icecast2
 
