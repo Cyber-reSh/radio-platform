@@ -24,6 +24,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 final readonly class StationController
 {
     public function __construct(
+        private \App\Stations\Application\TargetGuard $targets,
         private EntityManagerInterface $em,
         private StationAccess $access,
         private StationFactory $factory,
@@ -80,6 +81,9 @@ final readonly class StationController
             if ($mode === Station::SOURCE_PULL) {
                 if ($pullUrl === null || !preg_match('~^https?://[^\s/]+~i', $pullUrl)) {
                     throw ApiException::invalid('Für das Abholen braucht es die Adresse des bestehenden Streams, beginnend mit http:// oder https://.', ['pull_url' => 'Adresse mit http:// oder https://']);
+                }
+                if (($problem = $this->targets->urlProblem($pullUrl)) !== null) {
+                    throw ApiException::invalid($problem, ['pull_url' => $problem]);
                 }
             }
             $station->configureSource($mode, $protocol, $pullUrl);

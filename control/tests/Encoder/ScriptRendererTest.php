@@ -223,6 +223,8 @@ final class ScriptRendererTest extends ApiTestCase
 
     public function testGoldenFixturesAreUpToDate(): void
     {
+        // Der Encoder-Integrationslauf verbindet absichtlich zu Containern im eigenen Netz (Issue 60).
+        $this->service(\App\Settings\Application\SettingsRegistry::class)->set('security.allowed_targets', ['icecast', 'shoutcast-missing'], null);
         $dir = \dirname((string) static::getContainer()->getParameter('kernel.project_dir')).'/encoder/tests/fixtures';
         $test = $this->fixtureStation('test', 'Testsender', 8100);
         $this->addFixtureRelays($test);
