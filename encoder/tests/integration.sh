@@ -59,6 +59,9 @@ restarted_at_least() { [ "$(restarts "$1")" -ge "$2" ]; }
 # Icecast führt den Mount (nach einem Neustart meldet sich der Encoder dort erst etwas nach „Switch to programm“ an).
 mount_listed() { tools curl -sf --max-time 5 http://icecast:8000/status-json.xsl 2>/dev/null | grep "\"listenurl\":\"[^\"]*$1\"" >/dev/null; }
 # Aussetzer: Die Sendung fiel auf die Ersatzquelle zurück, obwohl die Quelle verbunden blieb.
+# Wie oft die Durchleitung schon auf die Quelle geschaltet hat. Docker behält das Protokoll über Neustarts hinweg.
+source_switches() { docker logs "$RUN-$1" 2>&1 | grep -c 'durchleitung:3\] Switch to quelle'; }
+switched_again() { [ "$(source_switches "$1")" -gt "$2" ]; }
 dropouts() { docker logs ${2:+--since "$2"} "$RUN-$1" 2>&1 | grep -c 'sendung:3\] Switch to ersatz with transition'; }
 
 encoder() {
@@ -184,25 +187,30 @@ count="$(docker logs --since "$sound_since" "$RUN-test" 2>&1 | grep 'Latency is 
 report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem Takt"
 
 encoder pull pull
-sleep 10
+wait_for 60 switched_again pull 0
+report $? "durchleitung pull steht auf der quelle"
+sleep 4
 check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
 check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
 
 # Kaputte Daten der Quelle: Der Encoder meldet den Fehler und startet neu, die Quelle verbindet sich wieder, und die
 # Sendung läuft danach ohne Aussetzer weiter. Die Störung erreicht den Decoder erst nach dem Puffer der Quelle.
+switches_before="$(source_switches shout)"
 tools touch /work/glitch-shout
 wait_for 45 logs_contain shout "Fehler im Datenstrom der Quelle"
 report $? "kaputtes paket der quelle erkannt"
 wait_for 30 restarted_at_least shout 1
 report $? "encoder shout startet nach dem fehler neu"
-restarted="$(docker inspect -f '{{.State.StartedAt}}' "$RUN-shout")"
-wait_for 45 logs_contain shout "sendung:3\] Switch to programm" "$restarted"
+# Auf eine neue Umschaltung warten: Die Startzeit des Containers ist direkt nach dem Neustart noch die alte, und eine
+# Suche ab dieser Zeit findet dann die Meldung des vorigen Laufs.
+wait_for 60 switched_again shout "$switches_before"
 report $? "sendung shout läuft nach dem neustart wieder"
+recovered="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 wait_for 30 mount_listed /shout/mp3
 report $? "mount /shout/mp3 nach dem neustart wieder bei icecast"
 check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
 sleep 10
-count="$(dropouts shout "$restarted")"
+count="$(dropouts shout "$recovered")"
 [ "$count" -eq 0 ]
 report $? "sendung shout nach dem neustart ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 
