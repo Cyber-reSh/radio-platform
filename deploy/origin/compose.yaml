@@ -85,6 +85,8 @@ services:
       # das Zugriffsprotokoll die Adresse der Hörer zeigt. Die Vorgabe vertraut niemandem außer Traefik selbst.
       - --entrypoints.web.forwardedHeaders.trustedIPs=${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}
       - --entrypoints.websecure.forwardedHeaders.trustedIPs=${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}
+      # Durchgereichte Zuspielung mit TLS: der vorgelagerte Proxy nennt die Adresse des Absenders per PROXY-Protokoll.
+      - --entrypoints.websecure.proxyProtocol.trustedIPs=${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --providers.file.watch=true
       # Eigene Domains der Sender: control liefert nur Domains mit bestandener DNS-Prüfung.
@@ -247,6 +249,8 @@ services:
       INGEST_GATEWAY_LISTEN: 0.0.0.0:${INGEST_GATEWAY_PORT:-9000}
       ENCODER_HOST: encoder
       INGEST_HEADER_TIMEOUT: ${INGEST_HEADER_TIMEOUT:-10s}
+      # Von diesen Netzen nimmt das Gateway die Absender-Adresse per PROXY-Protokoll an (Traefik der Plattform).
+      INGEST_TRUSTED_PROXIES: ${INGEST_TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       INGEST_HEADER_MAX_BYTES: ${INGEST_HEADER_MAX_BYTES:-16384}
       CORS_EXPOSE_HEADERS: ${CORS_EXPOSE_HEADERS:-icy-name, icy-genre, icy-br, icy-description, icy-url}
     volumes:

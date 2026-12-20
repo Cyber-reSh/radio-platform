@@ -175,8 +175,14 @@ tcp:
       entryPoints: [ingest-legacy]
       service: ingest
 {{- end }}
+  # Das Gateway erfährt so die Adresse des Sendeprogramms.
+  serversTransports:
+    ingest-client-address:
+      proxyProtocol:
+        version: 2
   services:
     ingest:
       loadBalancer:
+        serversTransport: ingest-client-address
         servers:
           - address: balancer:{{ env "INGEST_GATEWAY_PORT" }}
