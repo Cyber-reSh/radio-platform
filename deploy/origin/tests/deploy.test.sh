@@ -333,4 +333,9 @@ echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
 grep -qF 'TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}' "$(dirname "$0")/../compose.yaml"
 report $? "control vertraut traefik und dem vorgelagerten proxy" "$(grep -n TRUSTED_PROXIES "$(dirname "$0")/../compose.yaml")"
 
+# Startpuffer und Warteschlange von Icecast sind einstellbar; ein zu kleiner Puffer verzögert den Start im Player.
+grep -qF 'ICECAST_BURST_SIZE: ${ICECAST_BURST_SIZE:-131072}' "$(dirname "$0")/../compose.yaml" \
+  && grep -qF 'ICECAST_QUEUE_SIZE: ${ICECAST_QUEUE_SIZE:-524288}' "$(dirname "$0")/../compose.yaml"
+report $? "startpuffer von icecast kommt aus .env" "$(grep -n ICECAST_ "$(dirname "$0")/../compose.yaml")"
+
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi
