@@ -4,5 +4,6 @@
 pub mod config;
 pub mod http;
 pub mod ingest;
+pub mod proxy_protocol;
 pub mod refresh;
 pub mod routing;

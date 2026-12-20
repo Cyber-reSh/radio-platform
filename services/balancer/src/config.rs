@@ -111,6 +111,11 @@ impl Config {
                 header_max_bytes,
                 header_timeout: duration(&get, "INGEST_HEADER_TIMEOUT", "10s", 1, 60)?,
                 connect_timeout: duration(&get, "INGEST_CONNECT_TIMEOUT", "5s", 1, 60)?,
+                trusted_proxies: crate::proxy_protocol::Cidr::parse_list(
+                    &get("INGEST_TRUSTED_PROXIES")
+                        .unwrap_or_else(|| "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".into()),
+                )
+                .map_err(|problem| format!("INGEST_TRUSTED_PROXIES: {problem}"))?,
             },
             listen,
             platform_host,

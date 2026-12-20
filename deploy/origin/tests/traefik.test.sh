@@ -37,6 +37,14 @@ for port in (8080, 8000, 8040):
 import socketserver
 class E(socketserver.BaseRequestHandler):
     def handle(self):
+        # Traefik muss die Adresse des Absenders per PROXY-Protokoll v2 voranstellen; ohne Kopf kommt nichts zurück.
+        head = b""
+        while len(head) < 16:
+            head += self.request.recv(16 - len(head))
+        if head[:12] != b"\r\n\r\n\x00\r\nQUIT\n": return
+        rest = int.from_bytes(head[14:16], "big")
+        while rest:
+            rest -= len(self.request.recv(rest))
         while True:
             data = self.request.recv(65536)
             if not data: break

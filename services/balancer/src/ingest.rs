@@ -5,7 +5,9 @@
 //! Ein HTTP-Proxy reicht hier nicht: Sendeprogramme schicken den Ton ohne Content-Length und ohne Chunked-Kodierung,
 //! ein HTTP-Server liest dann einen leeren Körper. Traefik beendet TLS und reicht die Verbindung als TCP hierher.
 
+use crate::proxy_protocol::{self, Cidr, Parsed};
 use crate::refresh::{current, SharedTable};
+use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -21,6 +23,8 @@ pub struct IngestSettings {
     pub header_timeout: Duration,
     /// So lange wartet das Gateway auf den Encoder.
     pub connect_timeout: Duration,
+    /// Nur von diesen Adressen wird ein PROXY-Kopf mit der Adresse des Absenders gelesen.
+    pub trusted_proxies: Vec<Cidr>,
 }
 
 pub const NO_HOST: &str = "Dein Sendeprogramm schickt keinen Servernamen mit. Trag als Server die Adresse der Zuspielung aus der Oberfläche ein (etwa kürzel.in.example.org), keine IP-Adresse.";
@@ -71,10 +75,14 @@ pub async fn serve(listener: TcpListener, table: SharedTable, settings: IngestSe
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
+                let trusted = settings
+                    .trusted_proxies
+                    .iter()
+                    .any(|net| net.contains(peer.ip()));
                 let table = table.clone();
                 let settings = settings.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle(stream, &table, &settings).await {
+                    if let Err(e) = handle(stream, peer, trusted, &table, &settings).await {
                         warn!("Zuspielung von {peer} beendet: {e}");
                     }
                 });
@@ -94,15 +102,33 @@ async fn refuse(stream: &mut TcpStream, status: &str, message: &str) -> std::io:
 
 async fn handle(
     mut client: TcpStream,
+    peer: SocketAddr,
+    trusted: bool,
     table: &SharedTable,
     settings: &IngestSettings,
 ) -> std::io::Result<()> {
     let mut buffer = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
+    let mut sender = peer;
+    let mut proxy_done = !trusted;
     let read_head = async {
         loop {
-            if let Some(end) = header_end(&buffer) {
-                return Ok(Some(end));
+            if !proxy_done {
+                match proxy_protocol::parse(&buffer) {
+                    Parsed::Absent => proxy_done = !buffer.is_empty(),
+                    Parsed::Header { length, source } => {
+                        sender = source.unwrap_or(peer);
+                        buffer.drain(..length);
+                        proxy_done = true;
+                    }
+                    Parsed::Invalid => return Ok(None),
+                    Parsed::Incomplete => {}
+                }
+            }
+            if proxy_done {
+                if let Some(end) = header_end(&buffer) {
+                    return Ok(Some(end));
+                }
             }
             if buffer.len() >= settings.header_max_bytes {
                 return Ok(None);
@@ -127,7 +153,7 @@ async fn handle(
         return refuse(&mut client, "503 Service Unavailable", NO_TABLE).await;
     };
     let Some(port) = table.ingest_port(&host) else {
-        warn!("Zuspielung für unbekannten Host „{host}“ abgewiesen.");
+        warn!("Zuspielung von {sender} für unbekannten Host „{host}“ abgewiesen.");
         return refuse(&mut client, "404 Not Found", UNKNOWN_HOST).await;
     };
     let target = format!("{}:{port}", settings.encoder_host);
@@ -143,6 +169,7 @@ async fn handle(
                 return refuse(&mut client, "503 Service Unavailable", ENCODER_DOWN).await;
             }
         };
+    info!("Zuspielung von {sender} für „{host}“ an den Encoder weitergegeben.");
     let _ = encoder.set_nodelay(true);
     encoder.write_all(&buffer).await?;
     tokio::io::copy_bidirectional(&mut client, &mut encoder).await?;

@@ -8,6 +8,14 @@ use tokio::net::{TcpListener, TcpStream};
 
 /// Gateway mit einem Sender „wismar“, dessen Harbor-Port der übergebene Port ist.
 async fn gateway(harbor_port: u16, header_max_bytes: usize) -> std::net::SocketAddr {
+    gateway_trusting(harbor_port, header_max_bytes, "127.0.0.0/8").await
+}
+
+async fn gateway_trusting(
+    harbor_port: u16,
+    header_max_bytes: usize,
+    trusted: &str,
+) -> std::net::SocketAddr {
     let table = RoutingTable {
         version: "v1".into(),
         ingest_domains: vec!["in.radio.example".into(), "in-legacy.radio.example".into()],
@@ -28,6 +36,7 @@ async fn gateway(harbor_port: u16, header_max_bytes: usize) -> std::net::SocketA
             header_max_bytes,
             header_timeout: Duration::from_secs(2),
             connect_timeout: Duration::from_secs(2),
+            trusted_proxies: balancer::proxy_protocol::Cidr::parse_list(trusted).unwrap(),
         },
     ));
     addr
@@ -127,4 +136,54 @@ async fn encoder_down_is_503() {
     let mut answer = String::new();
     client.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.0 503"), "{answer}");
+}
+
+/// PROXY-Protokoll Version 2 für eine IPv4-Verbindung von 203.0.113.7:5000.
+fn proxy_header() -> Vec<u8> {
+    let mut header = b"\r\n\r\n\0\r\nQUIT\n".to_vec();
+    header.extend_from_slice(&[0x21, 0x11, 0x00, 0x0C]);
+    header.extend_from_slice(&[203, 0, 113, 7, 10, 0, 0, 1, 0x13, 0x88, 0x1F, 0x90]);
+    header
+}
+
+const REQUEST: &[u8] = b"PUT /live HTTP/1.1\r\nHost: wismar.in.radio.example\r\n\r\n";
+
+#[tokio::test]
+async fn proxy_header_of_a_trusted_proxy_is_removed() {
+    let harbor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let harbor_port = harbor.local_addr().unwrap().port();
+    let received = tokio::spawn(async move {
+        let (mut socket, _) = harbor.accept().await.unwrap();
+        let mut all = Vec::new();
+        socket.read_to_end(&mut all).await.unwrap();
+        all
+    });
+    let addr = gateway(harbor_port, 16384).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut first = proxy_header();
+    first.extend_from_slice(&REQUEST[..10]);
+    client.write_all(&first).await.unwrap();
+    client.write_all(&REQUEST[10..]).await.unwrap();
+    client.shutdown().await.unwrap();
+    let all = tokio::time::timeout(Duration::from_secs(5), received)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(all, REQUEST);
+}
+
+#[tokio::test]
+async fn proxy_header_from_others_is_refused() {
+    let addr = gateway_trusting(1, 16384, "10.0.0.0/8").await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut data = proxy_header();
+    data.extend_from_slice(REQUEST);
+    client.write_all(&data).await.unwrap();
+    let mut answer = Vec::new();
+    client.read_to_end(&mut answer).await.unwrap();
+    assert!(
+        answer.starts_with(b"HTTP/1.0 400"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
 }
