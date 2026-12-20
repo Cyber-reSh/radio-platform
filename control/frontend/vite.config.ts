@@ -14,7 +14,8 @@ export default defineConfig({
   build: { outDir: '../public/app', emptyOutDir: true },
   server: {
     port: Number(process.env.FRONTEND_DEV_PORT ?? 5180),
-    proxy: { '/api': controlUrl, '/status': controlUrl, '/healthz': controlUrl },
+    // Host bleibt der der Oberfläche: control nimmt Änderungen nur von der eigenen Herkunft an (Issue 54).
+    proxy: Object.fromEntries(['/api', '/status', '/healthz'].map((path) => [path, { target: controlUrl, changeOrigin: false }])),
   },
   // Tests liegen unter tests/, damit vue-tsc -b sie nicht mit den Typen der App prüft.
   test: { environment: 'jsdom', include: ['tests/**/*.spec.ts'], setupFiles: ['tests/setup.ts'], testTimeout: 20_000 },
