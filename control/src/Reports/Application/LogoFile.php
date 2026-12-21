@@ -16,7 +16,7 @@ final class LogoFile
     private const FORBIDDEN_ELEMENTS = ['script', 'foreignobject', 'iframe', 'object', 'embed', 'handler', 'listener', 'animate', 'set', 'animatetransform', 'animatemotion'];
 
     /** @return string Medientyp image/png oder image/svg+xml */
-    public static function check(string $data, int $maxBytes): string
+    public static function check(string $data, int $maxBytes, int $maxPixels): string
     {
         if ($data === '') {
             throw ApiException::invalid('Die Datei ist leer. Wähle ein Logo als PNG oder SVG.', ['logo' => 'Leere Datei.']);
@@ -25,15 +25,17 @@ final class LogoFile
             throw ApiException::invalid(\sprintf('Das Logo ist %s KB groß, erlaubt sind höchstens %s KB (Einstellung „reports.logo_max_bytes“). Verkleinere die Datei.', number_format(\strlen($data) / 1024, 0, ',', '.'), number_format($maxBytes / 1024, 0, ',', '.')), ['logo' => 'Datei zu groß.']);
         }
         if (str_starts_with($data, "\x89PNG\r\n\x1a\n")) {
-            if (@getimagesizefromstring($data) === false) {
+            $size = @getimagesizefromstring($data);
+            if ($size === false) {
                 throw ApiException::invalid('Die PNG-Datei lässt sich nicht lesen. Speichere das Logo neu als PNG und lade es noch einmal hoch.', ['logo' => 'PNG beschädigt.']);
             }
+            self::checkPixels((float) $size[0], (float) $size[1], $maxPixels);
 
             return 'image/png';
         }
         $text = ltrim($data, "\xEF\xBB\xBF \t\r\n");
         if (str_starts_with($text, '<?xml') || str_starts_with($text, '<svg') || str_starts_with($text, '<!--')) {
-            self::checkSvg($text);
+            self::checkSvg($text, $maxPixels);
 
             return 'image/svg+xml';
         }
@@ -41,7 +43,26 @@ final class LogoFile
         throw ApiException::invalid('Das Logo muss eine PNG- oder SVG-Datei sein. Andere Formate wie JPG oder PDF bitte vorher umwandeln.', ['logo' => 'Nur PNG oder SVG.']);
     }
 
-    private static function checkSvg(string $svg): void
+    /** Ein kleines Bild mit riesigen Maßen kostet beim Bau der Mediadaten Speicher für jeden Pixel. */
+    private static function checkPixels(float $width, float $height, int $maxPixels): void
+    {
+        if ($width > $maxPixels || $height > $maxPixels) {
+            throw ApiException::invalid(\sprintf(
+                'Das Logo ist %s × %s Pixel groß, erlaubt sind höchstens %s Pixel je Seite (Einstellung „reports.logo_max_pixels“). Verkleinere das Bild.',
+                number_format($width, 0, ',', '.'),
+                number_format($height, 0, ',', '.'),
+                number_format($maxPixels, 0, ',', '.'),
+            ), ['logo' => 'Bild zu groß.']);
+        }
+    }
+
+    /** Breite oder Höhe aus dem SVG-Kopf, wenn sie als Pixelmaß dasteht („400“ oder „400px“); sonst 0. */
+    private static function declaredPixels(string $value): float
+    {
+        return preg_match('~^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*$~i', $value, $match) === 1 ? (float) $match[1] : 0.0;
+    }
+
+    private static function checkSvg(string $svg, int $maxPixels): void
     {
         $forbidden = '~<!ENTITY|<!DOCTYPE|<script|<foreignObject|<iframe|<object|<embed|\son[a-z]+\s*=|javascript:|(?:xlink:)?href\s*=\s*["\'](?!#|data:image/(?:png|jpeg);)~i';
         if (preg_match($forbidden, $svg) === 1) {
@@ -55,6 +76,8 @@ final class LogoFile
         if (!$loaded || $document->documentElement?->localName !== 'svg') {
             throw ApiException::invalid('Die SVG-Datei lässt sich nicht lesen. Speichere das Logo neu als SVG oder nimm ein PNG.', ['logo' => 'SVG beschädigt.']);
         }
+        $root = $document->documentElement;
+        self::checkPixels(self::declaredPixels($root->getAttribute('width')), self::declaredPixels($root->getAttribute('height')), $maxPixels);
         // Zweite Schicht auf dem gelesenen Dokument: unabhängig vom Namensraum-Präfix (<s:script ...>) (Issue 65).
         foreach ($document->getElementsByTagName('*') as $element) {
             if (\in_array(strtolower((string) $element->localName), self::FORBIDDEN_ELEMENTS, true)) {
