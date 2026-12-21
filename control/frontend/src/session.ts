@@ -1,21 +1,33 @@
 import { reactive } from 'vue'
-import { api, ApiError } from './api'
+import { api, ApiError, errorMessage } from './api'
 import type { Me, Meta } from './types'
 
-export const session = reactive<{ user: Me | null; meta: Meta | null; loaded: boolean }>({ user: null, meta: null, loaded: false })
+export const session = reactive<{ user: Me | null; meta: Meta | null; loaded: boolean; error: string | null }>({ user: null, meta: null, loaded: false, error: null })
 
 export async function loadSession(force = false): Promise<void> {
   if (session.loaded && !force) return
-  const [meta, user] = await Promise.all([
-    api<Meta>('GET', '/api/meta', undefined, { allowUnauthorized: true }).catch(() => null),
-    api<Me>('GET', '/api/me', undefined, { allowUnauthorized: true }).catch((error: unknown) => {
-      if (error instanceof ApiError && error.status === 401) return null
-      throw error
-    }),
-  ])
-  session.meta = meta
-  session.user = user
-  session.loaded = true
+  try {
+    const [meta, user] = await Promise.all([
+      api<Meta>('GET', '/api/meta', undefined, { allowUnauthorized: true }).catch(() => null),
+      api<Me>('GET', '/api/me', undefined, { allowUnauthorized: true }).catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) return null
+        throw error
+      }),
+    ])
+    session.meta = meta
+    session.user = user
+    session.loaded = true
+    session.error = null
+  } catch (error) {
+    // Antwortet die Plattform nicht (etwa 502 beim Neustart), bleibt die Seite nicht weiß: App.vue zeigt die Meldung.
+    session.loaded = false
+    session.error = errorMessage(error)
+  }
+}
+
+/** Zweiter Versuch nach „Seite neu laden“. */
+export function retrySession(): void {
+  window.location.reload()
 }
 
 export function setUser(user: Me | null): void {
