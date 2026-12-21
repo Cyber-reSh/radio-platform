@@ -66,7 +66,7 @@ for a in "${args[@]}"; do
 done
 docker run -d --name "$RUN-traefik" --network "$RUN" --network-alias traefik -v "$RUN-logs:/logs" \
   -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
-  -e TRAEFIK_HSTS_SECONDS=100 -e "LEGACY_LISTENER_PORTS=8040, 8000" \
+  -e TRAEFIK_HSTS_SECONDS=100 -e "LEGACY_LISTENER_PORTS=8040, 8000" -e 'ORIGIN_BLOCKED_PATH_REGEX=(?i)(\.xsl|/geheim)$' \
   -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_LEGACY_PORT=8010 -e INGEST_GATEWAY_PORT=9000 \
   --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
 $(cat "$ORIGIN/traefik/dynamic.yml")
@@ -91,7 +91,18 @@ out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-
   --header 'Host: app.radio.test' "https://$RUN-traefik/api/me" 2>&1)"
 [ "$out" = "port=8080 path=/api/me" ]
 report $? "oberfläche antwortet über https" "$out"
-get '/visador/mp3' origin.radio.test 'Origin/1.0' > /dev/null
+# Origin: Streams gehen an Icecast. Statusseiten und Verwaltung von Icecast sind von außen gesperrt, die Liste der
+# gesperrten Pfade kommt aus ORIGIN_BLOCKED_PATH_REGEX (hier mit dem zusätzlichen Pfad /geheim).
+out="$(get '/visador/mp3' origin.radio.test 'Origin/1.0')"
+[ "$out" = "port=8000 path=/visador/mp3" ]
+report $? "origin reicht streams an icecast durch" "$out"
+for path in /status-json.xsl /status.xsl /STATUS-JSON.XSL /server_version.xsl /admin/stats /admin /geheim; do
+  out="$(get "$path" origin.radio.test 'Neugier/1.0')"
+  ! printf '%s' "$out" | grep -q 'port='
+  report $? "origin sperrt $path" "$out"
+done
+grep -qF 'ORIGIN_BLOCKED_PATH_REGEX: ${ORIGIN_BLOCKED_PATH_REGEX:-(?i)\.xsl$$}' "$ORIGIN/compose.yaml"
+report $? "compose.yaml sperrt in der vorgabe die xsl-seiten von icecast"
 
 # Hinter einem vorgelagerten Proxy kommt die Oberfläche über HTTP mit X-Forwarded-Proto: https an.
 behind_proxy() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - -U 'Browser/1.0' \

@@ -86,7 +86,7 @@ http:
 
     # Origin-Icecast für Weiterleitungen des Verteilers.
     origin:
-      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "ORIGIN_BLOCKED_PATH_REGEX" }}`)
       entryPoints: [websecure]
       service: icecast
       tls:
@@ -95,7 +95,7 @@ http:
           - main: '{{ env "PLATFORM_DOMAIN" }}'
             sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
     origin-http:
-      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`)
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "ORIGIN_BLOCKED_PATH_REGEX" }}`)
       entryPoints: [web]
       service: icecast
 
