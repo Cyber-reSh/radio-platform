@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Schreibt die neue Version in die Dateien: VERSION, die Marke „Aktuelle Version“ in README.md und den Platzhalter in README.md und docs/.
+#
+#   bin/write-version <Version> [<Ordner>]
+#
+# Arbeitet im Ordner <Ordner> (Vorgabe: Wurzel des Repositorys). Die Marke steht als <!--version-->…<!--/version--> in der README und wird bei
+# jedem Aufruf neu gesetzt. Der Platzhalter ist die Zeichenfolge aus zwei @, VERSION und zwei @. Texte, die ihn beschreiben, stehen
+# in Zeilen mit der Marke <!--keep-->; in diesen Zeilen bleibt er erhalten. Der Ablauf steht in .github/workflows/release.yml.
+set -euo pipefail
+
+version="${1:-}"
+root="${2:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Die Version \"$version\" hat nicht die Form MAJOR.MINOR.PATCH, zum Beispiel 0.114.0." >&2
+  exit 1
+fi
+
+cd "$root"
+printf '%s\n' "$version" > VERSION
+if [[ -f README.md ]]; then
+  sed -i "s|<!--version-->[^<]*<!--/version-->|<!--version-->$version<!--/version-->|g" README.md
+fi
+placeholder='@@VERSION@@'
+files="$(grep -rl "$placeholder" README.md docs 2>/dev/null || true)"
+if [[ -n "$files" ]]; then
+  echo "$files" | xargs sed -i "/<!--keep-->/!s/$placeholder/$version/g"
+fi
