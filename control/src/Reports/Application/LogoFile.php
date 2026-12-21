@@ -12,6 +12,9 @@ use App\Shared\Application\ApiException;
  */
 final class LogoFile
 {
+    /** Elemente, die im Logo nie vorkommen dürfen, gleich mit welchem Namensraum-Präfix. */
+    private const FORBIDDEN_ELEMENTS = ['script', 'foreignobject', 'iframe', 'object', 'embed', 'handler', 'listener', 'animate', 'set', 'animatetransform', 'animatemotion'];
+
     /** @return string Medientyp image/png oder image/svg+xml */
     public static function check(string $data, int $maxBytes): string
     {
@@ -42,7 +45,7 @@ final class LogoFile
     {
         $forbidden = '~<!ENTITY|<!DOCTYPE|<script|<foreignObject|<iframe|<object|<embed|\son[a-z]+\s*=|javascript:|(?:xlink:)?href\s*=\s*["\'](?!#|data:image/(?:png|jpeg);)~i';
         if (preg_match($forbidden, $svg) === 1) {
-            throw ApiException::invalid('Das SVG enthält Skripte, Verweise nach außen oder eingebettete Fremdinhalte. Exportiere das Logo als einfaches SVG ohne diese Teile oder nimm ein PNG.', ['logo' => 'SVG mit unerlaubtem Inhalt.']);
+            throw self::unsafe();
         }
         $previous = libxml_use_internal_errors(true);
         $document = new \DOMDocument();
@@ -52,5 +55,22 @@ final class LogoFile
         if (!$loaded || $document->documentElement?->localName !== 'svg') {
             throw ApiException::invalid('Die SVG-Datei lässt sich nicht lesen. Speichere das Logo neu als SVG oder nimm ein PNG.', ['logo' => 'SVG beschädigt.']);
         }
+        // Zweite Schicht auf dem gelesenen Dokument: unabhängig vom Namensraum-Präfix (<s:script ...>) (Issue 65).
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if (\in_array(strtolower((string) $element->localName), self::FORBIDDEN_ELEMENTS, true)) {
+                throw self::unsafe();
+            }
+            foreach ($element->attributes ?? [] as $attribute) {
+                $name = strtolower((string) $attribute->localName);
+                if (str_starts_with($name, 'on') || ($name === 'href' && preg_match('~^\s*(#|data:image/(?:png|jpeg);)~i', $attribute->value) !== 1)) {
+                    throw self::unsafe();
+                }
+            }
+        }
+    }
+
+    private static function unsafe(): ApiException
+    {
+        return ApiException::invalid('Das SVG enthält Skripte, Verweise nach außen oder eingebettete Fremdinhalte. Exportiere das Logo als einfaches SVG ohne diese Teile oder nimm ein PNG.', ['logo' => 'SVG mit unerlaubtem Inhalt.']);
     }
 }
