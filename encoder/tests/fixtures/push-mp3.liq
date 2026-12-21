@@ -6,6 +6,10 @@ settings.log.stdout := true
 settings.log.file := false
 settings.log.level := 3
 settings.harbor.bind_addrs := ["0.0.0.0"]
+# Blockgröße: So viel Ton verarbeitet Liquidsoap je Schritt. Größere Blöcke sparen Rechenzeit, weil jeder Baustein
+# seltener an die Reihe kommt (gemessen an der Klangkette: 25 % eines Kerns bei 20 ms, 19 % bei 40 ms, 17 % bei 80 ms),
+# und verzögern den Ton um die Blocklänge.
+settings.frame.duration := 0.04
 
 station_slug = "test"
 events_url = environment.get("CONTROL_EVENTS_URL")

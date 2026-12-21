@@ -41,6 +41,19 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertStringNotContainsString('INTERNAL_TOKEN', $script);
     }
 
+    /** Die Blockgröße bestimmt die Rechenzeit der Klangkette (gemessen: 25 % eines Kerns bei 20 ms, 19 % bei 40 ms). */
+    public function testFrameDurationComesFromSettings(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $script = $this->render($station);
+        self::assertStringContainsString("settings.frame.duration := 0.04\n", $script);
+
+        $this->service(SettingsRegistry::class)->set('encoder.frame_duration_ms', 80, null);
+        $script = $this->render($station);
+        self::assertStringContainsString("settings.frame.duration := 0.08\n", $script);
+        self::assertLessThan(strpos($script, 'live = '), strpos($script, 'settings.frame.duration'), 'Die Blockgröße steht vor der ersten Quelle.');
+    }
+
     public function testShoutcastProtocolEnablesIcy(): void
     {
         $script = $this->render($this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST));

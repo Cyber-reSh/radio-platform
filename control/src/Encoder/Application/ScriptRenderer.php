@@ -121,6 +121,7 @@ final readonly class ScriptRenderer
             'silence_after' => $this->settings->int('encoder.silence_after_seconds'),
             'fallback_reload' => $this->settings->int('encoder.fallback_reload_seconds'),
             'events_timeout' => $this->settings->int('encoder.events_timeout_seconds'),
+            'frame_duration_ms' => $this->settings->int('encoder.frame_duration_ms'),
             'outputs' => $outputs,
             'relays' => $relays,
             'passthrough' => $passthroughFormat,
