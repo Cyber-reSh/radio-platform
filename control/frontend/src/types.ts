@@ -14,6 +14,8 @@ export interface Meta {
   platform_name: string
   platform_host: string
   ingest_host: string
+  request_timeout_seconds?: number
+  upload_timeout_seconds?: number
 }
 
 export interface StationSummary {

@@ -3,8 +3,22 @@
  * Meldungen der API werden übernommen, alles andere (HTML-Fehlerseiten, Zeitüberschreitung, Netzwerkfehler) übersetzt.
  */
 
-/** Wartezeit, bis eine Anfrage als „antwortet nicht“ gilt. */
+/** Wartezeiten, bis eine Anfrage als „antwortet nicht“ gilt. Die Vorgaben gelten, bis /api/meta die Einstellungen der Plattform liefert. */
 export const DEFAULT_TIMEOUT_MS = 20_000
+export const DEFAULT_UPLOAD_TIMEOUT_MS = 300_000
+
+let requestTimeoutMs = DEFAULT_TIMEOUT_MS
+let uploadTimeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS
+
+/** Übernimmt die Wartezeiten aus den Einstellungen der Plattform (Sekunden). */
+export function setTimeouts(requestSeconds: number | undefined, uploadSeconds: number | undefined): void {
+  requestTimeoutMs = requestSeconds && requestSeconds > 0 ? requestSeconds * 1000 : DEFAULT_TIMEOUT_MS
+  uploadTimeoutMs = uploadSeconds && uploadSeconds > 0 ? uploadSeconds * 1000 : DEFAULT_UPLOAD_TIMEOUT_MS
+}
+
+export function uploadTimeout(): number {
+  return uploadTimeoutMs
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -56,7 +70,7 @@ export interface ApiOptions {
 
 export async function api<T>(method: string, path: string, body?: unknown, options: ApiOptions = {}): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? requestTimeoutMs)
   let response: Response
   try {
     const init: RequestInit = {

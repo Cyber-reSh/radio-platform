@@ -27,6 +27,8 @@ final readonly class MetaController
             'platform_name' => $this->settings->string('platform.name'),
             'platform_host' => $this->platform->platformHost,
             'ingest_host' => $this->platform->ingestHost,
+            'request_timeout_seconds' => $this->settings->int('ui.request_timeout_seconds'),
+            'upload_timeout_seconds' => $this->settings->int('ui.upload_timeout_seconds'),
         ]);
     }
 }
