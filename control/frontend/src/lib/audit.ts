@@ -1,0 +1,88 @@
+import type { AuditEntry } from '@/types'
+
+/** Lesbare Namen der Vorgänge; unbekannte erscheinen mit ihrem Kürzel. Ein Wächtertest hält die Liste vollständig. */
+export const ACTIONS: Record<string, string> = {
+  'setup.completed': 'Ersteinrichtung abgeschlossen',
+  'auth.login': 'Angemeldet',
+  'password.reset_requested': 'Link zum Zurücksetzen angefordert',
+  'password.reset': 'Passwort neu gesetzt',
+  'setting.changed': 'Einstellung geändert',
+  'setting.reset': 'Einstellung auf Vorgabe gesetzt',
+  'invitation.created': 'Eingeladen',
+  'invitation.accepted': 'Einladung angenommen',
+  'member.added': 'Ins Team aufgenommen',
+  'member.role_changed': 'Rolle geändert',
+  'member.removed': 'Aus dem Team entfernt',
+  'station.created': 'Sender angelegt',
+  'station.updated': 'Sender geändert',
+  'station.source_password_changed': 'Quell-Passwort erneuert',
+  'station.stream_updated': 'Stream geändert',
+  'station.fallback_uploaded': 'Ersatzprogramm hochgeladen',
+  'station.fallback_removed': 'Ersatzprogramm entfernt',
+  'station.relay_created': 'Senden an fremden Server eingerichtet',
+  'station.relay_updated': 'Senden an fremden Server geändert',
+  'station.relay_deleted': 'Senden an fremden Server entfernt',
+  'station.source_format_mismatch': 'Zuspielung kommt in anderem Format',
+  'station.source_format_matches': 'Zuspielung kommt wieder im eingetragenen Format',
+  'station.alert_test_sent': 'Test-Alarm verschickt',
+  'station.host_added': 'Eigene Domain hinzugefügt',
+  'station.host_checked': 'Eigene Domain geprüft',
+  'station.host_updated': 'Eigene Domain geändert',
+  'station.host_removed': 'Eigene Domain entfernt',
+  'station.alias_added': 'Adresse hinzugefügt',
+  'station.alias_removed': 'Adresse entfernt',
+  'station.branding_changed': 'Farbe der Mediadaten geändert',
+  'station.logo_changed': 'Logo geändert',
+  'station.logo_removed': 'Logo entfernt',
+  'station.migration_item_added': 'Umzugspunkt hinzugefügt',
+  'station.migration_item_updated': 'Umzugspunkt geändert',
+  'station.migration_item_removed': 'Umzugspunkt entfernt',
+  'player.created': 'Player angelegt',
+  'player.updated': 'Player geändert',
+  'player.deleted': 'Player gelöscht',
+  'programme.show_created': 'Sendung angelegt',
+  'programme.show_updated': 'Sendung geändert',
+  'programme.show_deleted': 'Sendung gelöscht',
+  'programme.exception_added': 'Ausnahme im Programm eingetragen',
+  'programme.exception_removed': 'Ausnahme im Programm entfernt',
+  'report.shared': 'Mediadaten freigegeben',
+  'report.share_revoked': 'Freigabe der Mediadaten zurückgenommen',
+  'stats.version_created': 'Korrektur der Mediadaten gespeichert',
+  'sound.applied': 'Klang auf Sendung übernommen',
+  'sound.enabled': 'Klangbearbeitung eingeschaltet',
+  'sound.disabled': 'Klangbearbeitung ausgeschaltet',
+  'sound.switch_planned': 'Umstellung des Klangs geplant',
+  'sound.switch_cancelled': 'Geplante Umstellung abgebrochen',
+  'sound.switch_expired': 'Geplante Umstellung verfallen',
+  'stream_template.created': 'Stream-Format angelegt',
+  'stream_template.updated': 'Stream-Format geändert',
+}
+
+export function actionLabel(action: string): string {
+  return ACTIONS[action] ?? action
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/** Einzelheiten eines Eintrags in Worten: Domain, Adresse, Name oder E-Mail statt Kennungen. */
+export function details(entry: AuditEntry): string {
+  const parts: string[] = []
+  const data = entry.data ?? {}
+  // Kennungen (UUIDs) sagen niemandem etwas; Kürzel von Sendern bleiben.
+  if (entry.subject_id && !UUID.test(entry.subject_id)) parts.push(entry.subject_id)
+  for (const key of ['host', 'alias', 'label', 'email', 'user', 'name', 'src', 'period']) {
+    const value = text(data[key])
+    if (value && !parts.includes(value)) parts.push(value)
+  }
+  const role = text(data.role)
+  if (role) parts.push(`Rolle ${role}`)
+  if (typeof data.recipients === 'number') parts.push(`${data.recipients} Empfänger`)
+  if ('old' in data || 'new' in data) parts.push(`${JSON.stringify(data.old)} → ${JSON.stringify(data.new)}`)
+  else if (Array.isArray(data.fields)) parts.push(`Felder: ${(data.fields as string[]).join(', ')}`)
+
+  return parts.join(' · ')
+}
