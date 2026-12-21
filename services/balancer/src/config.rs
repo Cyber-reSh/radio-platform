@@ -22,9 +22,13 @@ pub struct Config {
     pub ingest: crate::ingest::IngestSettings,
     /// Kopfzeilen für `Access-Control-Expose-Headers`, durch Komma getrennt.
     pub cors_expose: String,
+    /// Netze, deren `X-Forwarded-For` der Verteiler beim Durchleiten als Hörer-Adresse übernimmt (BALANCER_TRUSTED_PROXIES).
+    pub trusted_proxies: Vec<crate::proxy_protocol::Cidr>,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
+/// Vorgabe für vertraute Proxys: die privaten Netze, in denen Traefik und der Verteiler miteinander sprechen.
+pub const DEFAULT_TRUSTED_PROXIES: &str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
@@ -103,8 +107,14 @@ impl Config {
             ));
         }
 
+        let trusted_proxies = crate::proxy_protocol::Cidr::parse_list(
+            &get("BALANCER_TRUSTED_PROXIES").unwrap_or_else(|| DEFAULT_TRUSTED_PROXIES.into()),
+        )
+        .map_err(|problem| format!("BALANCER_TRUSTED_PROXIES: {problem}"))?;
+
         Ok(Self {
             cors_expose: cors_expose.trim().to_owned(),
+            trusted_proxies,
             ingest_listen,
             ingest: crate::ingest::IngestSettings {
                 encoder_host,
@@ -112,8 +122,7 @@ impl Config {
                 header_timeout: duration(&get, "INGEST_HEADER_TIMEOUT", "10s", 1, 60)?,
                 connect_timeout: duration(&get, "INGEST_CONNECT_TIMEOUT", "5s", 1, 60)?,
                 trusted_proxies: crate::proxy_protocol::Cidr::parse_list(
-                    &get("INGEST_TRUSTED_PROXIES")
-                        .unwrap_or_else(|| "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".into()),
+                    &get("INGEST_TRUSTED_PROXIES").unwrap_or_else(|| DEFAULT_TRUSTED_PROXIES.into()),
                 )
                 .map_err(|problem| format!("INGEST_TRUSTED_PROXIES: {problem}"))?,
                 guard: crate::ingest_guard::GuardSettings {
@@ -222,6 +231,40 @@ mod tests {
         assert_eq!(c.listen.len(), 2);
         assert_eq!(c.platform_host, "stream.radio.example");
         assert_eq!(c.refresh_interval, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn trusted_proxies_have_a_default_and_can_be_set() {
+        let c = Config::from_lookup(lookup(&[
+            ("PLATFORM_HOST", "s"),
+            ("CONTROL_URL", "http://c"),
+            ("CONTROL_TOKEN", "t"),
+        ]))
+        .unwrap();
+        assert_eq!(c.trusted_proxies.len(), 4);
+        assert!(c
+            .trusted_proxies
+            .iter()
+            .any(|net| net.contains("172.30.0.10".parse().unwrap())));
+
+        let c = Config::from_lookup(lookup(&[
+            ("PLATFORM_HOST", "s"),
+            ("CONTROL_URL", "http://c"),
+            ("CONTROL_TOKEN", "t"),
+            ("BALANCER_TRUSTED_PROXIES", "192.0.2.10/32"),
+        ]))
+        .unwrap();
+        assert_eq!(c.trusted_proxies.len(), 1);
+        assert!(!c.trusted_proxies[0].contains("172.30.0.10".parse().unwrap()));
+
+        let err = Config::from_lookup(lookup(&[
+            ("PLATFORM_HOST", "s"),
+            ("CONTROL_URL", "http://c"),
+            ("CONTROL_TOKEN", "t"),
+            ("BALANCER_TRUSTED_PROXIES", "traefik"),
+        ]))
+        .unwrap_err();
+        assert!(err.starts_with("BALANCER_TRUSTED_PROXIES: "), "{err}");
     }
 
     #[test]
