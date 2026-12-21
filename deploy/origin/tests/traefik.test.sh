@@ -16,7 +16,7 @@ RUN="traefiktest-$$"
 FAILURES=0
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
 cleanup() {
-  docker rm -f "$RUN-traefik" "$RUN-backend" > /dev/null 2>&1
+  docker rm -f "$RUN-traefik" "$RUN-traefik-bare" "$RUN-backend" > /dev/null 2>&1
   docker volume rm "$RUN-logs" > /dev/null 2>&1
   docker network rm "$RUN" > /dev/null 2>&1
 }
@@ -182,6 +182,25 @@ report $? "stream auf der hörer-adresse steht im protokoll" "$log"
 report $? "oberfläche steht nicht im protokoll" "$log"
 ! printf '%s\n' "$log" | grep -q '"request_Host"\|"request_Accept'
 report $? "übrige kopfzeilen fehlen" "$log"
+
+# Ein Traefik ohne ORIGIN_BLOCKED_PATH_REGEX (etwa der laufende Container, während beim Aktualisieren schon die neue
+# dynamic.yml im Ordner liegt) reicht die Origin-Adresse weiter durch: Die Regel hängt die Sperre nur mit Wert an.
+docker run -d --name "$RUN-traefik-bare" --network "$RUN" \
+  -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
+  -e TRAEFIK_HSTS_SECONDS=100 -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_GATEWAY_PORT=9000 \
+  --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
+$(cat "$ORIGIN/traefik/dynamic.yml")
+YML
+exec traefik --entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --providers.file.filename=/etc/traefik/dynamic.yml" > /dev/null
+bare() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --header "Host: origin.radio.test" "http://$RUN-traefik-bare$1" 2>&1; }
+until=$((SECONDS + 30))
+until bare /visador/mp3 | grep -q port= || [ "$SECONDS" -ge "$until" ]; do sleep 1; done
+out="$(bare /visador/mp3)"
+[ "$out" = "port=8000 path=/visador/mp3" ]
+report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX reicht streams weiter durch" "$out"
+out="$(bare /admin/stats)"
+! printf '%s' "$out" | grep -q 'port='
+report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX sperrt /admin weiter" "$out"
 
 # USR1: Traefik ist PID 1 und schreibt danach in eine neue Datei.
 docker exec "$RUN-traefik" sh -c 'mv /logs/access.log /logs/access.log.old && kill -USR1 1'
