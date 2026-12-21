@@ -32,7 +32,7 @@ final class InvitationTest extends ApiTestCase
         $mail = self::getMailerMessage();
         self::assertInstanceOf(Email::class, $mail);
         self::assertStringContainsString('ins Team von Visador Radio', (string) $mail->getTextBody());
-        self::assertMatchesRegularExpression('~https://app\.radio\.localhost/invite/[a-f0-9]{64}~', (string) $mail->getTextBody());
+        self::assertMatchesRegularExpression('~https://app\.radio\.localhost/invite#[a-f0-9]{64}~', (string) $mail->getTextBody());
     }
 
     public function testAcceptCreatesAccountWithMembership(): void
@@ -40,17 +40,17 @@ final class InvitationTest extends ApiTestCase
         $this->login($this->createUser());
         $this->createStation();
         $this->json('POST', '/api/invitations', ['email' => 'neu@example.org', 'role' => 'station_team', 'station' => 'visador']);
-        $token = $this->mailToken('/invite/');
+        $token = $this->mailToken('/invite#');
         $this->client->request('POST', '/api/logout');
 
-        $info = $this->json('GET', '/api/invitations/'.$token);
+        $info = $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $token]);
         self::assertSame('Visador Radio', $info['station']);
         self::assertSame('Sender-Team', $info['role_label']);
-        $me = $this->json('POST', '/api/invitations/'.$token.'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
+        $me = $this->json('POST', '/api/invitation/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort'], ['X-Link-Token' => $token]);
         $this->assertStatus(201);
         self::assertSame([['station' => 'visador', 'station_name' => 'Visador Radio', 'role' => 'station_team']], $me['memberships']);
 
-        $this->json('POST', '/api/invitations/'.$token.'/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort']);
+        $this->json('POST', '/api/invitation/accept', ['name' => 'Neu', 'password' => 'ein langes Passwort'], ['X-Link-Token' => $token]);
         $this->assertStatus(404);
     }
 
@@ -81,12 +81,33 @@ final class InvitationTest extends ApiTestCase
         $invitation = $this->em()->getRepository(Invitation::class)->findOneBy(['email' => 'neu@example.org']);
         self::assertNotNull($invitation);
         self::assertEquals($clock->now()->modify('+1 hour'), $invitation->expiresAt());
-        $token = $this->mailToken('/invite/');
+        $token = $this->mailToken('/invite#');
 
         $clock->modify('+61 minutes');
         $this->client->request('POST', '/api/logout');
-        $this->json('GET', '/api/invitations/'.$token);
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $token]);
         $this->assertStatus(404);
+    }
+
+    /** Das Token steht im Fragment des Links und geht als Kopfzeile an die API, damit es in keinem Zugriffsprotokoll landet (Issue 71). */
+    public function testTokenTravelsInAHeaderAndOldLinksKeepWorking(): void
+    {
+        $this->login($this->createUser());
+        $this->json('POST', '/api/invitations', ['email' => 'neu@example.org', 'role' => 'operator']);
+        $this->assertStatus(201);
+        $token = $this->mailToken('/invite#');
+        $this->client->request('POST', '/api/logout');
+
+        $missing = $this->json('GET', '/api/invitation');
+        $this->assertStatus(404);
+        self::assertStringContainsString('unvollständig', $missing['error']['message']);
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => 'kein-token']);
+        $this->assertStatus(404);
+
+        // Links aus älteren Mails tragen das Token im Pfad; die Oberfläche ruft dafür weiter die alte Adresse auf.
+        $old = $this->json('GET', '/api/invitations/'.$token);
+        $this->assertStatus(200);
+        self::assertSame('neu@example.org', $old['email']);
     }
 
     public function testExistingUserIsAddedDirectly(): void

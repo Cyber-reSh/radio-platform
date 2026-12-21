@@ -59,7 +59,7 @@ final readonly class PasswordResetController
             $this->audit->record(null, 'password.reset_requested', 'user', $user->id()->toRfc4122());
             $this->em->flush();
             $this->mailer->send($email, 'Passwort zurücksetzen', 'password_reset', [
-                'name' => $user->name(), 'url' => sprintf('https://%s/password/reset/%s', $this->platform->appHost, $token), 'minutes' => $minutes,
+                'name' => $user->name(), 'url' => sprintf('https://%s/password/reset#%s', $this->platform->appHost, $token), 'minutes' => $minutes,
             ]);
         }
 

@@ -36,16 +36,16 @@ final class PasswordResetTest extends ApiTestCase
     {
         $this->createUser();
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $first = $this->mailToken('/password/reset/');
+        $first = $this->mailToken('/password/reset#');
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $second = $this->mailToken('/password/reset/');
+        $second = $this->mailToken('/password/reset#');
         self::assertNotSame($first, $second);
 
         $this->json('POST', '/api/password/reset', ['token' => $first, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(404);
 
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $third = $this->mailToken('/password/reset/');
+        $third = $this->mailToken('/password/reset#');
         // Der zweite Link war noch offen, ist aber mit der dritten Anfrage verfallen.
         $this->json('POST', '/api/password/reset', ['token' => $second, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(404);
@@ -58,9 +58,9 @@ final class PasswordResetTest extends ApiTestCase
         $this->createUser();
         $this->createUser('zweite@example.org');
         $this->json('POST', '/api/password/forgot', ['email' => 'zweite@example.org']);
-        $otherToken = $this->mailToken('/password/reset/');
+        $otherToken = $this->mailToken('/password/reset#');
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $token = $this->mailToken('/password/reset/');
+        $token = $this->mailToken('/password/reset#');
         $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(200);
         $this->json('POST', '/api/password/reset', ['token' => $otherToken, 'password' => 'ein anderes langes Passwort']);
@@ -74,7 +74,7 @@ final class PasswordResetTest extends ApiTestCase
         $this->service(SettingsRegistry::class)->set('auth.password_reset_ttl_minutes', 10, null);
         $this->createUser();
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $token = $this->mailToken('/password/reset/');
+        $token = $this->mailToken('/password/reset#');
         self::assertStringContainsString('gilt 10 Minuten', $this->mailText());
 
         $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'ein neues langes Passwort']);
@@ -85,7 +85,7 @@ final class PasswordResetTest extends ApiTestCase
         $this->assertStatus(200);
 
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $token2 = $this->mailToken('/password/reset/', 0);
+        $token2 = $this->mailToken('/password/reset#', 0);
         $clock->modify('+11 minutes');
         $body = $this->json('POST', '/api/password/reset', ['token' => $token2, 'password' => 'noch ein anderes Passwort']);
         $this->assertStatus(404);

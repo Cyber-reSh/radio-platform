@@ -35,30 +35,36 @@ final class SharedReportTest extends ApiTestCase
         $this->assertStatus(201);
         self::assertIsArray($share);
         self::assertSame('2026-12-13T12:00:00+01:00', $share['expires_at']);
-        self::assertMatchesRegularExpression('~/shared/[a-f0-9]{64}$~', $share['url']);
+        self::assertMatchesRegularExpression('~/shared#[a-f0-9]{64}$~', $share['url']);
         $token = substr($share['url'], -64);
 
         // Der Link gilt ohne Anmeldung, auch für das PDF.
         $this->client->getCookieJar()->clear();
-        $report = $this->json('GET', '/api/shared/'.$token);
+        $report = $this->json('GET', '/api/shared', null, ['X-Link-Token' => $token]);
         $this->assertStatus(200);
+        self::assertSame('/api/shared/report.pdf', $report['pdf_url'], 'Die Adressen der Antwort tragen kein Token (Issue 71).');
         self::assertIsArray($report);
         self::assertSame('Visador Radio', $report['station']['name']);
         self::assertSame('noindex', $this->client->getResponse()->headers->get('X-Robots-Tag'));
+        $this->client->request('GET', '/api/shared/report.pdf', [], [], ['HTTP_X_LINK_TOKEN' => $token]);
+        $this->assertStatus(200);
+        // Links aus der Zeit davor tragen das Token im Pfad und gelten weiter.
         $this->client->request('GET', '/api/shared/'.$token.'/report.pdf');
         $this->assertStatus(200);
+        $this->json('GET', '/api/shared');
+        $this->assertStatus(404);
         // Andere Bereiche bleiben geschützt.
         $this->json('GET', '/api/stations/visador/reports/2026-11');
         $this->assertStatus(401);
 
         $this->at('2026-12-13 12:00:00');
-        $expired = $this->json('GET', '/api/shared/'.$token);
+        $expired = $this->json('GET', '/api/shared', null, ['X-Link-Token' => $token]);
         $this->assertStatus(404);
         self::assertSame('Diese Freigabe ist abgelaufen. Frag beim Sender nach einem neuen Link.', $expired['error']['message']);
-        $this->client->request('GET', '/api/shared/'.$token.'/report.pdf');
+        $this->client->request('GET', '/api/shared/report.pdf', [], [], ['HTTP_X_LINK_TOKEN' => $token]);
         $this->assertStatus(404);
 
-        $wrong = $this->json('GET', '/api/shared/'.str_repeat('a', 64));
+        $wrong = $this->json('GET', '/api/shared', null, ['X-Link-Token' => str_repeat('a', 64)]);
         $this->assertStatus(404);
         self::assertStringContainsString('vollständig kopiert', $wrong['error']['message']);
     }
@@ -83,7 +89,7 @@ final class SharedReportTest extends ApiTestCase
 
         $this->json('DELETE', '/api/stations/visador/shares/'.$share['id']);
         $this->assertStatus(204);
-        $revoked = $this->json('GET', '/api/shared/'.substr($share['url'], -64));
+        $revoked = $this->json('GET', '/api/shared', null, ['X-Link-Token' => substr($share['url'], -64)]);
         $this->assertStatus(404);
         self::assertStringContainsString('zurückgezogen', $revoked['error']['message']);
     }

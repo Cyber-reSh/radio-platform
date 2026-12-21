@@ -68,7 +68,7 @@ final class LoginThrottleTest extends ApiTestCase
             $this->signIn('betrieb@example.org', 'falsch', '203.0.113.'.$i);
         }
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
-        $token = $this->mailToken('/password/reset/');
+        $token = $this->mailToken('/password/reset#');
         $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(200);
         $this->signIn('betrieb@example.org', 'ein neues langes Passwort', '203.0.113.99');
