@@ -26,7 +26,7 @@ class Show
 
     /** @var Collection<int, ShowSlot> */
     #[ORM\OneToMany(targetEntity: ShowSlot::class, mappedBy: 'show', cascade: ['persist', 'remove'], orphanRemoval: true)]
-    #[ORM\OrderBy(['weekday' => 'ASC', 'startsAt' => 'ASC'])]
+    #[ORM\OrderBy(['weekday' => \SortDirection::Ascending, 'startsAt' => \SortDirection::Ascending])]
     private Collection $slots;
 
     /** @var Collection<int, ShowException> */

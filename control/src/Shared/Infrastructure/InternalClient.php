@@ -20,6 +20,8 @@ final readonly class InternalClient implements UserInterface
         return ['ROLE_INTERNAL', 'ROLE_'.strtoupper($this->name)];
     }
 
+    /** Seit Symfony 7.3 veraltet: Zugangsdaten werden in __serialize() entfernt, nicht hier. */
+    #[\Deprecated('Seit Symfony 7.3 gibt es nichts mehr zu löschen.')]
     public function eraseCredentials(): void
     {
     }
