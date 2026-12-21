@@ -885,6 +885,12 @@ fallback_encoded = ffmpeg.encode.audio(
   make_fallback("-durchleitung")
 )
 passthrough = switch(id="durchleitung", track_sensitive=false, [({program.is_ready()}, live), ({true}, fallback_encoded)])
+# Der Encoder des Ersatzes läuft bei jedem Takt des Senders mit (Takt „audio.producer“, passiv), auch während die
+# Durchleitung die Quelle spielt. Holt dann niemand seine Daten ab, sammelt Liquidsoap 2.4.7 sie im Speicher: gemessen
+# etwa 2 MB und 0,75 Prozentpunkte eines Kerns je Minute, nach zwei Stunden 570 MB und 92 % eines Kerns, danach bricht
+# die Quelle ab. Dieser Abnehmer holt den Ersatz in genau dieser Zeit ab und verwirft ihn. Fällt die Quelle aus,
+# übernimmt die Durchleitung den Ersatz, und der Abnehmer ruht.
+output.dummy(id="ersatz_ablauf", fallible=true, switch(id="ersatz_ablauf_an", track_sensitive=false, [({program.is_ready()}, fallback_encoded)]))
 
 # Stream /test/aac-low: HE-AAC v2 48 kbps.
 output.icecast(
