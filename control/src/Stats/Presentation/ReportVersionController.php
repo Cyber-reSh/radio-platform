@@ -68,7 +68,7 @@ final readonly class ReportVersionController
         $this->access->requireOperator();
         $station = $this->access->view($slug);
         $input = JsonInput::of($request);
-        $reason = $input->requiredString('reason', 'Grund', 500, 5);
+        $reason = $input->requiredString('reason', 'Grund', 500, 5, true);
         $recount = $input->bool('recount', 'Nach aktuellen Regeln neu zählen');
         $version = $this->closer->newVersion($station, $period, $user->getUserIdentifier(), $reason, $recount);
         $this->audit->record($user, 'stats.version_created', 'station', $station->slug(), [

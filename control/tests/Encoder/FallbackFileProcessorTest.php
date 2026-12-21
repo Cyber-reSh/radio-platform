@@ -87,6 +87,29 @@ final class FallbackFileProcessorTest extends ApiTestCase
         self::assertSame('fallback_unreadable', $body['error']['code']);
     }
 
+    public function testPlaylistFormatsAreRefusedAndTheFormatListIsASetting(): void
+    {
+        $this->requireFfmpeg();
+        $this->login($this->createUser());
+        $this->createStation('visador');
+        $mp3 = $this->work.'/jingle.mp3';
+        $this->ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:a', 'libmp3lame', '-b:a', '128k', $mp3]);
+        // Eine ffconcat-Datei verweist auf eine echte Audiodatei im selben Ordner und würde sie sonst einlesen (Issue 66).
+        file_put_contents($this->work.'/liste.mp3', "ffconcat version 1.0\nfile 'jingle.mp3'\n");
+
+        $body = $this->upload(new UploadedFile($this->work.'/liste.mp3', 'liste.mp3', 'audio/mpeg', null, true));
+        $this->assertStatus(422);
+        self::assertSame('fallback_unreadable', $body['error']['code']);
+
+        // Andere Liste: mp3 ist nicht mehr erlaubt, die echte Datei wird abgelehnt.
+        $this->service(SettingsRegistry::class)->set('encoder.fallback_formats', ['wav'], null);
+        $this->upload(new UploadedFile($mp3, 'jingle.mp3', 'audio/mpeg', null, true));
+        $this->assertStatus(422);
+        $this->service(SettingsRegistry::class)->set('encoder.fallback_formats', ['mp3'], null);
+        $this->upload(new UploadedFile($mp3, 'jingle.mp3', 'audio/mpeg', null, true));
+        $this->assertStatus(200);
+    }
+
     public function testStationTeamCannotUpload(): void
     {
         $station = $this->createStation('visador');

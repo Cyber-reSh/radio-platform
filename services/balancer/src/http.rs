@@ -209,11 +209,15 @@ fn playlist(
     } else {
         format!("https://{}{}", table.platform_host, entry.mount)
     };
-    let title = if entry.name.is_empty() {
+    // Steuerzeichen im Namen dürfen keine zusätzlichen Zeilen in die Liste schreiben.
+    let title: String = if entry.name.is_empty() {
         entry.station.clone()
     } else {
         entry.name.clone()
-    };
+    }
+    .chars()
+    .map(|c| if c.is_control() { ' ' } else { c })
+    .collect();
     let (content_type, body) = match format {
         PlaylistFormat::M3u => ("audio/x-mpegurl; charset=utf-8", format!("#EXTM3U\n#EXTINF:-1,{title}\n{url}\n")),
         PlaylistFormat::Pls => ("audio/x-scpls; charset=utf-8", format!("[playlist]\nNumberOfEntries=1\nFile1={url}\nTitle1={title}\nLength1=-1\nVersion=2\n")),
