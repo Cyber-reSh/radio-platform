@@ -79,3 +79,26 @@ describe('api', () => {
     expect(errorMessage(new TypeError('x is undefined'))).toContain('Lade die Seite neu')
   })
 })
+
+describe('Wartezeiten aus den Einstellungen', () => {
+  it('nutzt die Zeiten der Plattform und fällt ohne Angabe auf die Vorgaben zurück', async () => {
+    const { setTimeouts, uploadTimeout, DEFAULT_UPLOAD_TIMEOUT_MS } = await import('../src/api')
+    setTimeouts(45, 900)
+    expect(uploadTimeout()).toBe(900_000)
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })))
+    const pending = api('GET', '/api/me').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(44_000)
+    let settled = false
+    void pending.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(((await pending) as ApiError).code).toBe('timeout')
+    vi.useRealTimers()
+    setTimeouts(undefined, undefined)
+    expect(uploadTimeout()).toBe(DEFAULT_UPLOAD_TIMEOUT_MS)
+  })
+})

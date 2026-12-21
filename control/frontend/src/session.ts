@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { api, ApiError } from './api'
+import { api, ApiError, setTimeouts } from './api'
 import type { Me, Meta } from './types'
 
 export const session = reactive<{ user: Me | null; meta: Meta | null; loaded: boolean }>({ user: null, meta: null, loaded: false })
@@ -14,6 +14,7 @@ export async function loadSession(force = false): Promise<void> {
     }),
   ])
   session.meta = meta
+  setTimeouts(meta?.request_timeout_seconds, meta?.upload_timeout_seconds)
   session.user = user
   session.loaded = true
 }

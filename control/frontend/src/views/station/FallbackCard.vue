@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { FileAudio, Trash2, Upload } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
-import { api } from '@/api'
+import { api, uploadTimeout } from '@/api'
 import { formatDateTime } from '@/format'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
@@ -23,7 +23,7 @@ async function upload(): Promise<void> {
   const data = new FormData()
   data.append('file', file)
   activity.value = 'upload'
-  const result = await run(() => api<{ message: string }>('POST', `/api/stations/${props.station.slug}/fallback`, data, { timeoutMs: 300_000 }))
+  const result = await run(() => api<{ message: string }>('POST', `/api/stations/${props.station.slug}/fallback`, data, { timeoutMs: uploadTimeout() }))
   activity.value = null
   if (input.value) input.value.value = ''
   if (!result) return

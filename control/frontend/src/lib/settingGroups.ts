@@ -3,6 +3,7 @@ export const SETTING_GROUPS: Record<string, string> = {
   platform: 'Plattform',
   auth: 'Anmeldung und Konten',
   security: 'Sicherheit',
+  ui: 'Weboberfläche',
   setup: 'Ersteinrichtung',
   encoder: 'Encoder und Zuspielung',
   live: 'Live-Daten',

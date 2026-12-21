@@ -16,6 +16,10 @@ final class Definitions
         $list = [
             new SettingDefinition('platform.name', 'Name der Plattform', SettingDefinition::TYPE_STRING, 'Radio-Plattform',
                 'So heißt die Plattform in der Oberfläche, in Mails und im Titel des Browserfensters.', max: 60),
+            new SettingDefinition('ui.request_timeout_seconds', 'Wartezeit der Oberfläche auf die Plattform', SettingDefinition::TYPE_INT, 20,
+                'So lange wartet die Weboberfläche auf eine Antwort, bevor sie meldet, dass die Plattform nicht antwortet. Gilt für alle Abrufe außer dem Hochladen von Dateien.', 5, 300, 'Sekunden'),
+            new SettingDefinition('ui.upload_timeout_seconds', 'Wartezeit der Oberfläche beim Hochladen', SettingDefinition::TYPE_INT, 300,
+                'So lange wartet die Weboberfläche beim Hochladen einer Datei (etwa des Ersatzprogramms). Bei großen Dateien und langsamen Leitungen höher einstellen.', 30, 3600, 'Sekunden'),
             new SettingDefinition('auth.password_min_length', 'Mindestlänge für Passwörter', SettingDefinition::TYPE_INT, 12,
                 'So viele Zeichen muss ein Passwort mindestens haben.', 8, 128, 'Zeichen'),
             new SettingDefinition('security.blocked_networks', 'Gesperrte Netze für Ziele', SettingDefinition::TYPE_LIST,
