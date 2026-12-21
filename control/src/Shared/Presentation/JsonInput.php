@@ -51,7 +51,8 @@ final readonly class JsonInput
         return $this->data[$key] ?? null;
     }
 
-    public function string(string $key, string $label, bool $required = true, int $max = 255, int $min = 0): ?string
+    /** Einzeilige Felder lehnen Steuerzeichen ab (Zeilenumbrüche würden etwa Wiedergabelisten und Mailbetreffe verfälschen); `$multiline` erlaubt Zeilenumbrüche und Tabulator. */
+    public function string(string $key, string $label, bool $required = true, int $max = 255, int $min = 0, bool $multiline = false): ?string
     {
         $value = $this->data[$key] ?? null;
         if ($value === null || (\is_string($value) && trim($value) === '')) {
@@ -65,6 +66,13 @@ final readonly class JsonInput
             throw ApiException::invalid(sprintf('„%s“ muss ein Text sein.', $label), [$key => sprintf('„%s“ muss ein Text sein.', $label)]);
         }
         $value = trim((string) $value);
+        $forbidden = $multiline ? '/[^\P{Cc}\n\r\t]/u' : '/\p{Cc}/u';
+        if (preg_match($forbidden, $value) === 1) {
+            $message = $multiline
+                ? sprintf('„%s“ enthält Steuerzeichen. Entferne sie oder tippe den Text neu, Zeilenumbrüche sind erlaubt.', $label)
+                : sprintf('„%s“ muss in einer Zeile stehen und darf keine Steuerzeichen enthalten. Entferne Zeilenumbrüche und Sonderzeichen.', $label);
+            throw ApiException::invalid($message, [$key => $message]);
+        }
         if (mb_strlen($value) > $max) {
             $message = sprintf('„%s“ darf höchstens %d Zeichen haben.', $label, $max);
             throw ApiException::invalid($message, [$key => $message]);
@@ -77,9 +85,9 @@ final readonly class JsonInput
         return $value;
     }
 
-    public function requiredString(string $key, string $label, int $max = 255, int $min = 0): string
+    public function requiredString(string $key, string $label, int $max = 255, int $min = 0, bool $multiline = false): string
     {
-        return (string) $this->string($key, $label, true, $max, $min);
+        return (string) $this->string($key, $label, true, $max, $min, $multiline);
     }
 
     public function email(string $key, string $label = 'E-Mail'): string
