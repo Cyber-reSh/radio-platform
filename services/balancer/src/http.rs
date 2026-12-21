@@ -1,5 +1,6 @@
 //! HTTP-Seite des Verteilers: Weiterleitung oder Durchleitung zum Stream, Wiedergabelisten, Statusseiten.
 
+use crate::proxy_protocol::Cidr;
 use crate::refresh::{current, SharedTable};
 use crate::routing::{
     normalize, resolve_request, Mode, PlaylistFormat, RoutingTable, StreamEntry, Target,
@@ -12,7 +13,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use control_client::Url;
 use serde_json::json;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 use tracing::warn;
 
@@ -41,6 +43,39 @@ pub struct AppState {
     pub proxy_origin: Option<String>,
     /// Kopfzeilen, die Player auf fremden Seiten lesen dürfen (CORS_EXPOSE_HEADERS).
     pub cors_expose: String,
+    /// Proxys, deren `X-Forwarded-For` beim Durchleiten als Hörer-Adresse gilt (BALANCER_TRUSTED_PROXIES).
+    pub trusted_proxies: Arc<Vec<Cidr>>,
+}
+
+/// Adresse des Hörers für durchgeleitete Streams. Kommt die Anfrage von einem vertrauten Proxy, gilt aus dessen
+/// `X-Forwarded-For` der letzte Eintrag, der selbst kein vertrauter Proxy ist; nennt die Kette nur vertraute Proxys,
+/// gilt ihr erster Eintrag. Von jeder anderen Gegenstelle gilt deren eigene Adresse, damit niemand eine Adresse
+/// vortäuschen kann. Unlesbare Einträge beenden die Suche: Dann gilt die Gegenstelle.
+pub fn listener_ip(peer: Option<IpAddr>, headers: &HeaderMap, trusted: &[Cidr]) -> Option<IpAddr> {
+    let peer = peer?;
+    let is_trusted = |ip: IpAddr| trusted.iter().any(|net| net.contains(ip));
+    if !is_trusted(peer) {
+        return Some(peer);
+    }
+    let mut chain = Vec::new();
+    for value in headers.get_all("x-forwarded-for") {
+        let Ok(text) = value.to_str() else {
+            return Some(peer);
+        };
+        for entry in text.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            let Ok(ip) = entry.parse::<IpAddr>() else {
+                return Some(peer);
+            };
+            chain.push(ip);
+        }
+    }
+    chain
+        .iter()
+        .rev()
+        .copied()
+        .find(|ip| !is_trusted(*ip))
+        .or_else(|| chain.first().copied())
+        .or(Some(peer))
 }
 
 pub fn upstream_client(connect_timeout: Duration) -> reqwest::Client {
@@ -100,10 +135,12 @@ async fn respond(state: &AppState, request: Request) -> Response {
         .query()
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
-    let client_ip = request
+    let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string());
+        .map(|c| c.0.ip());
+    let client_ip =
+        listener_ip(peer, request.headers(), &state.trusted_proxies).map(|ip| ip.to_string());
 
     let raw_query = request.uri().query().unwrap_or("");
     match resolve_request(&table, &host, state.port, request.uri().path(), raw_query) {

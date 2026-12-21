@@ -3,7 +3,8 @@ use axum::http::header;
 use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
-use balancer::http::{router, upstream_client, AppState, NOT_FOUND};
+use balancer::http::{listener_ip, router, upstream_client, AppState, NOT_FOUND};
+use balancer::proxy_protocol::Cidr;
 use balancer::refresh::{current, Refresher, SharedTable, TableSource};
 use balancer::routing::{Mode, RoutingTable, StreamEntry};
 use control_client::{CachedFile, ControlError, Url};
@@ -55,8 +56,120 @@ async fn balancer(table: Option<RoutingTable>) -> (SocketAddr, SharedTable) {
         control_url: Url::parse("http://127.0.0.1:9").unwrap(),
         proxy_origin: None,
         cors_expose: "icy-name, icy-genre, icy-br".into(),
+        trusted_proxies: trusted("127.0.0.0/8"),
     };
     (serve(router(state)).await, shared)
+}
+
+fn trusted(list: &str) -> Arc<Vec<Cidr>> {
+    Arc::new(Cidr::parse_list(list).unwrap())
+}
+
+/// Origin, der die empfangene Kopfzeile X-Forwarded-For als Text zurückgibt.
+async fn echo_origin() -> SocketAddr {
+    serve(Router::new().route(
+        "/visador/mp3",
+        get(|headers: axum::http::HeaderMap| async move {
+            headers
+                .get("x-forwarded-for")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default()
+        }),
+    ))
+    .await
+}
+
+async fn forwarded_for(trusted_list: &str, header_value: Option<&str>) -> String {
+    let origin_addr = echo_origin().await;
+    let shared: SharedTable = Arc::new(RwLock::new(Some(Arc::new(table(
+        &format!("http://{origin_addr}"),
+        Mode::Proxy,
+    )))));
+    let addr = serve(router(AppState {
+        port: 443,
+        table: shared,
+        client: upstream_client(Duration::from_secs(2)),
+        control_url: Url::parse("http://127.0.0.1:9").unwrap(),
+        proxy_origin: None,
+        cors_expose: "icy-name".into(),
+        trusted_proxies: trusted(trusted_list),
+    }))
+    .await;
+    let mut request = client()
+        .get(format!("http://{addr}/visador/mp3"))
+        .header("host", "stream.radio.example");
+    if let Some(value) = header_value {
+        request = request.header("x-forwarded-for", value);
+    }
+    request.send().await.unwrap().text().await.unwrap()
+}
+
+/// Durchgeleitete Streams tragen die Adresse des Hörers zu Icecast, wenn die Anfrage über einen vertrauten Proxy kam
+/// (Issue 18). Sonst zeigte die Statistik für alle Hörer die Adresse von Traefik.
+#[tokio::test]
+async fn proxy_mode_forwards_the_listener_address_from_a_trusted_proxy() {
+    assert_eq!(
+        forwarded_for("127.0.0.0/8", Some("203.0.113.7")).await,
+        "203.0.113.7"
+    );
+    assert_eq!(
+        forwarded_for(
+            "127.0.0.0/8,172.16.0.0/12",
+            Some("198.51.100.9, 203.0.113.7, 172.30.0.10")
+        )
+        .await,
+        "203.0.113.7",
+        "Vertraute Proxys am Ende der Kette zählen nicht als Hörer."
+    );
+    assert_eq!(forwarded_for("127.0.0.0/8", None).await, "127.0.0.1");
+}
+
+#[tokio::test]
+async fn proxy_mode_ignores_forwarded_addresses_from_other_peers() {
+    assert_eq!(
+        forwarded_for("10.0.0.0/8", Some("203.0.113.7")).await,
+        "127.0.0.1"
+    );
+    assert_eq!(forwarded_for("", Some("203.0.113.7")).await, "127.0.0.1");
+}
+
+#[test]
+fn listener_address_rules() {
+    let nets = Cidr::parse_list("127.0.0.0/8,172.16.0.0/12").unwrap();
+    let peer = Some("127.0.0.1".parse().unwrap());
+    let ip = |value: &str| -> std::net::IpAddr { value.parse().unwrap() };
+    let with = |value: &str| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-forwarded-for", value.parse().unwrap());
+        headers
+    };
+    assert_eq!(
+        listener_ip(peer, &with("203.0.113.7"), &nets),
+        Some(ip("203.0.113.7"))
+    );
+    assert_eq!(
+        listener_ip(peer, &with("2001:db8::7, 172.30.0.10"), &nets),
+        Some(ip("2001:db8::7"))
+    );
+    assert_eq!(
+        listener_ip(peer, &with("172.30.0.11, 172.30.0.10"), &nets),
+        Some(ip("172.30.0.11")),
+        "Nur vertraute Einträge: der erste gilt."
+    );
+    assert_eq!(
+        listener_ip(peer, &with("kein-wert"), &nets),
+        Some(ip("127.0.0.1")),
+        "Unlesbare Einträge gelten nicht."
+    );
+    assert_eq!(
+        listener_ip(peer, &axum::http::HeaderMap::new(), &nets),
+        Some(ip("127.0.0.1"))
+    );
+    assert_eq!(
+        listener_ip(Some(ip("198.51.100.1")), &with("203.0.113.7"), &nets),
+        Some(ip("198.51.100.1"))
+    );
+    assert_eq!(listener_ip(None, &with("203.0.113.7"), &nets), None);
 }
 
 fn client() -> reqwest::Client {
@@ -232,6 +345,7 @@ async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
         control_url: Url::parse(&format!("http://{control_addr}")).unwrap(),
         proxy_origin: None,
         cors_expose: "icy-name".into(),
+        trusted_proxies: trusted("127.0.0.0/8"),
     }))
     .await;
     let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;
