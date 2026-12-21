@@ -48,6 +48,8 @@ router.beforeEach(async (to, from) => {
   // Die Seite setzt ihren Pfad selbst; ein Wechsel innerhalb derselben Seite (etwa der Reiter eines Senders) behält ihn.
   if (to.matched.at(-1) !== from.matched.at(-1)) pageCrumbs.value = null
   await loadSession()
+  // Ohne Antwort der Plattform gibt es keinen Stand der Anmeldung: App.vue zeigt die Meldung statt einer weißen Seite.
+  if (session.error) return to.meta.public ? true : false
   if (to.meta.public) return true
   if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }
   if (to.meta.operator && !session.user.is_operator) return { path: '/' }
@@ -57,7 +59,23 @@ router.beforeEach(async (to, from) => {
   return true
 })
 
+// Fehlt nach einem Ausrollen ein Teil der Oberfläche (alter Dateiname), lädt die Seite einmal neu und holt den neuen Stand.
+router.onError((error, to) => {
+  const message = error instanceof Error ? error.message : String(error)
+  const missingChunk = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(message)
+  const marker = 'radio-chunk-reload'
+  if (missingChunk && sessionStorage.getItem(marker) !== to.fullPath) {
+    sessionStorage.setItem(marker, to.fullPath)
+    window.location.assign(to.fullPath)
+    return
+  }
+  session.error = missingChunk
+    ? 'Ein Teil der Oberfläche ließ sich nicht laden, vermutlich weil die Plattform gerade aktualisiert wurde. Lade die Seite neu.'
+    : 'Die Seite ließ sich nicht öffnen. Lade sie neu; bleibt der Fehler, melde dich beim Betreiber.'
+})
+
 router.afterEach((to) => {
+  sessionStorage.removeItem('radio-chunk-reload')
   const name = session.meta?.platform_name ?? 'Radio-Plattform'
   document.title = to.meta.title ? `${to.meta.title} – ${name}` : name
 })
