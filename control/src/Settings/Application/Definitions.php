@@ -62,6 +62,8 @@ final class Definitions
                 'In diesem Abstand sieht der Encoder nach einem neuen Ersatzprogramm. Der Stream läuft dabei weiter.', 5, 3600, 'Sekunden'),
             new SettingDefinition('encoder.events_timeout_seconds', 'Wartezeit für Meldungen an die Steuerung', SettingDefinition::TYPE_INT, 5,
                 'So lange wartet der Encoder auf die Steuerung, wenn er Verbindungen und Titel meldet. Der Stream wartet nie darauf.', 1, 60, 'Sekunden'),
+            new SettingDefinition('encoder.frame_duration_ms', 'Blockgröße des Encoders', SettingDefinition::TYPE_INT, 40,
+                'So viel Ton verarbeitet der Encoder je Schritt. Größere Blöcke sparen Rechenzeit, vor allem mit Klangbearbeitung, und verzögern den Ton um die Blocklänge. Eine Änderung startet die Encoder aller Sender neu.', 20, 100, 'Millisekunden'),
             new SettingDefinition('live.poll_interval_seconds', 'Abfrage der Live-Daten', SettingDefinition::TYPE_INT, 10,
                 'In diesem Abstand werden Hörerzahlen und Zustand der Encoder abgefragt.', 2, 300, 'Sekunden'),
             new SettingDefinition('live.stale_after_seconds', 'Live-Daten veraltet nach', SettingDefinition::TYPE_INT, 30,
