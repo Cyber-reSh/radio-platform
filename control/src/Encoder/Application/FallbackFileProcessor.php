@@ -51,7 +51,7 @@ final readonly class FallbackFileProcessor
         }
         $temporary = $incoming.'/'.$station->slug().'-'.bin2hex(random_bytes(6)).'.wav';
 
-        $process = new Process([$this->ffmpegBinary, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', $file->getPathname(), '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', '-f', 'wav', $temporary]);
+        $process = new Process([$this->ffmpegBinary, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-format_whitelist', implode(',', $this->settings->list('encoder.fallback_formats')), '-i', $file->getPathname(), '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', '-f', 'wav', $temporary]);
         $process->setTimeout($this->settings->int('encoder.fallback_convert_timeout_seconds'));
         try {
             $process->run();
@@ -62,7 +62,7 @@ final readonly class FallbackFileProcessor
         if (!$process->isSuccessful() || !is_file($temporary) || (int) filesize($temporary) < self::MIN_BYTES) {
             $this->logger->warning('Ersatzprogramm für {station} ließ sich nicht umwandeln: {error}', ['station' => $station->slug(), 'error' => mb_substr($process->getErrorOutput(), 0, 500)]);
             @unlink($temporary);
-            throw new ApiException(422, 'fallback_unreadable', 'Die Datei ließ sich nicht als Audio lesen oder ist kürzer als eine Sekunde. Lade eine MP3-, AAC-, WAV- oder FLAC-Datei hoch.');
+            throw new ApiException(422, 'fallback_unreadable', 'Die Datei ließ sich nicht als Audio lesen oder ist kürzer als eine Sekunde. Lade eine Audiodatei in einem erlaubten Format hoch (Vorgabe: MP3, AAC, WAV, FLAC, OGG, M4A; Einstellung „Erlaubte Dateiformate für das Ersatzprogramm“).');
         }
 
         chmod($temporary, 0o644);
