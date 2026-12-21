@@ -3,7 +3,7 @@
 # Commit und ein annotiertes Tag vMAJOR.MINOR.PATCH entstehen. Pull Requests fassen VERSION nicht an. Die Beschreibung steht in der README
 # (Abschnitt "Version und Tag"), die Rechnung in bin/next-version. Vorlage: lobecaOS.
 #
-# Ausgangspunkt ist die Version von main vor dem Merge (der erste Elternteil des Merge-Commits). Der Commit trägt [skip ci]. Die Läufe dieses
+# Ausgangspunkt ist die Version auf origin/main zum Zeitpunkt des Laufs. Der Commit trägt [skip ci]. Die Läufe dieses
 # Ablaufs warten aufeinander. Das Tag startet .github/workflows/images.yml.
 name: Version vergeben
 
@@ -39,7 +39,10 @@ jobs:
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          base="$(git show HEAD^1:VERSION | tr -d '[:space:]')"
+          # Basis ist die aktuelle Version auf origin/main. Der Lauf davor hat seinen Commit schon gepusht (concurrency), das Merge-Commit
+          # dieses Laufs kennt ihn eventuell noch nicht.
+          git fetch --quiet origin main
+          base="$(git show origin/main:VERSION | tr -d '[:space:]')"
           new="$(bash bin/next-version "$base" "$LABELS")"
           if git ls-remote --exit-code --tags origin "refs/tags/v$new" >/dev/null 2>&1; then
             echo "::error::Das Tag v$new gibt es schon. Bitte VERSION auf main prüfen und das Tag von Hand klären."
@@ -59,11 +62,7 @@ jobs:
           git config user.email "noreply@github.com"
           git fetch origin main
           git checkout -B main origin/main
-          printf '%s\n' "$NEW" > VERSION
-          files="$(grep -rl '@@VERSION@@' README.md docs 2>/dev/null || true)"
-          if [ -n "$files" ]; then
-            echo "$files" | xargs sed -i "s/@@VERSION@@/$NEW/g"
-          fi
+          bash bin/write-version "$NEW"
           git add VERSION README.md docs
           git commit -m "Version $NEW (Pull Request #$NUMBER)" -m "[skip ci]"
           for attempt in 1 2 3; do

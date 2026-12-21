@@ -4,7 +4,7 @@ Streaming-Plattform für lokale Radiosender. Die Sender schicken ihr Programm wi
 die Plattform kodiert es in HE-AAC, AAC-LC und MP3, liefert es über HTTPS an die Hörer aus und erfasst jede Hörsitzung für
 Statistik und Mediadaten. Grundlage ist GRoSP von peaceman.
 
-Aktuelle Version: 0.1.0
+Aktuelle Version: <!--version-->0.11.6<!--/version-->
 
 ## Aufbau
 
@@ -93,8 +93,11 @@ Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e
 ## Version und Tag
 
 Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim Merge eines Pull Requests nach `main` berechnet die CI
-die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`), schreibt sie in `VERSION`, ersetzt den
-Platzhalter `0.1.0` in `README.md` und `docs/`, legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an.
+die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`) von der aktuellen `VERSION` auf `origin/main`,
+schreibt sie mit `bin/write-version` in `VERSION`, in die Zeile „Aktuelle Version“ dieser README und anstelle des Platzhalters
+`@@VERSION@@` in `README.md` und `docs/`, <!--keep-->
+legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an. Zeilen, die den Platzhalter beschreiben,
+tragen die Marke `keep` (ein HTML-Kommentar) und bleiben unberührt.
 
 Die Stufe steht als genau ein Label am Pull Request:
 
@@ -104,4 +107,4 @@ Die Stufe steht als genau ein Label am Pull Request:
 | `minor` | neue Funktion | 0.4.2 → 0.5.0 |
 | `patch` | Korrektur | 0.4.2 → 0.4.3 |
 
-Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.1.0`.
+Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `@@VERSION@@`. <!--keep-->
