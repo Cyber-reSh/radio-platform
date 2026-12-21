@@ -77,7 +77,7 @@ class Station
 
     /** @var Collection<int, StationStream> */
     #[ORM\OneToMany(targetEntity: StationStream::class, mappedBy: 'station', cascade: ['persist', 'remove'], orphanRemoval: true)]
-    #[ORM\OrderBy(['id' => 'ASC'])]
+    #[ORM\OrderBy(['id' => \SortDirection::Ascending])]
     private Collection $streams;
 
     public function __construct(

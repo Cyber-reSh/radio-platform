@@ -108,6 +108,8 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this->isOperator ? ['ROLE_USER', 'ROLE_OPERATOR'] : ['ROLE_USER'];
     }
 
+    /** Seit Symfony 7.3 veraltet: Zugangsdaten werden in __serialize() entfernt, nicht hier. */
+    #[\Deprecated('Seit Symfony 7.3 gibt es nichts mehr zu löschen.')]
     public function eraseCredentials(): void
     {
     }
