@@ -18,6 +18,7 @@ use App\Shared\Mail\SpamFolderNotice;
 use App\Shared\Presentation\JsonInput;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
@@ -51,6 +52,8 @@ final readonly class PasswordResetController
 
         $user = $this->em->getRepository(User::class)->findOneBy(['email' => $email]);
         if ($user !== null) {
+            // Ältere offene Links verfallen, sobald ein neuer angefordert wird (Issue 64).
+            $this->invalidateOpenLinks($user);
             $token = bin2hex(random_bytes(32));
             $this->em->persist(new PasswordReset(hash('sha256', $token), $user, $this->clock->now()->modify(sprintf('+%d minutes', $minutes))));
             $this->audit->record(null, 'password.reset_requested', 'user', $user->id()->toRfc4122());
@@ -80,10 +83,20 @@ final readonly class PasswordResetController
         $user = $reset->user();
         $user->setPasswordHash($this->hasher->hashPassword($user, $password));
         $reset->use($this->clock->now());
+        $this->invalidateOpenLinks($user);
         $this->throttle->clear(LoginAuthenticator::accountKey($user->email()), LoginAuthenticator::ACCOUNT_LIMIT);
         $this->audit->record($user, 'password.reset', 'user', $user->id()->toRfc4122());
         $this->em->flush();
 
         return new JsonResponse(['message' => 'Dein Passwort ist geändert. Du kannst dich jetzt damit anmelden.']);
+    }
+
+    /** Entwertet alle noch offenen Links zum Zurücksetzen des Kontos, damit ältere Mails nichts mehr bewirken. */
+    private function invalidateOpenLinks(User $user): void
+    {
+        $this->em->createQuery('UPDATE '.PasswordReset::class.' r SET r.usedAt = :now WHERE r.user = :user AND r.usedAt IS NULL')
+            ->setParameter('now', $this->clock->now())
+            ->setParameter('user', $user->id(), UuidType::NAME)
+            ->execute();
     }
 }
