@@ -48,7 +48,8 @@ INGEST_TOKEN=0123456789abcdef0123456789abcdef
 SERVICE_CPU_WEIGHTS=off
 ENV
 
-run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" bash "$SCRIPT" "$@"; }
+run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" DEPLOY_TRAEFIK_ENV_FILE="$WORK/traefik.env" bash "$SCRIPT" "$@"; }
+echo 'CF_DNS_API_TOKEN=test-token' > "$WORK/traefik.env"
 calls() { cut -d' ' -f2- "$WORK/calls.log" | sed -E 's/^(compose )?//' | awk '{print $1, $2, $3}'; }
 
 # Erste Installation: keine Sicherung, dann Pull, Migration, Start, Prüfung.
@@ -329,6 +330,26 @@ echo 'SERVICE_MEMORY_LIMITS=encoder=viel' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Die Grenze für encoder"
 report $? "ungültige speichergrenze wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
+
+# Zugangsdaten für Zertifikate (Issue 42): Ohne traefik.env erklärt render, was das bedeutet, und läuft weiter.
+out="$(run render 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'traefik.env'
+report $? "mit traefik.env bleibt render ohne hinweis" "$out"
+mv "$WORK/traefik.env" "$WORK/traefik.env.weg"
+out="$(run render 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt' \
+  && printf '%s' "$out" | grep -q 'keine Zertifikate' && printf '%s' "$out" | grep -q 'selbst erzeugten Zertifikat'
+report $? "ohne traefik.env und ohne proxy warnt render vor fehlenden zertifikaten" "$out"
+printf '%s\n' 'FRONT_PROXY_NETWORK=root_netbird' 'FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt' \
+  && printf '%s' "$out" | grep -q 'vorgelagerte Proxy' && printf '%s' "$out" | grep -q 'in.radio.test'
+report $? "ohne traefik.env hinter dem proxy nennt render die folge für die zuspielung mit tls" "$out"
+printf '# nur ein Kommentar\n\n' > "$WORK/traefik.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt oder enthält keinen Wert'
+report $? "eine traefik.env ohne wert zählt wie eine fehlende" "$out"
+mv "$WORK/traefik.env.weg" "$WORK/traefik.env"
+echo 'FRONT_PROXY_NETWORK=' >> "$WORK/.env"
 
 # CPU-Gewichte je Dienst (Issue 97): Ohne Angabe bekommen Encoder und Icecast bei Engpass den Vorrang.
 sed -i '/^SERVICE_CPU_WEIGHTS=/d' "$WORK/.env"

@@ -13,6 +13,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${DEPLOY_ENV_FILE:-$DIR/.env}"
 PORTS_FILE="${DEPLOY_PORTS_FILE:-$DIR/compose.ports.yaml}"
+TRAEFIK_ENV_FILE="${DEPLOY_TRAEFIK_ENV_FILE:-$DIR/traefik.env}"
 REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer logrotate vector)
 
 say() { printf '%s\n' "$*"; }
@@ -83,6 +84,25 @@ check_stats_settings() {
 
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
+# Zugangsdaten des DNS-Anbieters für die Zertifikate (traefik.env). Fehlen sie, läuft render weiter und sagt, was
+# das bedeutet: Traefik meldet dann bei jedem Versuch „cannot get ACME client“ und holt keine Zertifikate.
+check_acme_credentials() {
+  local front ingest
+  if [ -f "$TRAEFIK_ENV_FILE" ] && grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.+' "$TRAEFIK_ENV_FILE"; then
+    return 0
+  fi
+  front="$(setting FRONT_PROXY_NETWORK "")"
+  ingest="$(setting INGEST_DOMAIN "in.$(setting PLATFORM_DOMAIN "")")"
+  say "Hinweis: $TRAEFIK_ENV_FILE fehlt oder enthält keinen Wert. Traefik holt damit keine Zertifikate und meldet das im Protokoll („cannot get ACME client“)."
+  if [ -n "$front" ]; then
+    say "  Solange der vorgelagerte Proxy (FRONT_PROXY_NETWORK=$front) TLS für Oberfläche und Streams beendet, laufen beide weiter."
+    say "  Die Zuspielung mit TLS über <kürzel>.$ingest bekommt aber nur ein selbst erzeugtes Zertifikat von Traefik; Sendeprogramme, die das Zertifikat prüfen, lehnen es ab."
+  else
+    say "  Oberfläche, Streams und Zuspielung sind dann nur mit einem selbst erzeugten Zertifikat erreichbar; Browser und Player warnen davor."
+  fi
+  say "  Abhilfe: traefik.env mit den Zugangsdaten des DNS-Anbieters anlegen (README, Schritt 4), danach „deploy.sh render“ und die Dienste neu starten."
+}
+
 # Zone für Zertifikate eigener Domains über DNS-Alias: ein gültiger Name in der Zone von PLATFORM_DOMAIN, die der
 # DNS-Anbieter verwaltet, oder ausdrücklich eine fremde Zone (ACME_ALIAS_DOMAIN_EXTERNAL=1).
 check_acme_alias() {
@@ -132,6 +152,7 @@ render() {
     done
   fi
   check_acme_alias
+  check_acme_credentials
   public="$(setting ENCODER_PORTS_PUBLIC 0)"
   [[ "$public" =~ ^[01]$ ]] \
     || fail "ENCODER_PORTS_PUBLIC muss 0 (Sendeprogramme nur über die Adresse der Zuspielung) oder 1 (Ports aus ENCODER_PORT_RANGE direkt offen) sein, ist aber „$public“."
