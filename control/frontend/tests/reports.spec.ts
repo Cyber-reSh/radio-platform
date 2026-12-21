@@ -66,10 +66,9 @@ describe('Mediadaten', () => {
     const router = createRouter({ history: createMemoryHistory(), routes })
     const token = 'c'.repeat(64)
     for (const [old, path] of [[`/shared/${token}`, '/shared'], [`/invite/${token}`, '/invite'], [`/password/reset/${token}`, '/password/reset']] as const) {
-      const target = router.resolve(old)
-      const record = target.matched[target.matched.length - 1]!
-      const redirect = typeof record.redirect === 'function' ? record.redirect(target, target) : record.redirect
-      expect(redirect).toEqual({ path, hash: `#${token}` })
+      await router.push(old)
+      expect(router.currentRoute.value.path).toBe(path)
+      expect(router.currentRoute.value.hash).toBe(`#${token}`)
     }
     const { linkToken } = await import('../src/lib/linkToken')
     expect(linkToken({ hash: `#${token}` })).toBe(token)
