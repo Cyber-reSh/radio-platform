@@ -94,6 +94,7 @@ final readonly class PublicPlayerController
             'timing' => [
                 'poll_seconds' => $this->settings->int('player.poll_seconds'),
                 'retry_delays' => array_map('intval', $this->settings->list('player.retry_delays')),
+                'decode_retries' => $this->settings->int('player.decode_retries'),
                 'meter_probe_ms' => $this->settings->int('player.meter_probe_ms'),
                 'levels_poll_ms' => $this->settings->int('player.levels_poll_ms'),
             ],

@@ -45,6 +45,7 @@ final class PublicPlayerControllerTest extends ApiTestCase
         self::assertSame('https://visador.listen.radio.localhost/aac-high?src=hlsports', $body['streams']['aac-high']['url']);
         self::assertArrayHasKey('mp3', $body['streams']);
         self::assertSame([1, 2, 5, 10, 30], $body['timing']['retry_delays']);
+        self::assertSame(3, $body['timing']['decode_retries']);
         self::assertSame('Visador Radio', $body['station']['name']);
         self::assertNull($body['station']['logo_url']);
         self::assertNull($this->header('Set-Cookie'));
@@ -53,10 +54,12 @@ final class PublicPlayerControllerTest extends ApiTestCase
     public function testTimingFollowsSettings(): void
     {
         $id = $this->createPlayer();
+        $this->service(SettingsRegistry::class)->set('player.decode_retries', 1, null);
         $this->service(SettingsRegistry::class)->set('player.retry_delays', ['3', '7'], null);
         $this->service(SettingsRegistry::class)->set('player.poll_seconds', 30, null);
         $body = $this->json('GET', '/player/'.$id.'.json', null, self::HOST);
         self::assertSame([3, 7], $body['timing']['retry_delays']);
+        self::assertSame(1, $body['timing']['decode_retries']);
         self::assertSame(30, $body['timing']['poll_seconds']);
     }
 

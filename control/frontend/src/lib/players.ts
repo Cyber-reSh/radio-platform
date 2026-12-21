@@ -63,7 +63,7 @@ export function previewConfig(player: Pick<PlayerWidget, 'id' | 'src'>, options:
     station: { name: stationName, logo_url: null },
     options,
     streams: Object.fromEntries(streams.map((s) => [s.template, { url: `${base}/${s.template}?src=${encodeURIComponent(player.src)}`, type: s.codec === 'aac' ? 'audio/aac' : 'audio/mpeg' }])),
-    timing: { poll_seconds: 15, retry_delays: [1, 2, 5], meter_probe_ms: 1500, levels_poll_ms: 500 },
+    timing: { poll_seconds: 15, retry_delays: [1, 2, 5], decode_retries: 3, meter_probe_ms: 1500, levels_poll_ms: 500 },
   }
 }
 
