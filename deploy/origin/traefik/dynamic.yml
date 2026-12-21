@@ -84,9 +84,10 @@ http:
       observability:
         accessLogs: false
 
-    # Origin-Icecast für Weiterleitungen des Verteilers.
+    # Origin-Icecast für Weiterleitungen des Verteilers. Die Sperre aus ORIGIN_BLOCKED_PATH_REGEX hängt nur mit Wert an
+    # der Regel: Ein leerer Ausdruck träfe jeden Pfad und sperrte die ganze Adresse.
     origin:
-      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "ORIGIN_BLOCKED_PATH_REGEX" }}`)
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`){{ with env "ORIGIN_BLOCKED_PATH_REGEX" }} && !PathRegexp(`{{ . }}`){{ end }}
       entryPoints: [websecure]
       service: icecast
       tls:
@@ -95,7 +96,7 @@ http:
           - main: '{{ env "PLATFORM_DOMAIN" }}'
             sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
     origin-http:
-      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "ORIGIN_BLOCKED_PATH_REGEX" }}`)
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`){{ with env "ORIGIN_BLOCKED_PATH_REGEX" }} && !PathRegexp(`{{ . }}`){{ end }}
       entryPoints: [web]
       service: icecast
 
