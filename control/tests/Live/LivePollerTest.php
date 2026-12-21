@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Tests\Live;
 
+use App\Encoder\Domain\SourceEvent;
+use App\Settings\Application\SettingsRegistry;
+
 final class LivePollerTest extends LiveTestCase
 {
     public function testPollerStoresListenersPerStreamAndTotal(): void
@@ -31,6 +34,37 @@ final class LivePollerTest extends LiveTestCase
         self::assertSame(11, $wismar?->listenersTotal);
         self::assertSame('stopped', $wismar->encoderState, 'Ein Sender, den der Agent nicht kennt, gilt als gestoppt.');
         self::assertFalse($wismar->sourceConnected);
+    }
+
+    /** Störungen im Datenstrom der Quelle zählen für das Fenster aus den Einstellungen (Issue 3). */
+    public function testStreamErrorsOfTheWindowAreCounted(): void
+    {
+        $visador = $this->createStation('visador');
+        $now = $this->clock->now();
+        foreach ([[90_000, 'alt'], [7_200, 'ffmpeg'], [60, 'ffmpeg']] as [$secondsAgo, $kind]) {
+            $this->em()->persist(new SourceEvent($visador, SourceEvent::STREAM_ERROR, $now->modify('-'.$secondsAgo.' seconds'), ['kind' => $kind, 'message' => 'Fehler '.$kind]));
+        }
+        $this->em()->flush();
+
+        $this->poller([$this->icecastFixture()])->poll();
+        $live = $this->poller([])->snapshot('visador');
+        self::assertSame(2, $live?->streamErrors, 'Vorgabe: die letzten 24 Stunden.');
+        self::assertSame(24, $live->streamErrorHours);
+        self::assertEquals($now->modify('-60 seconds'), $live->lastStreamErrorAt);
+        self::assertSame(2, $live->toArray()['stream_errors']);
+        self::assertEquals($now->modify('-60 seconds'), new \DateTimeImmutable((string) $live->toArray()['last_stream_error_at']));
+
+        $this->service(SettingsRegistry::class)->set('live.stream_error_window_hours', 1, null);
+        $this->poller([$this->icecastFixture()])->poll();
+        $live = $this->poller([])->snapshot('visador');
+        self::assertSame(1, $live?->streamErrors);
+        self::assertSame(1, $live->streamErrorHours);
+
+        $this->createStation('wismar', 'wismar.fm');
+        $this->poller([$this->icecastFixture()])->poll();
+        $wismar = $this->poller([])->snapshot('wismar');
+        self::assertSame(0, $wismar?->streamErrors);
+        self::assertNull($wismar->lastStreamErrorAt);
     }
 
     public function testPeakTodayKeepsMaximum(): void

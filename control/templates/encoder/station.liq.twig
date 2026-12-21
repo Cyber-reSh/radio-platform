@@ -20,27 +20,29 @@ icecast_port = int_of_string(default=8000, environment.get(default="8000", "ICEC
 icecast_password = environment.get("ICECAST_SOURCE_PASSWORD")
 fallback_dir = environment.get(default="/fallback", "ENCODER_FALLBACK_DIR")
 
-# Meldungen an die Steuerung laufen in einem eigenen Thread. Der Stream wartet nie auf die Antwort.
-def send_event(kind, data) =
+# Meldung an die Steuerung. Der Aufruf wartet auf die Antwort, höchstens {{ events_timeout }} Sekunden.
+def post_event(kind, data) =
   if events_url != "" then
     body = json.stringify(compact=true, {station=station_slug, type=kind, at=time(), data=data})
-    def post() =
-      try
-        response = http.post(
-          events_url,
-          headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
-          timeout={{ events_timeout|liq_float }},
-          data=body
-        )
-        if response.status_code != 204 then
-          log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} mit Status #{response.status_code} abgelehnt.")
-        end
-      catch err do
-        log.important(label="steuerung", "Die Steuerung ist nicht erreichbar, Meldung #{kind} verworfen: #{err.message}")
+    try
+      response = http.post(
+        events_url,
+        headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
+        timeout={{ events_timeout|liq_float }},
+        data=body
+      )
+      if response.status_code != 204 then
+        log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} mit Status #{response.status_code} abgelehnt.")
       end
+    catch err do
+      log.important(label="steuerung", "Die Steuerung ist nicht erreichbar, Meldung #{kind} verworfen: #{err.message}")
     end
-    thread.run(fast=false, post)
   end
+end
+
+# Im laufenden Betrieb gehen Meldungen in einem eigenen Thread raus. Der Stream wartet nie auf die Antwort.
+def send_event(kind, data) =
+  thread.run(fast=false, {post_event(kind, data)})
 end
 
 {% if mode == 'pull' %}
@@ -86,9 +88,11 @@ live = input.harbor(
 # endet Liquidsoap dann mit einem Absturz. Mit dem Takt fängt Liquidsoap den Fehler zwar ab, hängt den Decoder aber
 # vom Takt ab: Danach leert er den Puffer der Quelle jedes Mal sofort, und die Sendung kommt nie sauber zurück.
 # Deshalb meldet der Handler den Fehler und beendet den Prozess mit EX_TEMPFAIL (75). Der encoder-agent startet ihn
-# neu, das Sendeprogramm verbindet sich wieder, und bis dahin läuft die Ersatzquelle.
+# neu, das Sendeprogramm verbindet sich wieder, und bis dahin läuft die Ersatzquelle. Die Steuerung erfährt vorher von
+# der Störung; der Aufruf wartet auf sie, weil der Prozess danach endet.
 def stream_error(err) =
   log.severe(label="takt", "Fehler im Datenstrom der Quelle (" ^ error.kind(err) ^ ": " ^ error.message(err) ^ "). Der Encoder startet neu, damit die Sendung sauber weiterläuft.")
+  post_event("stream_error", [("kind", error.kind(err)), ("message", error.message(err))])
   shutdown(code=75)
 end
 clock.assign_new(id={{ (slug ~ '-takt')|liq }}, on_error=stream_error, [live])

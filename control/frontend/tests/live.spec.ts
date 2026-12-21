@@ -35,6 +35,28 @@ describe('LiveTab', () => {
     vi.unstubAllGlobals()
   })
 
+  it('zeigt Störungen im Datenstrom der Quelle mit Anzahl, Zeitraum und letztem Zeitpunkt (#3)', async () => {
+    respond(live({ stream_errors: 3, stream_error_hours: 12, last_stream_error_at: '2026-12-21T14:05:00+01:00' }))
+    const wrapper = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    const line = wrapper.get('[data-testid="live-stream-errors"]')
+    expect(line.text()).toContain('3 Störungen in den letzten 12 Stunden, zuletzt')
+    expect(wrapper.text()).toContain('prüfe die Einstellungen des Sendeprogramms')
+    wrapper.unmount()
+
+    respond(live({ stream_errors: 1, stream_error_hours: 1, last_stream_error_at: null }))
+    const single = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(single.get('[data-testid="live-stream-errors"]').text()).toBe('1 Störung in der letzten Stunde')
+    single.unmount()
+
+    respond(live())
+    const quiet = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(quiet.find('[data-testid="live-stream-errors"]').exists()).toBe(false)
+    quiet.unmount()
+  })
+
   it('zeigt Hörer, Titel und Zustände', async () => {
     respond(live())
     const wrapper = mount(LiveTab, { props: { station, manage: true } })

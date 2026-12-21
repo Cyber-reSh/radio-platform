@@ -201,6 +201,17 @@ wait_for 45 logs_contain shout "Fehler im Datenstrom der Quelle"
 report $? "kaputtes paket der quelle erkannt"
 wait_for 30 restarted_at_least shout 1
 report $? "encoder shout startet nach dem fehler neu"
+# Die Steuerung erfährt von der Störung, bevor der Prozess endet (Issue 3).
+stream_error_reported() {
+  tools python3 -c 'import json, sys
+events = [json.loads(line).get("event") or {} for line in open("/work/events.jsonl", encoding="utf-8") if line.strip()]
+hits = [e for e in events if e.get("type") == "stream_error" and e.get("station") == sys.argv[1]]
+data = (hits[-1].get("data") or {}) if hits else {}
+data = data if isinstance(data, dict) else dict(data)
+sys.exit(0 if hits and data.get("kind") and data.get("message") else 1)' "$1"
+}
+wait_for 10 stream_error_reported shout
+report $? "störung im datenstrom kommt als meldung stream_error bei der steuerung an"
 # Auf eine neue Umschaltung warten: Die Startzeit des Containers ist direkt nach dem Neustart noch die alte, und eine
 # Suche ab dieser Zeit findet dann die Meldung des vorigen Laufs.
 wait_for 60 switched_again shout "$switches_before"
