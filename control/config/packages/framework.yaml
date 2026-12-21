@@ -9,6 +9,8 @@ framework:
         cookie_samesite: lax
         name: radio_session
     http_method_override: false
+    # Keine Überschreibung per X-HTTP-Method-Override: die Methode ist die, die ankommt (Issue 55).
+    allowed_http_method_override: []
     handle_all_throwables: true
     php_errors:
         log: true
