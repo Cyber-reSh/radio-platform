@@ -95,7 +95,7 @@ Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e
 Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim Merge eines Pull Requests nach `main` berechnet die CI
 die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`) von der aktuellen `VERSION` auf `origin/main`,
 schreibt sie mit `bin/write-version` in `VERSION`, in die Zeile „Aktuelle Version“ dieser README und anstelle des Platzhalters
-`@@VERSION@@` in `README.md` und `docs/`, <!--keep-->
+`0.12.1` in `README.md` und `docs/`, <!--keep-->
 legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an. Zeilen, die den Platzhalter beschreiben,
 tragen die Marke `keep` (ein HTML-Kommentar) und bleiben unberührt.
 
@@ -107,4 +107,4 @@ Die Stufe steht als genau ein Label am Pull Request:
 | `minor` | neue Funktion | 0.4.2 → 0.5.0 |
 | `patch` | Korrektur | 0.4.2 → 0.4.3 |
 
-Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `@@VERSION@@`. <!--keep-->
+Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.12.1`. <!--keep-->
