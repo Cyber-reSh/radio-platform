@@ -85,7 +85,7 @@ final readonly class ShowController
             throw ApiException::conflict('too_many_shows', \sprintf('Der Sendeplan hat schon %d Sendungen, mehr sind nicht möglich (Einstellung „programme.max_shows“). Lösch eine alte Sendung oder frag den Betrieb.', $max));
         }
         $input = JsonInput::of($request);
-        $show = new Show($station, $input->requiredString('name', 'Name', 120), $input->string('description', 'Beschreibung', false, 2000), $this->clock->now());
+        $show = new Show($station, $input->requiredString('name', 'Name', 120), $input->string('description', 'Beschreibung', false, 2000, 0, true), $this->clock->now());
         $show->replaceSlots($this->slots($show, $input));
         $this->em->persist($show);
         $this->audit->record($user, 'programme.show_created', 'show', $show->id()->toRfc4122(), $show->toArray() + ['station' => $station->slug()]);
@@ -100,7 +100,7 @@ final readonly class ShowController
         $station = $this->access->manage($slug);
         $show = $this->show($station, $id);
         $input = JsonInput::of($request);
-        $show->rename($input->requiredString('name', 'Name', 120), $input->string('description', 'Beschreibung', false, 2000));
+        $show->rename($input->requiredString('name', 'Name', 120), $input->string('description', 'Beschreibung', false, 2000, 0, true));
         $show->replaceSlots($this->slots($show, $input));
         $this->audit->record($user, 'programme.show_updated', 'show', $show->id()->toRfc4122(), $show->toArray() + ['station' => $station->slug()]);
         $this->em->flush();

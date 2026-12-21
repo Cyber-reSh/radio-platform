@@ -173,6 +173,26 @@ async fn playlist_points_to_platform_host() {
 }
 
 #[tokio::test]
+async fn playlist_title_cannot_add_lines() {
+    let mut routing = table("https://origin.radio.example", Mode::Redirect);
+    routing.streams[0].name = "Radio\nhttps://fremd.example/stream\r\nTitle1=x".into();
+    let (addr, _) = balancer(Some(routing)).await;
+    for path in ["/visador/mp3.m3u", "/visador/mp3.pls"] {
+        let body = get_with_host(addr, "stream.radio.example", path)
+            .await
+            .text()
+            .await
+            .unwrap();
+        assert!(!body.contains("fremd.example/stream\n"), "{body}");
+        assert!(
+            body.contains("Radio https://fremd.example/stream  Title1=x"),
+            "{body}"
+        );
+        assert!(!body.contains('\r'), "{body}");
+    }
+}
+
+#[tokio::test]
 async fn shoutcast_playlist_on_out_host_points_to_out_host() {
     let (addr, _) = balancer(Some(table("https://origin.radio.example", Mode::Redirect))).await;
     let response = get_with_host(addr, "visador.out.radio.example", "/listen.pls?sid=1").await;

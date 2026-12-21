@@ -56,7 +56,7 @@ final readonly class MigrationController
             (string) $input->string('label', 'Bezeichnung', true, 120),
             self::url($input->string('url', 'Adresse', false, 500)),
             (string) $input->choice('kind', 'Art', MigrationItem::KINDS),
-            self::note($input->string('note', 'Notiz', false, 2000)),
+            self::note($input->string('note', 'Notiz', false, 2000, 0, true)),
         );
         $this->em->persist($item);
         $this->audit->record($user, 'station.migration_item_added', 'station', $station->slug(), ['label' => $item->label()]);
@@ -75,7 +75,7 @@ final readonly class MigrationController
             $input->has('label') ? (string) $input->string('label', 'Bezeichnung', true, 120) : $item->label(),
             $input->has('url') ? self::url($input->string('url', 'Adresse', false, 500)) : $item->url(),
             $input->has('kind') ? (string) $input->choice('kind', 'Art', MigrationItem::KINDS) : $item->kind(),
-            $input->has('note') ? self::note($input->string('note', 'Notiz', false, 2000)) : $item->note(),
+            $input->has('note') ? self::note($input->string('note', 'Notiz', false, 2000, 0, true)) : $item->note(),
         );
         if ($input->has('switched')) {
             $switched = $input->bool('switched', 'Umgestellt');
