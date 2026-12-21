@@ -48,6 +48,15 @@ const stale = computed(() => age.value !== null && data.value !== null && age.va
 const encoder = computed(() => ENCODER[live.value?.encoder_state ?? 'unknown'])
 const declared = computed(() => props.station.source_codec.toUpperCase())
 /** „3 Störungen in den letzten 24 Stunden, zuletzt 21.12.2026, 14:05“ */
+/** „12 abgelehnte Anmeldungen in den letzten 24 Stunden, zuletzt 21.12.2026, 14:05 von 203.0.113.9“ */
+const rejectedLabel = computed(() => {
+  const count = live.value?.rejected_logins ?? 0
+  const hours = live.value?.rejected_login_hours ?? 24
+  const window = hours === 1 ? 'in der letzten Stunde' : `in den letzten ${hours} Stunden`
+  const last = live.value?.last_rejected_at ? `, zuletzt ${formatDateTime(live.value.last_rejected_at)}` : ''
+  const from = live.value?.last_rejected_address ? ` von ${live.value.last_rejected_address}` : ''
+  return `${count === 1 ? '1 abgelehnte Anmeldung' : `${count} abgelehnte Anmeldungen`} ${window}${last}${from}`
+})
 const streamErrorLabel = computed(() => {
   const count = live.value?.stream_errors ?? 0
   const hours = live.value?.stream_error_hours ?? 24
@@ -111,6 +120,13 @@ const number = new Intl.NumberFormat('de-DE')
           <dd>
             <StatusIcon state="warn" :label="streamErrorLabel" show-label data-testid="live-stream-errors" />
             <span class="rp-hint"> · Der Encoder startet nach jeder Störung neu. Häufen sie sich, prüfe die Einstellungen des Sendeprogramms.</span>
+          </dd>
+        </template>
+        <template v-if="(live.rejected_logins ?? 0) > 0">
+          <dt>Abgelehnte Anmeldungen</dt>
+          <dd>
+            <StatusIcon state="warn" :label="rejectedLabel" show-label data-testid="live-rejected-logins" />
+            <span class="rp-hint"> · Stimmt das Passwort im Sendeprogramm? Kennst du die Adresse nicht, versucht sich jemand Fremdes anzumelden.</span>
           </dd>
         </template>
         <dt>Format der Zuspielung</dt>

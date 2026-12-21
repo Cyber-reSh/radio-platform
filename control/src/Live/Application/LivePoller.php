@@ -48,6 +48,7 @@ final readonly class LivePoller
         $day = $now->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d');
         $errorHours = $this->settings->int('live.stream_error_window_hours');
         $errorsSince = $now->modify(sprintf('-%d hours', $errorHours));
+        $rejectedHours = $this->settings->int('live.rejected_login_window_hours');
 
         /** @var list<Station> $stations */
         $stations = $this->em->getRepository(Station::class)->findBy([], ['slug' => 'ASC']);
@@ -87,6 +88,7 @@ final readonly class LivePoller
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
                 ...$this->streamErrors($station, $errorsSince, $errorHours),
+                ...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours),
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());
@@ -175,6 +177,21 @@ final readonly class LivePoller
             ->getQuery()->getOneOrNullResult();
 
         return $last instanceof SourceEvent && $last->type() === SourceEvent::CONNECTED;
+    }
+
+    /** @return array{int, int, ?\DateTimeImmutable, ?string} Anzahl im Fenster, Fenster in Stunden, Zeitpunkt und Adresse der letzten Ablehnung */
+    private function rejectedLogins(Station $station, \DateTimeImmutable $since, int $hours): array
+    {
+        $query = fn (): \Doctrine\ORM\QueryBuilder => $this->em->createQueryBuilder()->from(SourceEvent::class, 'e')
+            ->where('e.station = :station')->andWhere('e.type = :type')->andWhere('e.occurredAt >= :since')
+            ->setParameter('station', $station->id(), 'uuid')
+            ->setParameter('type', SourceEvent::REJECTED)
+            ->setParameter('since', $since, \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE);
+        $count = (int) $query()->select('COUNT(e.id)')->getQuery()->getSingleScalarResult();
+        $last = $count > 0 ? $query()->select('e')->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults(1)->getQuery()->getOneOrNullResult() : null;
+        $address = $last instanceof SourceEvent ? ($last->data()['address'] ?? null) : null;
+
+        return [$count, $hours, $last instanceof SourceEvent ? $last->occurredAt() : null, \is_string($address) && $address !== '' ? $address : null];
     }
 
     /** @return array{int, int, ?\DateTimeImmutable} Anzahl im Fenster, Fenster in Stunden, Zeitpunkt der letzten Störung */

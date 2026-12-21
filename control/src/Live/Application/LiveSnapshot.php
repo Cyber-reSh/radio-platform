@@ -28,6 +28,11 @@ final readonly class LiveSnapshot
         public int $streamErrors = 0,
         public int $streamErrorHours = 24,
         public ?\DateTimeImmutable $lastStreamErrorAt = null,
+        /** Abgelehnte Anmeldungen der Zuspielung in den letzten $rejectedLoginHours Stunden. */
+        public int $rejectedLogins = 0,
+        public int $rejectedLoginHours = 24,
+        public ?\DateTimeImmutable $lastRejectedAt = null,
+        public ?string $lastRejectedAddress = null,
     ) {
     }
 
@@ -49,6 +54,10 @@ final readonly class LiveSnapshot
             'stream_errors' => $this->streamErrors,
             'stream_error_hours' => $this->streamErrorHours,
             'last_stream_error_at' => $this->lastStreamErrorAt?->format(\DATE_ATOM),
+            'rejected_logins' => $this->rejectedLogins,
+            'rejected_login_hours' => $this->rejectedLoginHours,
+            'last_rejected_at' => $this->lastRejectedAt?->format(\DATE_ATOM),
+            'last_rejected_address' => $this->lastRejectedAddress,
         ];
     }
 
@@ -76,6 +85,10 @@ final readonly class LiveSnapshot
             (int) ($data['stream_errors'] ?? 0),
             (int) ($data['stream_error_hours'] ?? 24),
             isset($data['last_stream_error_at']) && \is_string($data['last_stream_error_at']) ? new \DateTimeImmutable($data['last_stream_error_at']) : null,
+            (int) ($data['rejected_logins'] ?? 0),
+            (int) ($data['rejected_login_hours'] ?? 24),
+            isset($data['last_rejected_at']) && \is_string($data['last_rejected_at']) ? new \DateTimeImmutable($data['last_rejected_at']) : null,
+            isset($data['last_rejected_address']) && \is_string($data['last_rejected_address']) ? $data['last_rejected_address'] : null,
         );
     }
 }

@@ -59,6 +59,9 @@ final readonly class EventHandler
         if ($type === SourceEvent::CONNECTED) {
             $this->alerts->recovered($station, $at);
         }
+        if ($type === SourceEvent::REJECTED) {
+            $this->alerts->rejectedLogins($station, $at);
+        }
     }
 
     /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
