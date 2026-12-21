@@ -100,7 +100,8 @@ Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der P
 |---|---|
 | `FRONT_PROXY_NETWORK` | Name des Docker-Netzes, in dem der andere Proxy hängt, etwa `root_netbird` |
 | `FRONT_PROXY_TRUSTED_IPS` | Adresse des anderen Proxys als CIDR, etwa `172.30.0.10/32`. Nur von dort übernimmt Traefik `X-Forwarded-For`, damit die Statistik die Adressen der Hörer sieht |
-| `SERVICE_MEMORY_LIMITS` | Speichergrenzen je Dienst, etwa `encoder=2g,postgres=512m,control=384m` |
+| `SERVICE_MEMORY_LIMITS` | Speichergrenzen je Dienst, etwa `encoder=2g,postgres=512m,control=384m`. Der Encoder braucht je Sender rund 0,5 GB |
+| `SERVICE_CPU_WEIGHTS` | CPU-Gewichte je Dienst bei knapper Rechenzeit, Vorgabe `encoder=4096,icecast=4096,traefik=2048,balancer=2048` (ohne Angabe 1024); `off` schaltet sie ab |
 
 Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOST` und `*.<OUT_DOMAIN>` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. Die Zuspielung `*.<INGEST_DOMAIN>` reicht er ohne TLS zu beenden als TCP an `radio-platform-traefik-1:443` weiter (bei Traefik: TCP-Router mit `HostSNIRegexp` und `tls.passthrough: true`); das Zertifikat holt Traefik der Plattform selbst. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; `INGEST_LEGACY_PORT`, die Altports und mit `ENCODER_PORTS_PUBLIC=1` die Ports der Sendeprogramme bleiben direkt am Server offen.
 
