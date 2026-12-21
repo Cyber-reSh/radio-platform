@@ -45,6 +45,7 @@ ENCODER_PORT_RANGE=8100-8299
 INGEST_LEGACY_PORT=8010
 BACKUP_KEEP=2
 INGEST_TOKEN=0123456789abcdef0123456789abcdef
+SERVICE_CPU_WEIGHTS=off
 ENV
 
 run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" bash "$SCRIPT" "$@"; }
@@ -328,6 +329,40 @@ echo 'SERVICE_MEMORY_LIMITS=encoder=viel' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Die Grenze für encoder"
 report $? "ungültige speichergrenze wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
+
+# CPU-Gewichte je Dienst (Issue 97): Ohne Angabe bekommen Encoder und Icecast bei Engpass den Vorrang.
+sed -i '/^SERVICE_CPU_WEIGHTS=/d' "$WORK/.env"
+run render > /dev/null 2>&1
+sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 4096' \
+  && sed -n '/^  icecast:/,$p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 4096' \
+  && sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 2048' \
+  && sed -n '/^  balancer:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 2048' \
+  && ! grep -q '^  postgres:$\|^  worker:$\|^  vector:$' "$WORK/ports.yaml"
+report $? "ohne angabe bekommen encoder und icecast das höchste cpu-gewicht" "$(cat "$WORK/ports.yaml")"
+printf '%s\n' 'SERVICE_CPU_WEIGHTS=encoder=8192, worker=256' 'SERVICE_MEMORY_LIMITS=encoder=2g' >> "$WORK/.env"
+run render > /dev/null 2>&1
+[ "$(grep -c '^  encoder:$' "$WORK/ports.yaml")" = 1 ] \
+  && sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 8192' \
+  && sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q 'mem_limit: 2g' \
+  && sed -n '/^  worker:/,$p' "$WORK/ports.yaml" | grep -q 'cpu_shares: 256' \
+  && ! grep -q 'cpu_shares: 4096\|cpu_shares: 2048' "$WORK/ports.yaml"
+report $? "eigene cpu-gewichte ersetzen die vorgabe und stehen neben der speichergrenze" "$(cat "$WORK/ports.yaml")"
+printf '%s\n' 'SERVICE_MEMORY_LIMITS=' 'SERVICE_CPU_WEIGHTS=off' >> "$WORK/.env"
+run render > /dev/null 2>&1
+[ "$(grep -v '^#' "$WORK/ports.yaml")" = "services: {}" ]
+report $? "off schaltet die cpu-gewichte ab" "$(cat "$WORK/ports.yaml")"
+echo 'SERVICE_CPU_WEIGHTS=datenbank=10' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_CPU_WEIGHTS enthält „datenbank=10“"
+report $? "unbekannter dienst bei cpu-gewichten wird erklärt" "$out"
+for value in 1 300000 viel; do
+  echo "SERVICE_CPU_WEIGHTS=encoder=$value" >> "$WORK/.env"
+  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Das Gewicht für encoder in SERVICE_CPU_WEIGHTS ist „$value“"
+  report $? "cpu-gewicht $value wird mit den grenzen erklärt" "$out"
+done
+echo 'SERVICE_CPU_WEIGHTS=encoder=10,encoder=20' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_CPU_WEIGHTS nennt encoder zweimal"
+report $? "doppelter dienst bei cpu-gewichten bricht ab" "$out"
+echo 'SERVICE_CPU_WEIGHTS=off' >> "$WORK/.env"
 
 # control sieht hinter Traefik die Adresse des Besuchers (Issue 61): sonst zählt die Anmeldesperre alle in einem Topf.
 grep -qF 'TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}' "$(dirname "$0")/../compose.yaml"

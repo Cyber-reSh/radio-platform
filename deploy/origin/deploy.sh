@@ -145,16 +145,17 @@ render() {
       || fail "FRONT_PROXY_NETWORK ist gesetzt, FRONT_PROXY_TRUSTED_IPS fehlt. Trag die Adresse des vorgelagerten Proxys ein (etwa 172.30.0.10/32), sonst stehen in der Statistik nur dessen Adressen."
   fi
   read_memory_limits
+  read_cpu_weights
   {
-    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, INGEST_LEGACY_PORT, ENCODER_PORTS_PUBLIC, FRONT_PROXY_NETWORK"
-    say "# und SERVICE_MEMORY_LIMITS. Änderungen gehören in .env."
-    if [ "${#traefik_ports[@]}" -eq 0 ] && [ -z "$front" ] && [ "$public" = 0 ] && [ "${#MEMORY_LIMITS[@]}" -eq 0 ]; then
+    say "# Erzeugt von deploy.sh aus LEGACY_LISTENER_PORTS, INGEST_LEGACY_PORT, ENCODER_PORTS_PUBLIC, FRONT_PROXY_NETWORK,"
+    say "# SERVICE_MEMORY_LIMITS und SERVICE_CPU_WEIGHTS. Änderungen gehören in .env."
+    if [ "${#traefik_ports[@]}" -eq 0 ] && [ -z "$front" ] && [ "$public" = 0 ] && [ "${#MEMORY_LIMITS[@]}" -eq 0 ] && [ "${#CPU_WEIGHTS[@]}" -eq 0 ]; then
       say "services: {}"
     else
       say "services:"
-      if [ "${#traefik_ports[@]}" -gt 0 ] || [ -n "$front" ] || [ -n "${MEMORY_LIMITS[traefik]:-}" ]; then
+      if [ "${#traefik_ports[@]}" -gt 0 ] || [ -n "$front" ] || has_resources traefik; then
         say "  traefik:"
-        memory_limit_line traefik
+        resource_lines traefik
         if [ -n "$front" ]; then
           # Ein anderer Proxy hält 80 und 443 und reicht die Namen der Plattform an Traefik im gemeinsamen Netz weiter,
           # die Zuspielung mit TLS (<kürzel>.INGEST_DOMAIN) als TCP mit Servername. Altports und INGEST_LEGACY_PORT
@@ -167,17 +168,17 @@ render() {
         fi
         for port in "${traefik_ports[@]}"; do say "      - \"$port:$port\""; done
       fi
-      if [ "$public" = 1 ] || [ -n "${MEMORY_LIMITS[encoder]:-}" ]; then
+      if [ "$public" = 1 ] || has_resources encoder; then
         say "  encoder:"
-        memory_limit_line encoder
+        resource_lines encoder
         if [ "$public" = 1 ]; then
           say "    ports:"
           say "      - \"$range:$range\""
         fi
       fi
-      if [ "${#ports[@]}" -gt 0 ] || [ -n "${MEMORY_LIMITS[balancer]:-}" ]; then
+      if [ "${#ports[@]}" -gt 0 ] || has_resources balancer; then
         say "  balancer:"
-        memory_limit_line balancer
+        resource_lines balancer
         if [ "${#ports[@]}" -gt 0 ]; then
           say "    environment:"
           say "      BALANCER_LISTEN: \"$listen\""
@@ -185,9 +186,9 @@ render() {
       fi
       for service in $MEMORY_LIMIT_SERVICES; do
         case "$service" in traefik|balancer|encoder) continue ;; esac
-        [ -n "${MEMORY_LIMITS[$service]:-}" ] || continue
+        has_resources "$service" || continue
         say "  $service:"
-        memory_limit_line "$service"
+        resource_lines "$service"
       done
       if [ -n "$front" ]; then
         say "networks:"
@@ -235,6 +236,34 @@ read_memory_limits() {
   done
 }
 memory_limit_line() { [ -z "${MEMORY_LIMITS[$1]:-}" ] || say "    mem_limit: ${MEMORY_LIMITS[$1]}"; }
+
+# CPU-Gewichte aus SERVICE_CPU_WEIGHTS („dienst=gewicht“, durch Komma getrennt). Wird die Rechenzeit knapp, teilt Docker
+# sie im Verhältnis der Gewichte auf; ein Dienst ohne Angabe hat 1024. Solange Kerne frei sind, wirken die Gewichte
+# nicht. Die Vorgabe gibt den Diensten den Vorrang, bei denen eine Verzögerung hörbar wird. „off“ schaltet sie ab.
+CPU_WEIGHT_DEFAULT="encoder=4096,icecast=4096,traefik=2048,balancer=2048"
+CPU_WEIGHT_MIN=2
+CPU_WEIGHT_MAX=262144
+declare -A CPU_WEIGHTS=()
+read_cpu_weights() {
+  local raw item name value items=()
+  raw="$(setting SERVICE_CPU_WEIGHTS "$CPU_WEIGHT_DEFAULT")"
+  [ "${raw// /}" = off ] && return 0
+  IFS=',' read -r -a items <<< "${raw// /}"
+  for item in "${items[@]}"; do
+    [ -z "$item" ] && continue
+    name="${item%%=*}"; value="${item#*=}"
+    [[ "$item" == *=* ]] && [[ " $MEMORY_LIMIT_SERVICES " == *" $name "* ]] \
+      || fail "SERVICE_CPU_WEIGHTS enthält „$item“. Erlaubt ist „dienst=gewicht“ für diese Dienste: $MEMORY_LIMIT_SERVICES. „off“ schaltet die Gewichte ab."
+    [[ "$value" =~ ^[1-9][0-9]{0,6}$ ]] && [ "$value" -ge "$CPU_WEIGHT_MIN" ] && [ "$value" -le "$CPU_WEIGHT_MAX" ] \
+      || fail "Das Gewicht für $name in SERVICE_CPU_WEIGHTS ist „$value“. Schreib eine ganze Zahl von $CPU_WEIGHT_MIN bis $CPU_WEIGHT_MAX; ohne Angabe hat ein Dienst 1024."
+    [ -z "${CPU_WEIGHTS[$name]:-}" ] \
+      || fail "SERVICE_CPU_WEIGHTS nennt $name zweimal. Lass einen der beiden Einträge weg."
+    CPU_WEIGHTS[$name]="$value"
+  done
+}
+cpu_weight_line() { [ -z "${CPU_WEIGHTS[$1]:-}" ] || say "    cpu_shares: ${CPU_WEIGHTS[$1]}"; }
+has_resources() { [ -n "${MEMORY_LIMITS[$1]:-}" ] || [ -n "${CPU_WEIGHTS[$1]:-}" ]; }
+resource_lines() { memory_limit_line "$1"; cpu_weight_line "$1"; }
 
 backup() {
   local version="$1" prune="${2:-prune}" stamp file
