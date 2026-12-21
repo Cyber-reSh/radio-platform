@@ -24,6 +24,10 @@ final readonly class LiveSnapshot
         public string $encoderState,
         public int $encoderRestarts,
         public ?\DateTimeImmutable $updatedAt,
+        /** Störungen im Datenstrom der Quelle in den letzten $streamErrorHours Stunden. */
+        public int $streamErrors = 0,
+        public int $streamErrorHours = 24,
+        public ?\DateTimeImmutable $lastStreamErrorAt = null,
     ) {
     }
 
@@ -42,6 +46,9 @@ final readonly class LiveSnapshot
             'encoder_state' => $this->encoderState,
             'encoder_restarts' => $this->encoderRestarts,
             'updated_at' => $this->updatedAt?->format(\DATE_ATOM),
+            'stream_errors' => $this->streamErrors,
+            'stream_error_hours' => $this->streamErrorHours,
+            'last_stream_error_at' => $this->lastStreamErrorAt?->format(\DATE_ATOM),
         ];
     }
 
@@ -66,6 +73,9 @@ final readonly class LiveSnapshot
             (string) ($data['encoder_state'] ?? LivePoller::ENCODER_UNKNOWN),
             (int) ($data['encoder_restarts'] ?? 0),
             $updatedAt,
+            (int) ($data['stream_errors'] ?? 0),
+            (int) ($data['stream_error_hours'] ?? 24),
+            isset($data['last_stream_error_at']) && \is_string($data['last_stream_error_at']) ? new \DateTimeImmutable($data['last_stream_error_at']) : null,
         );
     }
 }

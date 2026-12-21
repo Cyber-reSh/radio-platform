@@ -19,7 +19,9 @@ class SourceEvent
     public const DISCONNECTED = 'source_disconnected';
     public const REJECTED = 'source_rejected';
     public const METADATA = 'metadata';
-    public const TYPES = [self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA];
+    /** Fehler im Datenstrom der Quelle (etwa ein kaputtes Paket); der Encoder startet danach neu. */
+    public const STREAM_ERROR = 'stream_error';
+    public const TYPES = [self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR];
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

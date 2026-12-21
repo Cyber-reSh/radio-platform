@@ -155,6 +155,10 @@ export interface LiveSnapshot {
   encoder_state: EncoderState
   encoder_restarts: number
   updated_at: string | null
+  /** Fehler im Datenstrom der Quelle in den letzten stream_error_hours Stunden. */
+  stream_errors?: number
+  stream_error_hours?: number
+  last_stream_error_at?: string | null
 }
 
 export interface LiveResponse {

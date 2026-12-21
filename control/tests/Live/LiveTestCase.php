@@ -7,6 +7,7 @@ namespace App\Tests\Live;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Live\Application\LivePoller;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
@@ -54,7 +55,10 @@ abstract class LiveTestCase extends ApiTestCase
         /** @var PlatformConfig $platform */
         $platform = $this->service(PlatformConfig::class);
 
-        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger());
+        /** @var SettingsRegistry $settings */
+        $settings = $this->service(SettingsRegistry::class);
+
+        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings);
     }
 
     protected function icecastFixture(): string

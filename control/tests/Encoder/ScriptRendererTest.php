@@ -70,7 +70,9 @@ final class ScriptRendererTest extends ApiTestCase
         $script = $this->render($this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST));
 
         self::assertStringContainsString('clock.assign_new(id="shout-takt", on_error=stream_error, [live])', $script);
-        self::assertMatchesRegularExpression('/def stream_error\(err\) =\n  log\.severe\([^\n]+\)\n  shutdown\(code=75\)\nend/', $script);
+        // Die Meldung an die Steuerung geht vor dem Ende des Prozesses raus und wartet auf die Antwort (Issue 3).
+        self::assertMatchesRegularExpression('/def stream_error\(err\) =\n  log\.severe\([^\n]+\)\n  post_event\("stream_error", \[\("kind", error\.kind\(err\)\), \("message", error\.message\(err\)\)\]\)\n  shutdown\(code=75\)\nend/', $script);
+        self::assertStringContainsString("def send_event(kind, data) =\n  thread.run(fast=false, {post_event(kind, data)})\nend", $script);
         self::assertStringNotContainsString('der Takt läuft weiter', $script);
     }
 

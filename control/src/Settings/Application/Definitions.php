@@ -66,6 +66,8 @@ final class Definitions
                 'So viel Ton verarbeitet der Encoder je Schritt. Größere Blöcke sparen Rechenzeit, vor allem mit Klangbearbeitung, und verzögern den Ton um die Blocklänge. Eine Änderung startet die Encoder aller Sender neu.', 20, 100, 'Millisekunden'),
             new SettingDefinition('live.poll_interval_seconds', 'Abfrage der Live-Daten', SettingDefinition::TYPE_INT, 10,
                 'In diesem Abstand werden Hörerzahlen und Zustand der Encoder abgefragt.', 2, 300, 'Sekunden'),
+            new SettingDefinition('live.stream_error_window_hours', 'Zeitraum für Störungen der Quelle', SettingDefinition::TYPE_INT, 24,
+                'Die Live-Ansicht zählt Fehler im Datenstrom der Quelle über diesen Zeitraum. Häufen sie sich, liegt die Ursache meist am Sendeprogramm.', 1, 168, 'Stunden'),
             new SettingDefinition('live.stale_after_seconds', 'Live-Daten veraltet nach', SettingDefinition::TYPE_INT, 30,
                 'Ist der letzte Stand der Live-Daten älter, zeigen Leitstand und Reiter Live ihn als veraltet an.', 5, 3600, 'Sekunden'),
             new SettingDefinition('status.played_history_size', 'Länge der Titelliste', SettingDefinition::TYPE_INT, 10,

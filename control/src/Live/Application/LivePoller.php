@@ -6,6 +6,7 @@ namespace App\Live\Application;
 
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
@@ -35,6 +36,7 @@ final readonly class LivePoller
         private PlatformConfig $platform,
         private ClockInterface $clock,
         private LoggerInterface $logger,
+        private SettingsRegistry $settings,
     ) {
     }
 
@@ -44,6 +46,8 @@ final readonly class LivePoller
         $mounts = $this->icecastListeners();
         $agent = $this->agentStatus();
         $day = $now->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d');
+        $errorHours = $this->settings->int('live.stream_error_window_hours');
+        $errorsSince = $now->modify(sprintf('-%d hours', $errorHours));
 
         /** @var list<Station> $stations */
         $stations = $this->em->getRepository(Station::class)->findBy([], ['slug' => 'ASC']);
@@ -82,6 +86,7 @@ final readonly class LivePoller
                 $encoder['state'] ?? $previous->encoderState ?? self::ENCODER_UNKNOWN,
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
+                ...$this->streamErrors($station, $errorsSince, $errorHours),
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());
@@ -170,6 +175,21 @@ final readonly class LivePoller
             ->getQuery()->getOneOrNullResult();
 
         return $last instanceof SourceEvent && $last->type() === SourceEvent::CONNECTED;
+    }
+
+    /** @return array{int, int, ?\DateTimeImmutable} Anzahl im Fenster, Fenster in Stunden, Zeitpunkt der letzten Störung */
+    private function streamErrors(Station $station, \DateTimeImmutable $since, int $hours): array
+    {
+        $row = $this->em->createQueryBuilder()
+            ->select('COUNT(e.id) AS total', 'MAX(e.occurredAt) AS last')->from(SourceEvent::class, 'e')
+            ->where('e.station = :station')->andWhere('e.type = :type')->andWhere('e.occurredAt >= :since')
+            ->setParameter('station', $station->id(), 'uuid')
+            ->setParameter('type', SourceEvent::STREAM_ERROR)
+            ->setParameter('since', $since, \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE)
+            ->getQuery()->getSingleResult();
+        $last = $row['last'] ?? null;
+
+        return [(int) $row['total'], $hours, \is_string($last) ? new \DateTimeImmutable($last) : ($last instanceof \DateTimeImmutable ? $last : null)];
     }
 
     private function currentTitle(Station $station): ?string

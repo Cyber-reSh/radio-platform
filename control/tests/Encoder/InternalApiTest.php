@@ -98,6 +98,17 @@ final class InternalApiTest extends ApiTestCase
         self::assertNull($open);
     }
 
+    /** Ein Fehler im Datenstrom der Quelle kommt als Ereignis an (Issue 3), bevor der Encoder neu startet. */
+    public function testStreamErrorEventIsStored(): void
+    {
+        $this->createStation('visador');
+        $this->event('stream_error', [['kind', 'ffmpeg'], ['message', 'Invalid data found when processing input']], 1_797_000_000);
+
+        $events = $this->em()->getRepository(SourceEvent::class)->findBy(['type' => SourceEvent::STREAM_ERROR]);
+        self::assertCount(1, $events);
+        self::assertSame(['kind' => 'ffmpeg', 'message' => 'Invalid data found when processing input'], $events[0]->data());
+    }
+
     public function testLatin1TitleIsStoredAsUtf8(): void
     {
         $this->createStation('visador');
