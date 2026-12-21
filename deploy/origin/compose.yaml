@@ -255,6 +255,11 @@ services:
       # Von diesen Netzen nimmt das Gateway die Absender-Adresse per PROXY-Protokoll an (Traefik der Plattform).
       INGEST_TRUSTED_PROXIES: ${INGEST_TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       INGEST_HEADER_MAX_BYTES: ${INGEST_HEADER_MAX_BYTES:-16384}
+      INGEST_MAX_CONNECTIONS: ${INGEST_MAX_CONNECTIONS:-200}
+      INGEST_MAX_PER_SENDER: ${INGEST_MAX_PER_SENDER:-10}
+      INGEST_FAIL_LIMIT: ${INGEST_FAIL_LIMIT:-10}
+      INGEST_FAIL_WINDOW: ${INGEST_FAIL_WINDOW:-10m}
+      INGEST_BLOCK_DURATION: ${INGEST_BLOCK_DURATION:-15m}
       CORS_EXPOSE_HEADERS: ${CORS_EXPOSE_HEADERS:-icy-name, icy-genre, icy-br, icy-description, icy-url}
     volumes:
       - balancer-data:/data

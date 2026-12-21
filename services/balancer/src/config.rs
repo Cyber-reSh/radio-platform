@@ -116,6 +116,13 @@ impl Config {
                         .unwrap_or_else(|| "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".into()),
                 )
                 .map_err(|problem| format!("INGEST_TRUSTED_PROXIES: {problem}"))?,
+                guard: crate::ingest_guard::GuardSettings {
+                    max_connections: count(&get, "INGEST_MAX_CONNECTIONS", 200, 1, 100_000)?,
+                    max_per_sender: count(&get, "INGEST_MAX_PER_SENDER", 10, 1, 1_000)?,
+                    fail_limit: count(&get, "INGEST_FAIL_LIMIT", 10, 0, 1_000)?,
+                    fail_window: duration(&get, "INGEST_FAIL_WINDOW", "10m", 1, 86_400)?,
+                    block_duration: duration(&get, "INGEST_BLOCK_DURATION", "15m", 1, 86_400)?,
+                },
             },
             listen,
             platform_host,
@@ -146,6 +153,22 @@ impl Config {
                 .transpose()?,
         })
     }
+}
+
+fn count(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: usize,
+    min: usize,
+    max: usize,
+) -> Result<usize, String> {
+    let Some(raw) = get(name) else {
+        return Ok(default);
+    };
+    raw.parse::<usize>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("{name} muss eine Zahl zwischen {min} und {max} sein, etwa {default}, ist aber „{raw}“."))
 }
 
 fn duration(
@@ -240,6 +263,11 @@ mod tests {
             "icy-name, icy-genre, icy-br, icy-description, icy-url"
         );
         assert_eq!(c.ingest.encoder_host, "encoder");
+        assert_eq!(c.ingest.guard.max_connections, 200);
+        assert_eq!(c.ingest.guard.max_per_sender, 10);
+        assert_eq!(c.ingest.guard.fail_limit, 10);
+        assert_eq!(c.ingest.guard.fail_window, Duration::from_secs(600));
+        assert_eq!(c.ingest.guard.block_duration, Duration::from_secs(900));
 
         let c = Config::from_lookup(lookup(&[
             ("PLATFORM_HOST", "s"),
@@ -249,6 +277,10 @@ mod tests {
             ("INGEST_HEADER_MAX_BYTES", "4096"),
             ("INGEST_HEADER_TIMEOUT", "3s"),
             ("ENCODER_HOST", "encoder-2"),
+            ("INGEST_MAX_CONNECTIONS", "5"),
+            ("INGEST_MAX_PER_SENDER", "2"),
+            ("INGEST_FAIL_LIMIT", "0"),
+            ("INGEST_BLOCK_DURATION", "1m"),
             ("CORS_EXPOSE_HEADERS", "icy-name"),
         ]))
         .unwrap();
@@ -257,6 +289,10 @@ mod tests {
         assert_eq!(c.ingest.header_max_bytes, 4096);
         assert_eq!(c.ingest.header_timeout, Duration::from_secs(3));
         assert_eq!(c.ingest.encoder_host, "encoder-2");
+        assert_eq!(c.ingest.guard.max_connections, 5);
+        assert_eq!(c.ingest.guard.max_per_sender, 2);
+        assert_eq!(c.ingest.guard.fail_limit, 0);
+        assert_eq!(c.ingest.guard.block_duration, Duration::from_secs(60));
 
         for (name, value, expected) in [
             (
@@ -266,6 +302,15 @@ mod tests {
             ),
             ("INGEST_HEADER_MAX_BYTES", "100", "zwischen 1024 und 65536"),
             ("ENCODER_HOST", "enc oder", "ENCODER_HOST muss"),
+            ("INGEST_MAX_CONNECTIONS", "0", "zwischen 1 und 100000"),
+            (
+                "INGEST_MAX_PER_SENDER",
+                "viele",
+                "INGEST_MAX_PER_SENDER muss",
+            ),
+            ("INGEST_FAIL_LIMIT", "-1", "zwischen 0 und 1000"),
+            ("INGEST_FAIL_WINDOW", "0s", "INGEST_FAIL_WINDOW muss"),
+            ("INGEST_BLOCK_DURATION", "2d", "INGEST_BLOCK_DURATION muss"),
             (
                 "CORS_EXPOSE_HEADERS",
                 "icy name;",

@@ -5,10 +5,12 @@
 //! Ein HTTP-Proxy reicht hier nicht: Sendeprogramme schicken den Ton ohne Content-Length und ohne Chunked-Kodierung,
 //! ein HTTP-Server liest dann einen leeren Körper. Traefik beendet TLS und reicht die Verbindung als TCP hierher.
 
+use crate::ingest_guard::{Denied, Guard, GuardSettings};
 use crate::proxy_protocol::{self, Cidr, Parsed};
 use crate::refresh::{current, SharedTable};
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tracing::{info, warn};
@@ -25,6 +27,8 @@ pub struct IngestSettings {
     pub connect_timeout: Duration,
     /// Nur von diesen Adressen wird ein PROXY-Kopf mit der Adresse des Absenders gelesen.
     pub trusted_proxies: Vec<Cidr>,
+    /// Grenzen für gleichzeitige Verbindungen und Sperre nach Fehlversuchen.
+    pub guard: GuardSettings,
 }
 
 pub const NO_HOST: &str = "Dein Sendeprogramm schickt keinen Servernamen mit. Trag als Server die Adresse der Zuspielung aus der Oberfläche ein (etwa kürzel.in.example.org), keine IP-Adresse.";
@@ -68,7 +72,37 @@ pub fn refusal(status: &str, message: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Meldung für die Sendeprogramme, wenn das Gateway voll ist.
+pub const BUSY: &str = "Das Gateway der Plattform hat gerade zu viele Zuspielungen offen. Verbinde dich in einer Minute noch einmal; bleibt es so, gib dem Betreiber der Plattform Bescheid.";
+pub const TOO_MANY: &str = "Von deiner Adresse laufen schon zu viele Zuspielungen gleichzeitig. Beende die nicht benötigten Verbindungen im Sendeprogramm oder warte, bis sie geschlossen sind.";
+
+fn blocked_message(left: Duration) -> String {
+    let minutes = left.as_secs().div_ceil(60).max(1);
+    format!("Von deiner Adresse kamen zu viele Anmeldungen mit falschem Passwort oder Mountpunkt. Die Zuspielung ist für etwa {minutes} Minuten gesperrt. Prüfe Passwort und Mountpunkt im Sendeprogramm und versuche es danach noch einmal.")
+}
+
+/// `true`, wenn der Encoder die Anmeldung mit 401 oder 403 abgelehnt hat.
+pub fn is_rejection(first_bytes: &[u8]) -> bool {
+    let line = first_bytes.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    let text = String::from_utf8_lossy(line);
+    let mut parts = text.split_whitespace();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(proto), Some("401" | "403")) if proto.starts_with("HTTP/") || proto.starts_with("ICE/")
+    )
+}
+
 pub async fn serve(listener: TcpListener, table: SharedTable, settings: IngestSettings) {
+    let guard = Guard::new(settings.guard.clone());
+    {
+        let guard = guard.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                guard.sweep(Instant::now());
+            }
+        });
+    }
     if let Ok(addr) = listener.local_addr() {
         info!("Gateway für die Zuspielung läuft auf {addr}.");
     }
@@ -81,8 +115,9 @@ pub async fn serve(listener: TcpListener, table: SharedTable, settings: IngestSe
                     .any(|net| net.contains(peer.ip()));
                 let table = table.clone();
                 let settings = settings.clone();
+                let guard = guard.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle(stream, peer, trusted, &table, &settings).await {
+                    if let Err(e) = handle(stream, peer, trusted, &table, &settings, &guard).await {
                         warn!("Zuspielung von {peer} beendet: {e}");
                     }
                 });
@@ -106,7 +141,15 @@ async fn handle(
     trusted: bool,
     table: &SharedTable,
     settings: &IngestSettings,
+    guard: &Arc<Guard>,
 ) -> std::io::Result<()> {
+    let mut slot = match guard.enter() {
+        Ok(slot) => slot,
+        Err(_) => {
+            warn!("Zuspielung von {peer} abgewiesen: Gateway ist voll.");
+            return refuse(&mut client, "503 Service Unavailable", BUSY).await;
+        }
+    };
     let mut buffer = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let mut sender = peer;
@@ -146,6 +189,17 @@ async fn handle(
         Ok(Err(e)) => return Err(e),
     };
 
+    match guard.identify(&mut slot, sender.ip(), Instant::now()) {
+        Ok(()) => {}
+        Err(Denied::Blocked(left)) => {
+            warn!("Zuspielung von {sender} abgewiesen: wegen Fehlversuchen gesperrt.");
+            return refuse(&mut client, "429 Too Many Requests", &blocked_message(left)).await;
+        }
+        Err(_) => {
+            warn!("Zuspielung von {sender} abgewiesen: zu viele gleichzeitige Verbindungen.");
+            return refuse(&mut client, "429 Too Many Requests", TOO_MANY).await;
+        }
+    }
     let Some(host) = host_header(&buffer[..end]) else {
         return refuse(&mut client, "400 Bad Request", NO_HOST).await;
     };
@@ -172,8 +226,30 @@ async fn handle(
     info!("Zuspielung von {sender} für „{host}“ an den Encoder weitergegeben.");
     let _ = encoder.set_nodelay(true);
     encoder.write_all(&buffer).await?;
-    tokio::io::copy_bidirectional(&mut client, &mut encoder).await?;
-    Ok(())
+    // Die erste Antwort des Encoders zeigt, ob die Anmeldung abgelehnt wurde; der Rest geht unverändert durch.
+    let (mut client_read, mut client_write) = client.into_split();
+    let (mut encoder_read, mut encoder_write) = encoder.into_split();
+    let upstream = tokio::io::copy(&mut client_read, &mut encoder_write);
+    let downstream = async {
+        let mut first = [0u8; 512];
+        let n = encoder_read.read(&mut first).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        if is_rejection(&first[..n]) && guard.record_failure(sender.ip(), Instant::now()) {
+            warn!(
+                "Absender {sender} ist nach zu vielen Fehlversuchen für {} Minuten gesperrt.",
+                settings.guard.block_duration.as_secs().div_ceil(60)
+            );
+        }
+        client_write.write_all(&first[..n]).await?;
+        tokio::io::copy(&mut encoder_read, &mut client_write).await?;
+        Ok::<(), std::io::Error>(())
+    };
+    tokio::select! {
+        r = upstream => r.map(|_| ()),
+        r = downstream => r,
+    }
 }
 
 #[cfg(test)]
@@ -203,6 +279,23 @@ mod tests {
             host_header(b"SOURCE /live ICE/1.0\r\nice-name: x\r\n\r\n"),
             None
         );
+    }
+
+    #[test]
+    fn detects_rejection_responses() {
+        assert!(is_rejection(b"HTTP/1.0 401 Unauthorized\r\n\r\n"));
+        assert!(is_rejection(b"HTTP/1.1 403 Forbidden\r\n"));
+        assert!(is_rejection(b"ICE/1.0 401 Unauthorized\r\n"));
+        assert!(!is_rejection(b"HTTP/1.0 200 OK\r\n"));
+        assert!(!is_rejection(b"HTTP/1.1 100 Continue\r\n"));
+        assert!(!is_rejection(b"\x00\x01 garbage 401"));
+        assert!(!is_rejection(b""));
+    }
+
+    #[test]
+    fn blocked_message_names_minutes() {
+        assert!(blocked_message(Duration::from_secs(61)).contains("etwa 2 Minuten"));
+        assert!(blocked_message(Duration::from_secs(1)).contains("etwa 1 Minuten"));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-use balancer::ingest::{serve, IngestSettings, UNKNOWN_HOST};
+use balancer::ingest::{serve, IngestSettings, BUSY, TOO_MANY, UNKNOWN_HOST};
+use balancer::ingest_guard::GuardSettings;
 use balancer::refresh::SharedTable;
 use balancer::routing::{IngestEntry, RoutingTable};
 use std::sync::{Arc, RwLock};
@@ -15,6 +16,21 @@ async fn gateway_trusting(
     harbor_port: u16,
     header_max_bytes: usize,
     trusted: &str,
+) -> std::net::SocketAddr {
+    gateway_with(
+        harbor_port,
+        header_max_bytes,
+        trusted,
+        GuardSettings::default(),
+    )
+    .await
+}
+
+async fn gateway_with(
+    harbor_port: u16,
+    header_max_bytes: usize,
+    trusted: &str,
+    guard: GuardSettings,
 ) -> std::net::SocketAddr {
     let table = RoutingTable {
         version: "v1".into(),
@@ -37,6 +53,7 @@ async fn gateway_trusting(
             header_timeout: Duration::from_secs(2),
             connect_timeout: Duration::from_secs(2),
             trusted_proxies: balancer::proxy_protocol::Cidr::parse_list(trusted).unwrap(),
+            guard,
         },
     ));
     addr
@@ -186,4 +203,128 @@ async fn proxy_header_from_others_is_refused() {
         "{}",
         String::from_utf8_lossy(&answer)
     );
+}
+
+/// Harbor, der jede Verbindung annimmt und offen hält, ohne zu antworten.
+async fn silent_harbor() -> u16 {
+    let harbor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = harbor.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = harbor.accept().await {
+            held.push(socket);
+        }
+    });
+    port
+}
+
+async fn answer_of(addr: std::net::SocketAddr) -> String {
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client.write_all(REQUEST).await.unwrap();
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(3), client.read_to_string(&mut answer))
+        .await
+        .unwrap()
+        .unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn connections_per_sender_are_limited() {
+    let port = silent_harbor().await;
+    let guard = GuardSettings {
+        max_per_sender: 2,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_all(REQUEST).await.unwrap();
+        open.push(client);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let answer = answer_of(addr).await;
+    assert!(answer.starts_with("HTTP/1.0 429"), "{answer}");
+    assert!(answer.contains(TOO_MANY));
+    // Schließt eine Verbindung, ist wieder Platz.
+    drop(open.pop());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client.write_all(REQUEST).await.unwrap();
+    let mut first = [0u8; 16];
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), client.read(&mut first))
+            .await
+            .is_err(),
+        "Verbindung sollte angenommen sein und auf den Encoder warten"
+    );
+}
+
+#[tokio::test]
+async fn total_connections_are_limited() {
+    let port = silent_harbor().await;
+    let guard = GuardSettings {
+        max_connections: 1,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    let mut held = TcpStream::connect(addr).await.unwrap();
+    held.write_all(REQUEST).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let answer = answer_of(addr).await;
+    assert!(answer.starts_with("HTTP/1.0 503"), "{answer}");
+    assert!(answer.contains(BUSY));
+}
+
+#[tokio::test]
+async fn rejected_logins_block_the_sender() {
+    // Harbor lehnt jede Anmeldung ab, wie Liquidsoap bei falschem Passwort.
+    let harbor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = harbor.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = harbor.accept().await {
+            tokio::spawn(async move {
+                let mut buffer = [0u8; 1024];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket.write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n").await;
+            });
+        }
+    });
+    let guard = GuardSettings {
+        fail_limit: 2,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    for _ in 0..2 {
+        let answer = answer_of(addr).await;
+        assert!(answer.starts_with("HTTP/1.0 401"), "{answer}");
+    }
+    let answer = answer_of(addr).await;
+    assert!(answer.starts_with("HTTP/1.0 429"), "{answer}");
+    assert!(answer.contains("gesperrt"), "{answer}");
+}
+
+#[tokio::test]
+async fn limit_zero_keeps_accepting_after_rejections() {
+    let harbor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = harbor.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = harbor.accept().await {
+            tokio::spawn(async move {
+                let mut buffer = [0u8; 1024];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket.write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n").await;
+            });
+        }
+    });
+    let guard = GuardSettings {
+        fail_limit: 0,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    for _ in 0..5 {
+        let answer = answer_of(addr).await;
+        assert!(answer.starts_with("HTTP/1.0 401"), "{answer}");
+    }
 }
