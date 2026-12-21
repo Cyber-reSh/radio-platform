@@ -66,6 +66,25 @@ export interface ApiOptions {
   timeoutMs?: number
   /** Bei 401 nicht zur Anmeldung leiten (Anmelde- und Sitzungsabfragen). */
   allowUnauthorized?: boolean
+  /** Weitere Kopfzeilen, etwa das Token eines Links. */
+  headers?: Record<string, string>
+}
+
+/** Lädt eine Datei mit eigenen Kopfzeilen als Blob, etwa PDF oder Logo hinter dem Token eines Links. */
+export async function apiBlob(path: string, headers: Record<string, string> = {}): Promise<Blob> {
+  let response: Response
+  try {
+    response = await fetch(path, { credentials: 'same-origin', headers })
+  } catch {
+    throw new ApiError(0, 'network', 'Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuch es noch einmal.')
+  }
+  if (!response.ok) {
+    const isJson = (response.headers.get('Content-Type') ?? '').includes('json')
+    const payload = isJson ? ((await response.json().catch(() => null)) as ApiErrorBody | null)?.error : undefined
+    throw new ApiError(response.status, payload?.code ?? `http_${response.status}`, payload?.message ?? statusMessage(response.status))
+  }
+
+  return response.blob()
 }
 
 export async function api<T>(method: string, path: string, body?: unknown, options: ApiOptions = {}): Promise<T> {
@@ -76,7 +95,7 @@ export async function api<T>(method: string, path: string, body?: unknown, optio
     const init: RequestInit = {
       method,
       credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...options.headers },
       signal: controller.signal,
     }
     if (body instanceof FormData) {

@@ -18,9 +18,14 @@ export const routes: RouteRecordRaw[] = [
   { path: '/setup', component: () => import('./views/SetupView.vue'), meta: { public: true, title: 'Ersteinrichtung' } },
   { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, title: 'Anmelden' } },
   { path: '/password/forgot', component: () => import('./views/ForgotPasswordView.vue'), meta: { public: true, title: 'Passwort vergessen' } },
-  { path: '/password/reset/:token', component: () => import('./views/ResetPasswordView.vue'), meta: { public: true, title: 'Neues Passwort' } },
-  { path: '/invite/:token', component: () => import('./views/InvitationView.vue'), meta: { public: true, title: 'Einladung annehmen' } },
-  { path: '/shared/:token', component: () => import('./views/SharedReportView.vue'), meta: { public: true, title: 'Mediadaten' } },
+  // Das Token dieser Links steht im Fragment (#…), das der Browser nie an einen Server schickt. Links aus älteren
+  // Mails tragen es im Pfad und werden auf die neue Form umgeleitet.
+  { path: '/password/reset', component: () => import('./views/ResetPasswordView.vue'), meta: { public: true, title: 'Neues Passwort' } },
+  { path: '/password/reset/:token', redirect: (to) => ({ path: '/password/reset', hash: `#${String(to.params.token)}` }), meta: { public: true } },
+  { path: '/invite', component: () => import('./views/InvitationView.vue'), meta: { public: true, title: 'Einladung annehmen' } },
+  { path: '/invite/:token', redirect: (to) => ({ path: '/invite', hash: `#${String(to.params.token)}` }), meta: { public: true } },
+  { path: '/shared', component: () => import('./views/SharedReportView.vue'), meta: { public: true, title: 'Mediadaten' } },
+  { path: '/shared/:token', redirect: (to) => ({ path: '/shared', hash: `#${String(to.params.token)}` }), meta: { public: true } },
   {
     path: '/',
     component: Shell,

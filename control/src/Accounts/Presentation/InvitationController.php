@@ -16,6 +16,7 @@ use App\Shared\Application\PlatformConfig;
 use App\Shared\Mail\Mailer;
 use App\Shared\Mail\SpamFolderNotice;
 use App\Shared\Presentation\JsonInput;
+use App\Shared\Presentation\LinkToken;
 use App\Stations\Application\StationAccess;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
@@ -88,7 +89,7 @@ final readonly class InvitationController
 
         $sent = $this->mailer->send($email, $station !== null ? sprintf('Einladung ins Team von %s', $station->name()) : sprintf('Einladung in den Betrieb von %s', $this->settings->string('platform.name')), 'invitation', [
             'station' => $station?->name(), 'role' => self::ROLE_LABELS[$role], 'invited_by' => $actor->name(),
-            'url' => sprintf('https://%s/invite/%s', $this->platform->appHost, $token),
+            'url' => sprintf('https://%s/invite#%s', $this->platform->appHost, $token),
             'expires_at' => $expiresAt, 'hours' => $hours,
         ]);
         if (!$sent) {
@@ -98,6 +99,20 @@ final readonly class InvitationController
         return new JsonResponse(['message' => SpamFolderNotice::append(sprintf('Wir haben %s eine Einladung geschickt. Sie gilt %d Stunden.', $email, $hours))], 201);
     }
 
+    /** Einladung zum Token aus der Kopfzeile X-Link-Token. */
+    #[Route('/api/invitation', name: 'api_invitation_show', methods: ['GET'])]
+    public function showByHeader(Request $request): JsonResponse
+    {
+        return $this->show(LinkToken::from($request));
+    }
+
+    #[Route('/api/invitation/accept', name: 'api_invitation_accept', methods: ['POST'])]
+    public function acceptByHeader(Request $request): JsonResponse
+    {
+        return $this->accept(LinkToken::from($request), $request);
+    }
+
+    /** Für Links aus älteren Mails, die das Token im Pfad tragen. */
     #[Route('/api/invitations/{token}', name: 'api_invitations_show', methods: ['GET'], requirements: ['token' => '[a-f0-9]{64}'])]
     public function show(string $token): JsonResponse
     {

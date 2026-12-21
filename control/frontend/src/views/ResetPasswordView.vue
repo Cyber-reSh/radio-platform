@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import AuthFrame from '@/components/AuthFrame.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api } from '@/api'
+import { linkToken } from '@/lib/linkToken'
 import { useForm } from '@/lib/useForm'
 
 const route = useRoute()
@@ -13,7 +14,7 @@ const { busy, error, run } = useForm()
 
 async function submit(): Promise<void> {
   const result = await run(() =>
-    api<{ message: string }>('POST', '/api/password/reset', { token: String(route.params.token), password: password.value }, { allowUnauthorized: true }),
+    api<{ message: string }>('POST', '/api/password/reset', { token: linkToken(route) ?? '', password: password.value }, { allowUnauthorized: true }),
   )
   if (result) done.value = result.message
 }

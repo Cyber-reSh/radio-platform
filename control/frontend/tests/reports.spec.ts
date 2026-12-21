@@ -37,8 +37,8 @@ describe('Mediadaten', () => {
 
   it('zeigt beim abgelaufenen Link den Grund vom Server', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'not_found', message: 'Diese Freigabe ist abgelaufen. Frag beim Sender nach einem neuen Link.' } }), { status: 404, headers: { 'Content-Type': 'application/json' } })))
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/shared/:token', component: SharedReportView }] })
-    await router.push(`/shared/${'a'.repeat(64)}`)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/shared', component: SharedReportView }] })
+    await router.push(`/shared#${'a'.repeat(64)}`)
     const wrapper = mount({ template: '<RouterView />' }, { global: { plugins: [router] } })
     await flushPromises()
     expect(wrapper.text()).toContain('Diese Freigabe ist abgelaufen. Frag beim Sender nach einem neuen Link.')
@@ -48,13 +48,33 @@ describe('Mediadaten', () => {
   it('zeigt die freigegebenen Mediadaten ohne Anmeldung', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(report(true)), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetch)
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/shared/:token', component: SharedReportView }] })
-    await router.push(`/shared/${'b'.repeat(64)}`)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/shared', component: SharedReportView }] })
+    await router.push(`/shared#${'b'.repeat(64)}`)
     const wrapper = mount({ template: '<RouterView />' }, { global: { plugins: [router] } })
     await flushPromises()
-    expect(fetch).toHaveBeenCalledWith(`/api/shared/${'b'.repeat(64)}`, expect.anything())
+    // Das Token steht im Fragment und geht als Kopfzeile an die API, nie im Pfad (#71).
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/shared')
+    expect((init.headers as Record<string, string>)['X-Link-Token']).toBe('b'.repeat(64))
     expect(wrapper.find('[data-testid="report"]').text()).toContain('Visador Radio')
-    expect(wrapper.find('a[href="/api/x.pdf"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="shared-pdf"]').exists()).toBe(true)
+    expect(wrapper.html()).not.toContain('b'.repeat(64))
+  })
+
+  it('leitet Links mit Token im Pfad auf die Form mit Fragment um (#71)', async () => {
+    const { routes } = await import('../src/router')
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    const token = 'c'.repeat(64)
+    for (const [old, path] of [[`/shared/${token}`, '/shared'], [`/invite/${token}`, '/invite'], [`/password/reset/${token}`, '/password/reset']] as const) {
+      const target = router.resolve(old)
+      const record = target.matched[target.matched.length - 1]!
+      const redirect = typeof record.redirect === 'function' ? record.redirect(target, target) : record.redirect
+      expect(redirect).toEqual({ path, hash: `#${token}` })
+    }
+    const { linkToken } = await import('../src/lib/linkToken')
+    expect(linkToken({ hash: `#${token}` })).toBe(token)
+    expect(linkToken({ hash: '#kurz' })).toBeNull()
+    expect(linkToken({ hash: '' })).toBeNull()
   })
 
   it('erkennt Konten, die nur Werbekunde sind', () => {

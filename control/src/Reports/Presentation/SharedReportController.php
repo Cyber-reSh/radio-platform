@@ -13,7 +13,9 @@ use App\Stats\Application\PeriodCloser;
 use App\Stats\Domain\ReportVersion;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use App\Shared\Presentation\LinkToken;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -31,15 +33,36 @@ final readonly class SharedReportController
     ) {
     }
 
+    /** Mediadaten zum Token aus der Kopfzeile X-Link-Token; PDF und Logo lädt die Oberfläche ebenfalls mit Kopfzeile. */
+    #[Route('/api/shared', name: 'api_shared_report_by_header', methods: ['GET'])]
+    public function showByHeader(Request $request): JsonResponse
+    {
+        return $this->show(LinkToken::from($request), false);
+    }
+
+    #[Route('/api/shared/report.pdf', name: 'api_shared_report_pdf_by_header', methods: ['GET'])]
+    public function pdfByHeader(Request $request): Response
+    {
+        return $this->pdf(LinkToken::from($request));
+    }
+
+    #[Route('/api/shared/logo', name: 'api_shared_logo_by_header', methods: ['GET'])]
+    public function logoByHeader(Request $request): Response
+    {
+        return $this->logo(LinkToken::from($request));
+    }
+
+    /** Für Links aus der Zeit davor, die das Token im Pfad tragen. */
     #[Route('/api/shared/{token}', name: 'api_shared_report', requirements: ['token' => '[a-f0-9]{64}'], methods: ['GET'])]
-    public function show(string $token): JsonResponse
+    public function show(string $token, bool $tokenInPath = true): JsonResponse
     {
         [$share, $version, $branding] = $this->resolve($token);
+        $base = $tokenInPath ? '/api/shared/'.$token : '/api/shared';
 
         return new JsonResponse($this->report->build($version, $branding) + [
             'expires_at' => $share->toArray($this->clock->now())['expires_at'],
-            'pdf_url' => \sprintf('/api/shared/%s/report.pdf', $token),
-            'logo_url' => $branding?->logo() === null ? null : \sprintf('/api/shared/%s/logo', $token),
+            'pdf_url' => $base.'/report.pdf',
+            'logo_url' => $branding?->logo() === null ? null : $base.'/logo',
         ], 200, ['Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex']);
     }
 

@@ -41,6 +41,9 @@ security:
         - { path: ^/api/password/, roles: PUBLIC_ACCESS }
         - { path: '^/api/shared/[a-f0-9]{64}(/report\.pdf|/logo)?$', roles: PUBLIC_ACCESS, methods: [GET] }
         - { path: ^/api/invitations/[^/]+(/accept)?$, roles: PUBLIC_ACCESS, methods: [GET, POST] }
+        # Token in der Kopfzeile X-Link-Token statt im Pfad.
+        - { path: ^/api/invitation(/accept)?$, roles: PUBLIC_ACCESS, methods: [GET, POST] }
+        - { path: '^/api/shared(/report\.pdf|/logo)?$', roles: PUBLIC_ACCESS, methods: [GET] }
         - { path: ^/api/, roles: ROLE_USER }
 
 when@test:

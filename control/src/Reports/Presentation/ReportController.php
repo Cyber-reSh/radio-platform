@@ -177,7 +177,7 @@ final readonly class ReportController
         $this->em->flush();
 
         // Der Link steht nur in dieser Antwort; gespeichert ist allein sein Hash.
-        return new JsonResponse($share->toArray($now) + ['url' => \sprintf('https://%s/shared/%s', $this->platform->appHost, $token)], 201);
+        return new JsonResponse($share->toArray($now) + ['url' => \sprintf('https://%s/shared#%s', $this->platform->appHost, $token)], 201);
     }
 
     #[Route('/api/stations/{slug}/shares/{id}', name: 'api_report_share_revoke', methods: ['DELETE'])]

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AuthFrame from '@/components/AuthFrame.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
+import { INCOMPLETE_LINK, linkToken, linkTokenHeaders } from '@/lib/linkToken'
 import { setUser } from '@/session'
 import { useForm } from '@/lib/useForm'
 import type { Me } from '@/types'
@@ -17,18 +18,22 @@ const loadError = ref<string | null>(null)
 const name = ref('')
 const password = ref('')
 const { busy, error, run } = useForm()
-const token = String(route.params.token)
+const token = linkToken(route)
 
 onMounted(async () => {
+  if (!token) {
+    loadError.value = INCOMPLETE_LINK
+    return
+  }
   try {
-    info.value = await api<InvitationInfo>('GET', `/api/invitations/${token}`, undefined, { allowUnauthorized: true })
+    info.value = await api<InvitationInfo>('GET', '/api/invitation', undefined, { allowUnauthorized: true, headers: linkTokenHeaders(token) })
   } catch (e) {
     loadError.value = errorMessage(e)
   }
 })
 
 async function submit(): Promise<void> {
-  const me = await run(() => api<Me>('POST', `/api/invitations/${token}/accept`, { name: name.value, password: password.value }, { allowUnauthorized: true }))
+  const me = await run(() => api<Me>('POST', '/api/invitation/accept', { name: name.value, password: password.value }, { allowUnauthorized: true, headers: linkTokenHeaders(token ?? '') }))
   if (!me) return
   setUser(me)
   await router.push('/')
