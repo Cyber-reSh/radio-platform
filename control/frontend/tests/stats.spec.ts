@@ -16,7 +16,7 @@ function totals(sessions: number, seconds: number) {
   }
 }
 
-function respond(sessions: number): string[] {
+function respond(sessions: number, comparison = true): string[] {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     calls.push(String(url))
@@ -31,7 +31,8 @@ function respond(sessions: number): string[] {
     return json({
       station: 'visador', from: '2026-12-01', to: '2026-12-17', timezone: 'Europe/Berlin', group,
       definitions: { min_session_duration_seconds: 90, session_merge_gap_seconds: 45 },
-      totals: totals(sessions, sessions * 1800), previous: totals(sessions ? 2 : 0, 2400), previous_year: totals(0, 0), rows,
+      totals: totals(sessions, sessions * 1800), previous: comparison ? totals(sessions ? 2 : 0, 2400) : null,
+      previous_year: comparison ? totals(0, 0) : null, recorded_since: comparison ? '2026-01-10' : '2026-11-30', rows,
     })
   }))
   return calls
@@ -73,6 +74,20 @@ describe('Statistik', () => {
     const { wrapper } = await open()
     expect(wrapper.find('[data-testid="stats-empty"]').text()).toBe('Für diesen Zeitraum gibt es noch keine Hördaten.')
     expect(wrapper.find('[data-testid="kpi-sessions"]').exists()).toBe(false)
+  })
+
+  it('zeigt statt eines Vergleichs einen Hinweis, wenn die Erfassung den Vorzeitraum nicht abdeckt (#80)', async () => {
+    respond(4, false)
+    const { wrapper } = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-17')
+    expect(wrapper.find('[data-testid="kpi-sessions"] .bc-kpi__value').text()).toBe('4')
+    expect(wrapper.find('[data-testid="kpi-listening_hours"]').text()).not.toContain('%')
+    expect(wrapper.get('[data-testid="stats-no-comparison"]').text()).toBe('Kein Vergleich mit dem Vorzeitraum: Die Erfassung begann am 30.11.2026.')
+    wrapper.unmount()
+
+    respond(4)
+    const covered = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-17')
+    expect(covered.wrapper.find('[data-testid="stats-no-comparison"]').exists()).toBe(false)
+    covered.wrapper.unmount()
   })
 
   it('zeigt Kennzahlen mit Vergleich und filtert nach Stream und Weg', async () => {

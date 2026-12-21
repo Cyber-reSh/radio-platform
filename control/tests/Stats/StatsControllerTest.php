@@ -33,7 +33,9 @@ final class StatsControllerTest extends ApiTestCase
         $this->assertStatus(200);
         self::assertIsArray($data);
         self::assertSame(3, $data['totals']['sessions']);
-        self::assertSame(1, $data['previous']['sessions']);
+        self::assertNull($data['previous'], 'Der 30.11. ist nur ab 23:50 Uhr erfasst: kein Vergleich (Issue 80).');
+        self::assertNull($data['previous_year']);
+        self::assertSame('2026-11-30', $data['recorded_since']);
         self::assertSame(60, $data['definitions']['min_session_duration_seconds']);
         self::assertSame(['web', 'radiode'], array_column($data['rows'], 'channel'));
 

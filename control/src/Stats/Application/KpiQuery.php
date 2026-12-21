@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Stats\Application;
 
 use App\Programme\Application\ShowSchedule;
+use App\Settings\Application\SettingsRegistry;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
 
@@ -34,8 +35,34 @@ final readonly class KpiQuery
         private ClockInterface $clock,
         private ShowSchedule $schedule,
         private OverlapQuery $overlap,
+        private SettingsRegistry $settings,
     )
     {
+    }
+
+    /** Früheste Stunde, für die der Sender verdichtete Daten hat; null, solange es keine gibt. */
+    public function recordedSince(string $stationId): ?\DateTimeImmutable
+    {
+        $first = $this->db->fetchOne('SELECT min(hour) FROM stats_hourly WHERE station_id = ?', [$stationId]);
+
+        return \is_string($first) ? new \DateTimeImmutable($first) : null;
+    }
+
+    /**
+     * Taugt der Zeitraum als Vergleich? Nur, wenn die Erfassung ihn weit genug abdeckt (Einstellung
+     * „stats.comparison_min_coverage_percent“). Begann sie erst mitten im Zeitraum, ergäbe der Vergleich Werte wie
+     * „+361.291 %“.
+     */
+    public function covers(StatsFilter $period): bool
+    {
+        $since = $this->recordedSince($period->stationId);
+        if ($since === null) {
+            return false;
+        }
+        $length = $period->to->getTimestamp() - $period->from->getTimestamp();
+        $gap = (int) floor($length * (100 - $this->settings->int('stats.comparison_min_coverage_percent')) / 100);
+
+        return $since->getTimestamp() <= $period->from->getTimestamp() + $gap;
     }
 
     /**

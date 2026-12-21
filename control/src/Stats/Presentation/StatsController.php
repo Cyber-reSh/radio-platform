@@ -61,8 +61,10 @@ final readonly class StatsController
                 'session_merge_gap_seconds' => $this->settings->int('stats.session_merge_gap'),
             ],
             'totals' => $this->kpis->totals($filter),
-            'previous' => $this->kpis->totals($filter->previous()),
-            'previous_year' => $this->kpis->totals($filter->previousYear()),
+            // Vergleiche nur, wenn die Erfassung den Vergleichszeitraum abdeckt; sonst null („kein Vergleich“).
+            'previous' => $this->kpis->covers($filter->previous()) ? $this->kpis->totals($filter->previous()) : null,
+            'previous_year' => $this->kpis->covers($filter->previousYear()) ? $this->kpis->totals($filter->previousYear()) : null,
+            'recorded_since' => $this->kpis->recordedSince($filter->stationId)?->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d'),
             'rows' => $this->kpis->rows($filter, $group),
         ]);
     }

@@ -49,6 +49,14 @@ const channels = computed(() => {
 })
 const unit = computed(() => (rangeDays(query.value.from, query.value.to) <= 2 ? 'hour' : 'day'))
 const totals = computed(() => timeline.value?.totals ?? null)
+/** Datum des Beginns der Erfassung, wenn sie den Vorzeitraum nicht abdeckt; sonst null. */
+const noComparison = computed(() => {
+  const since = timeline.value?.recorded_since
+  if (!timeline.value || timeline.value.previous || !since) return null
+  const [year, month, day] = since.split('-')
+
+  return `${day}.${month}.${year}`
+})
 const empty = computed(() => totals.value !== null && totals.value.sessions === 0)
 const groupInfo = computed(() => GROUPS.find((g) => g.key === group.value)!)
 const activePreset = computed(() => PRESETS.find((p) => {
@@ -76,7 +84,7 @@ const kpis = computed(() => {
   const lastYear = timeline.value.previous_year
   const figure = (key: string, label: string, value: (t: StatsTotals) => number | null, format: (v: number | null) => string, definition: string) => ({
     key, label, value: format(value(now)), definition,
-    previous: change(value(now), value(before)), previousYear: change(value(now), value(lastYear)),
+    previous: before ? change(value(now), value(before)) : null, previousYear: lastYear ? change(value(now), value(lastYear)) : null,
   })
   const min = timeline.value.definitions.min_session_duration_seconds
 
@@ -206,6 +214,7 @@ onMounted(async () => {
             </p>
           </div>
         </div>
+        <p v-if="noComparison" class="rp-hint" data-testid="stats-no-comparison">Kein Vergleich mit dem Vorzeitraum: Die Erfassung begann am {{ noComparison }}.</p>
         <details class="rp-guide rp-stats__definitions">
           <summary>So wird gezählt</summary>
           <ul>

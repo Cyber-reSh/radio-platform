@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Stats;
 
+use App\Settings\Application\SettingsRegistry;
 use App\Stats\Application\KpiQuery;
 use App\Stats\Application\StatsFilter;
 use App\Stations\Domain\Station;
@@ -130,6 +131,31 @@ final class KpiQueryTest extends ApiTestCase
             $stream === null ? null : $this->streamIdOf($this->station, $stream),
             $channel,
         );
+    }
+
+    /**
+     * Ein Vergleich zählt nur, wenn die Erfassung den Vergleichszeitraum weit genug abdeckt (Issue 80). Die Testdaten
+     * beginnen am 30.11. um 23:50 Uhr: Der 30.11. ist nur ein Bruchstück.
+     */
+    public function testComparisonNeedsCoverageOfThePeriod(): void
+    {
+        $day = $this->filter('2026-12-01', '2026-12-02');
+        self::assertEquals(new \DateTimeImmutable('2026-11-30 23:00:00'), $this->kpis()->recordedSince($this->station->id()->toRfc4122()));
+        self::assertFalse($this->kpis()->covers($day->previous()), 'Vom 30.11. sind nur die letzten 10 Minuten erfasst.');
+        self::assertFalse($this->kpis()->covers($day->previousYear()));
+        self::assertTrue($this->kpis()->covers($day), 'Der 01.12. ist ganz erfasst.');
+
+        // Vorgabe 90 %: Beginnt die Erfassung in den ersten 10 % des Zeitraums, gilt er als abgedeckt.
+        $twelveDays = $this->filter('2026-11-30', '2026-12-12');
+        self::assertTrue($this->kpis()->covers($twelveDays), '23 Stunden nach Beginn liegen in den ersten 10 % von 12 Tagen.');
+        $fiveDays = $this->filter('2026-11-30', '2026-12-05');
+        self::assertFalse($this->kpis()->covers($fiveDays));
+        $this->service(SettingsRegistry::class)->set('stats.comparison_min_coverage_percent', 75, null);
+        self::assertTrue($this->kpis()->covers($fiveDays), 'Mit 75 % reichen 23 Stunden Lücke bei 5 Tagen.');
+
+        $other = $this->createStation('wismar', 'wismar.fm');
+        self::assertNull($this->kpis()->recordedSince($other->id()->toRfc4122()));
+        self::assertFalse($this->kpis()->covers(new StatsFilter($other->id()->toRfc4122(), new \DateTimeImmutable('2026-12-01'), new \DateTimeImmutable('2026-12-02'))));
     }
 
     private function kpis(): KpiQuery
