@@ -90,6 +90,23 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertStringContainsString('fallback_dir ^ "/" ^ station_slug', $script);
     }
 
+    /**
+     * Solange die Quelle läuft, holt die Durchleitung den kodierten Ersatz nicht ab. Liquidsoap 2.4.7 kodiert ihn trotzdem
+     * bei jedem Takt weiter und sammelt ihn im Speicher (gemessen: nach zwei Stunden 570 MB und 92 % eines Kerns).
+     */
+    public function testEncodedFallbackIsDrainedWhileTheSourceRuns(): void
+    {
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('fallback_encoded = ffmpeg.encode.audio(', $script);
+        self::assertMatchesRegularExpression('~output\.dummy\(id="ersatz_ablauf", fallible=true, switch\(id="ersatz_ablauf_an", track_sensitive=false, \[\(\{program\.is_ready\(\)\}, fallback_encoded\)\]\)\)~', $script);
+
+        $withoutPassthrough = $this->render($this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'));
+        if (!str_contains($withoutPassthrough, 'fallback_encoded')) {
+            self::assertStringNotContainsString('ersatz_ablauf', $withoutPassthrough);
+        }
+    }
+
     public function testMismatchRendersMp3AsEncodedStream(): void
     {
         $station = $this->fixtureStation('test', 'Testsender', 8100);
