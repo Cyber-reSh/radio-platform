@@ -2,7 +2,8 @@
 # Gesamtlauf: control → encoder-agent → Liquidsoap → Icecast → balancer. Legt über die API einen Betreiber und einen
 # Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank,
 # die Hörerstatistik über Traefik und Vector sowie den Neustart nach einer Änderung.
-# Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen).
+# Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen),
+# CSP_CHECK=required (die Prüfung der Oberfläche im Browser ist Pflicht; ohne Browser oder Node gilt sie sonst als übersprungen).
 set -uo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
@@ -275,6 +276,26 @@ report $? "popup-seite des players" "$(printf '%s' "$out" | tail -c 40)"
 out="$(tools curl -s -D - -o /dev/null -H "Host: $STREAM_HOST" -H 'Origin: https://www.sender.example' 'http://balancer:8080/e2e/aac-high?src=e2e-player' | tr -d '\r')"
 printf '%s' "$out" | grep -q '^HTTP/1.1 302' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
 report $? "weiterleitung des streams trägt cors" "$(printf '%s' "$out" | head -n 1)"
+# Oberfläche im Browser (Issue 63): Jede Seite lädt angemeldet unter der Content-Security-Policy, die
+# deploy/origin/compose.yaml ausliefert; das Popup des Players lädt auf der Hörer-Adresse unter der Richtlinie, die es
+# selbst mitbringt. Vorher die Gegenprobe: Unter einer strengen Richtlinie muss der Prüfer Verstöße melden, sonst wäre
+# sein „ohne Verstoß“ nichts wert. Der Browser läuft auf diesem Rechner und erreicht die Container über ihre Adressen
+# im Netz des Prüfstands.
+container_ip() { docker inspect "$PROJECT-$1-1" --format "{{(index .NetworkSettings.Networks \"${PROJECT}_default\").IPAddress}}"; }
+csp_check() {
+  command -v node >/dev/null 2>&1 || { echo 'Node fehlt auf diesem Rechner (gebraucht wird Version 22 oder neuer).'; return 3; }
+  E2E_PASSWORD="$PASSWORD" node "$ROOT/tests/e2e/csp-check.mjs" --base "http://$(container_ip control):8080" \
+    --map "MAP *.radio.test $(container_ip traefik)" --email betrieb@example.org --station e2e "$@" 2>&1
+}
+out="$(csp_check --policy "default-src 'none'" --routes /login --expect-violations)"; rc=$?
+if [ $rc -eq 3 ] && [ "${CSP_CHECK:-auto}" != required ]; then
+  echo "ÜBERSPRUNGEN oberfläche im browser gegen die content-security-policy: $(printf '%s' "$out" | tail -n 1) Mit CSP_CHECK=required zählt das als Fehler."
+else
+  report $rc "gegenprobe: der browser-prüfer meldet verstöße gegen eine strenge richtlinie" "$out"
+  out="$(csp_check --own-policy-pages "http://e2e.out.radio.test/player/$player_id")"
+  report $? "oberfläche und popup des players laden ohne verstoß gegen ihre content-security-policy" "$out"
+fi
+
 api PATCH "/api/stations/e2e/players/$player_id" '{"enabled":false}' >/dev/null
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id.json")"
 printf '%s' "$out" | grep -q 'player_not_found' && printf '%s' "$out" | grep -q ' 404$'
