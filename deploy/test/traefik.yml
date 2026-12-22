@@ -48,8 +48,15 @@ tcp:
       rule: HostSNI(`*`)
       entryPoints: [ingest-legacy]
       service: ingest
+  # Wie im Betrieb stellt Traefik dem Gateway die Adresse des Absenders und den Port des Eingangs per PROXY-Protokoll
+  # voran; daran erkennt das Gateway die Zuspielung ohne TLS.
+  serversTransports:
+    ingest-client-address:
+      proxyProtocol:
+        version: 2
   services:
     ingest:
       loadBalancer:
+        serversTransport: ingest-client-address
         servers:
           - address: balancer:9000
