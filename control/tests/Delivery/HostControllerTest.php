@@ -131,7 +131,18 @@ final class HostControllerTest extends ApiTestCase
         self::assertStringStartsWith('Host(`listen.visador.example`) && (Path(`/player.js`)', $routers['custom-listen-visador-example-player-https']['rule']);
         self::assertSame(100, $routers['custom-listen-visador-example-player-https']['priority']);
         self::assertSame(['accessLogs' => false], $routers['custom-listen-visador-example-player-http']['observability']);
-        self::assertCount(4, $routers);
+        // Titel und Pegel beantwortet der Verteiler aus seinem Kurzzeitspeicher, auch auf eigenen Domains.
+        self::assertStringNotContainsString('now-playing', $routers['custom-listen-visador-example-player-https']['rule']);
+        foreach (['http', 'https'] as $scheme) {
+            $feed = $routers['custom-listen-visador-example-feed-'.$scheme];
+            self::assertSame('Host(`listen.visador.example`) && PathPrefix(`/now-playing`)', $feed['rule']);
+            self::assertSame('verteiler@file', $feed['service']);
+            self::assertSame(110, $feed['priority']);
+            self::assertSame(['accessLogs' => false], $feed['observability']);
+        }
+        self::assertSame($routers['custom-listen-visador-example-player-https']['tls'], $routers['custom-listen-visador-example-feed-https']['tls']);
+        self::assertArrayNotHasKey('tls', $routers['custom-listen-visador-example-feed-http']);
+        self::assertCount(6, $routers);
     }
 
     public function testTraefikConfigSkipsHostsWithoutDnsAndNeedsItsToken(): void

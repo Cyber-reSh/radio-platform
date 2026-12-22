@@ -255,6 +255,20 @@ report $? "einstellungen des players als json" "$out"
 out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id")"
 printf '%s' "$out" | json 'd["station"]["name"] != "" and "history" in d' | grep -qx True
 report $? "now-playing mit sendername" "$out"
+# Titel und Pegel beantwortet der Verteiler aus dem Kurzzeitspeicher: Die Frist aus control (X-Edge-Cache) geht nicht
+# an den Hörer, direkt bei control steht sie in der Antwort.
+out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id" | tr -d '\r')"
+printf '%s' "$out" | grep -q '^HTTP/1.1 200' && ! printf '%s' "$out" | grep -qi '^x-edge-cache:' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+report $? "titel kommt über den verteiler (ohne frist-kopfzeile, mit cors)" "$out"
+out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' "http://control:8080/now-playing.json?player=$player_id" | tr -d '\r')"
+printf '%s' "$out" | grep -qi '^x-edge-cache: ttl-ms=5000, stale-ms=60000$'
+report $? "control nennt dem verteiler die frist für titel" "$out"
+out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' 'http://traefik/now-playing/levels.json')"
+printf '%s' "$out" | grep -q '"peak"' && printf '%s' "$out" | grep -q ' 200$'
+report $? "pegel kommen über den verteiler" "$out"
+out="$(tools curl -s -w ' %{http_code}' -H 'Host: fremd.out.radio.test' 'http://traefik/now-playing.json')"
+printf '%s' "$out" | grep -q '"station_not_found"' && printf '%s' "$out" | grep -q ' 404$'
+report $? "titel unter einer adresse ohne sender: 404 mit erklärung" "$out"
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id")"
 printf '%s' "$out" | grep -q '<radio-player data-player=' && printf '%s' "$out" | grep -q ' 200$'
 report $? "popup-seite des players" "$(printf '%s' "$out" | tail -c 40)"

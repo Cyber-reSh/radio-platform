@@ -61,6 +61,7 @@ async fn run(config: Config) -> ExitCode {
     refresher.refresh().await;
 
     let upstream = upstream_client(config.upstream_connect_timeout);
+    let edge = Arc::new(balancer::edge::EdgeCache::new(config.edge.clone()));
     for addr in &config.listen {
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => listener,
@@ -77,6 +78,8 @@ async fn run(config: Config) -> ExitCode {
             proxy_origin: config.proxy_origin_url.clone(),
             cors_expose: config.cors_expose.clone(),
             trusted_proxies: std::sync::Arc::new(config.trusted_proxies.clone()),
+            edge: edge.clone(),
+            control_timeout: config.control_timeout,
         });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(

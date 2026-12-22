@@ -210,6 +210,12 @@ impl RoutingTable {
         list
     }
 
+    /// Sender einer Adresse, unter der Hörer ihn erreichen: Hörer-Adresse `<kürzel>.<out_domain>` oder eigener Host.
+    pub fn listener_station(&self, host: &str) -> Option<&str> {
+        let (host, _) = normalize(host, "/");
+        self.out_station(&host).or_else(|| self.host_station(&host))
+    }
+
     fn host_station(&self, host: &str) -> Option<&str> {
         self.hosts
             .iter()

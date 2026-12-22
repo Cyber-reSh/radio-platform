@@ -155,6 +155,36 @@ final class PublicPlayerControllerTest extends ApiTestCase
         self::assertStringContainsString('no-store', (string) $this->header('Cache-Control'));
     }
 
+    public function testTitleAndLevelsTellTheBalancerHowLongAnAnswerHolds(): void
+    {
+        $this->createPlayer();
+
+        // Vorgaben: Titel 5 Sekunden, bei einem Ausfall von control 60 Sekunden weiter; Pegel 500 ms.
+        $this->json('GET', '/now-playing.json', null, self::HOST);
+        self::assertSame('ttl-ms=5000, stale-ms=60000', $this->header('X-Edge-Cache'));
+        $this->json('GET', '/now-playing/levels.json', null, self::HOST);
+        self::assertSame('ttl-ms=500', $this->header('X-Edge-Cache'));
+
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('player.json_cache_seconds', 12, null);
+        $settings->set('player.json_stale_seconds', 0, null);
+        $settings->set('player.levels_cache_ms', 250, null);
+        $this->json('GET', '/now-playing.json', null, self::HOST);
+        self::assertSame('ttl-ms=12000, stale-ms=0', $this->header('X-Edge-Cache'));
+        $this->json('GET', '/now-playing/levels.json', null, self::HOST);
+        self::assertSame('ttl-ms=250', $this->header('X-Edge-Cache'));
+
+        // Ohne Zwischenspeicher nennt control keine Frist: Der Verteiler fragt dann jedes Mal.
+        $settings->set('player.json_cache_seconds', 0, null);
+        $this->json('GET', '/now-playing.json', null, self::HOST);
+        self::assertNull($this->header('X-Edge-Cache'));
+
+        // Einstellungen eines Players bleiben bei control und tragen keine Frist für den Verteiler.
+        $settings->set('player.json_cache_seconds', 5, null);
+        $this->json('GET', '/player/logo', null, self::HOST);
+        self::assertNull($this->header('X-Edge-Cache'));
+    }
+
     public function testPlayerPathsReachableDuringSetup(): void
     {
         $paths = $this->service(SettingsRegistry::class)->list('setup.exempt_paths');

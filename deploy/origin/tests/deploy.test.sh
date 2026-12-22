@@ -241,6 +241,14 @@ for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECO
   grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
   report $? "compose.yaml gibt $name an control weiter"
 done
+# Kurzzeitspeicher des Verteilers für Titel und Pegel (Issue 137): compose.yaml reicht jede Einstellung weiter.
+for name in EDGE_CACHE_PATHS EDGE_CACHE_QUERY_PARAMS EDGE_CACHE_QUERY_VALUE_MAX EDGE_CACHE_MAX_ENTRIES EDGE_CACHE_MAX_TTL \
+  EDGE_CACHE_MAX_STALE EDGE_CACHE_ERROR_TTL EDGE_CACHE_MAX_BODY_BYTES BALANCER_CONTROL_TIMEOUT; do
+  grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
+  report $? "compose.yaml gibt $name an den verteiler weiter"
+  grep -q "^$name=" "$(dirname "$SCRIPT")/.env.example"
+  report $? ".env.example beschreibt $name"
+done
 
 # Einstellungen der Statistik: andere Werte als die Vorgabe werden angenommen, Werte außerhalb der Grenzen erklärt.
 printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYTES=536870912 VECTOR_BATCH_MAX_EVENTS=200 >> "$WORK/.env"

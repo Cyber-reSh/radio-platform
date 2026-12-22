@@ -1,5 +1,6 @@
 //! HTTP-Seite des Verteilers: Weiterleitung oder Durchleitung zum Stream, Wiedergabelisten, Statusseiten.
 
+use crate::edge::{parse_policy, Answer, EdgeCache, EdgeRequest, Fetched, POLICY_HEADER};
 use crate::proxy_protocol::Cidr;
 use crate::refresh::{current, SharedTable};
 use crate::routing::{
@@ -26,6 +27,11 @@ pub const NO_TABLE: &str =
     "Der Verteiler hat noch keine Tabelle von control. Versuch es in einer Minute noch einmal.\n";
 pub const STATUS_UNAVAILABLE: &str =
     "Die Statusseite ist gerade nicht erreichbar. Versuch es in einer Minute noch einmal.\n";
+/// Derselbe Satz wie in control: Unter der Adresse gibt es keinen Sender.
+pub const EDGE_NO_STATION: &str =
+    "Unter dieser Adresse gibt es keinen Sender. Prüfe die Adresse im Einbettungscode.";
+pub const EDGE_UNAVAILABLE: &str =
+    "Titel und Pegel sind gerade nicht abrufbar. Der Player versucht es von selbst erneut.";
 
 /// Kopfzeilen der Antwort von Icecast, die beim Durchleiten mitgehen.
 const PASS_RESPONSE_HEADERS: [&str; 3] = ["content-type", "cache-control", "content-length"];
@@ -45,6 +51,10 @@ pub struct AppState {
     pub cors_expose: String,
     /// Proxys, deren `X-Forwarded-For` beim Durchleiten als Hörer-Adresse gilt (BALANCER_TRUSTED_PROXIES).
     pub trusted_proxies: Arc<Vec<Cidr>>,
+    /// Kurzzeitspeicher für Titel und Pegel aus control; alle Listener teilen ihn.
+    pub edge: Arc<EdgeCache>,
+    /// So lange wartet der Verteiler auf eine Antwort von control (BALANCER_CONTROL_TIMEOUT).
+    pub control_timeout: Duration,
 }
 
 /// Adresse des Hörers für durchgeleitete Streams. Kommt die Anfrage von einem vertrauten Proxy, gilt aus dessen
@@ -143,6 +153,9 @@ async fn respond(state: &AppState, request: Request) -> Response {
         listener_ip(peer, request.headers(), &state.trusted_proxies).map(|ip| ip.to_string());
 
     let raw_query = request.uri().query().unwrap_or("");
+    if let Some(edge_request) = state.edge.request(&host, request.uri().path(), raw_query) {
+        return edge(state, &table, &edge_request).await;
+    }
     match resolve_request(&table, &host, state.port, request.uri().path(), raw_query) {
         None => text(StatusCode::NOT_FOUND, NOT_FOUND),
         Some(Target::Stream(entry)) => match entry.mode {
@@ -270,6 +283,96 @@ fn playlist(
         .into_response()
 }
 
+/// Fehler in der Form, die der Player von control kennt: `{"error": {"code": "...", "message": "..."}}`.
+fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (
+        status,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"error": {"code": code, "message": message}})),
+    )
+        .into_response()
+}
+
+/// Titel und Pegel des Players: aus dem Kurzzeitspeicher oder einmal je Frist von control.
+async fn edge(state: &AppState, table: &RoutingTable, request: &EdgeRequest) -> Response {
+    if table.listener_station(&request.host).is_none() {
+        return json_error(StatusCode::NOT_FOUND, "station_not_found", EDGE_NO_STATION);
+    }
+    let answer = state
+        .edge
+        .get_or_fetch(&request.key, || fetch_from_control(state, request))
+        .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(problem) => {
+            warn!(
+                "control liefert {} für {} nicht: {problem}",
+                request.upstream, request.host
+            );
+            return json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "control_unavailable",
+                EDGE_UNAVAILABLE,
+            );
+        }
+    };
+    let mut out = Response::builder().status(answer.status);
+    if let Some(value) = answer.content_type {
+        out = out.header(header::CONTENT_TYPE, value);
+    }
+    out.header(
+        header::CACHE_CONTROL,
+        answer
+            .cache_control
+            .unwrap_or_else(|| HeaderValue::from_static("no-store")),
+    )
+    .body(Body::from(answer.body))
+    .unwrap_or_else(|_| {
+        json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "control_unavailable",
+            EDGE_UNAVAILABLE,
+        )
+    })
+}
+
+/// Holt eine Antwort bei control. Die Adresse des Hörers geht als `Host` mit, darüber ordnet control den Sender zu.
+async fn fetch_from_control(state: &AppState, request: &EdgeRequest) -> Result<Fetched, String> {
+    let url = state
+        .control_url
+        .join(&request.upstream)
+        .map_err(|e| format!("Adresse bei control nicht lesbar: {e}"))?;
+    let response = state
+        .client
+        .get(url)
+        .header(header::HOST, request.host.as_str())
+        .timeout(state.control_timeout)
+        .send()
+        .await
+        .map_err(|e| format!("control antwortet nicht: {e}"))?;
+    let status = response.status().as_u16();
+    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let cache_control = response.headers().get(header::CACHE_CONTROL).cloned();
+    let policy = response
+        .headers()
+        .get(POLICY_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_policy);
+    let body = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Antwort von control bricht ab: {e}"))?;
+    Ok(Fetched {
+        answer: Answer {
+            status,
+            content_type,
+            cache_control,
+            body,
+        },
+        policy,
+    })
+}
+
 async fn status(state: &AppState, station: &str, format: &str, query: &str) -> Response {
     let Ok(url) = state
         .control_url
@@ -280,7 +383,7 @@ async fn status(state: &AppState, station: &str, format: &str, query: &str) -> R
     let response = match state
         .client
         .get(url)
-        .timeout(Duration::from_secs(10))
+        .timeout(state.control_timeout)
         .send()
         .await
     {

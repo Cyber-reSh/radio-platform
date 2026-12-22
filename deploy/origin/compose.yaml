@@ -305,6 +305,17 @@ services:
       INGEST_FAIL_WINDOW: ${INGEST_FAIL_WINDOW:-10m}
       INGEST_BLOCK_DURATION: ${INGEST_BLOCK_DURATION:-15m}
       CORS_EXPOSE_HEADERS: ${CORS_EXPOSE_HEADERS:-icy-name, icy-genre, icy-br, icy-description, icy-url}
+      # Kurzzeitspeicher für Titel und Pegel des Players: Der Verteiler fragt control je Sender einmal je Frist,
+      # gleich wie viele Player laufen. Die Fristen selbst nennt control (Einstellungen der Oberfläche, Bereich Player).
+      EDGE_CACHE_PATHS: ${EDGE_CACHE_PATHS:-/now-playing.json,/now-playing/levels.json}
+      EDGE_CACHE_QUERY_PARAMS: ${EDGE_CACHE_QUERY_PARAMS:-player}
+      EDGE_CACHE_QUERY_VALUE_MAX: ${EDGE_CACHE_QUERY_VALUE_MAX:-64}
+      EDGE_CACHE_MAX_ENTRIES: ${EDGE_CACHE_MAX_ENTRIES:-2048}
+      EDGE_CACHE_MAX_TTL: ${EDGE_CACHE_MAX_TTL:-5m}
+      EDGE_CACHE_MAX_STALE: ${EDGE_CACHE_MAX_STALE:-10m}
+      EDGE_CACHE_ERROR_TTL: ${EDGE_CACHE_ERROR_TTL:-2s}
+      EDGE_CACHE_MAX_BODY_BYTES: ${EDGE_CACHE_MAX_BODY_BYTES:-65536}
+      BALANCER_CONTROL_TIMEOUT: ${BALANCER_CONTROL_TIMEOUT:-10s}
     volumes:
       - balancer-data:/data
     depends_on:
