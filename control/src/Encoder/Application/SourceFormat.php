@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Encoder\Application;
 
 /**
- * Format, das ein Sendeprogramm beim Verbinden ankündigt (Kopfzeilen von Icecast- und Shoutcast-Quellen).
+ * Format, das eine Quelle beim Verbinden ankündigt (Kopfzeilen von Icecast- und Shoutcast-Quellen, zugespielt oder
+ * abgeholt).
  */
 final readonly class SourceFormat
 {
@@ -21,6 +22,15 @@ final readonly class SourceFormat
         'audio/flac' => 'other',
     ];
 
+    /** Kopfzeilen mit der Bitrate in kbps, in der Reihenfolge ihres Vorrangs. */
+    private const BITRATE_HEADERS = ['ice-bitrate', 'icy-br'];
+
+    /** Das Audio-Info-Feld: Zugespielte Quellen senden es als ice-audio-info, bei abgeholten reicht Liquidsoap es als icy-audio-info durch. */
+    private const AUDIO_INFO_HEADERS = ['ice-audio-info', 'icy-audio-info'];
+
+    /** Schlüssel der Bitrate im Audio-Info-Feld. */
+    private const AUDIO_INFO_KEYS = ['ice-bitrate', 'bitrate', 'ice_bitrate'];
+
     private function __construct(public ?string $codec, public ?int $bitrate)
     {
     }
@@ -31,27 +41,37 @@ final readonly class SourceFormat
         $type = strtolower(trim(explode(';', $headers['content-type'] ?? '')[0]));
         $codec = self::CODECS_BY_TYPE[$type] ?? null;
 
-        $bitrate = null;
-        foreach (['ice-bitrate', 'icy-br'] as $name) {
-            if (isset($headers[$name]) && ctype_digit(trim($headers[$name]))) {
-                $bitrate = (int) trim($headers[$name]);
-                break;
-            }
-        }
-        if ($bitrate === null && isset($headers['ice-audio-info'])) {
-            parse_str(str_replace(';', '&', $headers['ice-audio-info']), $info);
-            foreach (['ice-bitrate', 'bitrate', 'ice_bitrate'] as $name) {
-                if (isset($info[$name]) && \is_string($info[$name]) && ctype_digit($info[$name])) {
-                    $bitrate = (int) $info[$name];
-                    break;
-                }
+        $bitrate = self::firstBitrate($headers, self::BITRATE_HEADERS);
+        foreach (self::AUDIO_INFO_HEADERS as $header) {
+            if ($bitrate === null && isset($headers[$header])) {
+                parse_str(str_replace(';', '&', $headers[$header]), $info);
+                $bitrate = self::firstBitrate($info, self::AUDIO_INFO_KEYS);
             }
         }
         if ($codec === null && $bitrate === null) {
             return null;
         }
 
-        return new self($codec, $bitrate !== null && $bitrate > 0 ? $bitrate : null);
+        return new self($codec, $bitrate);
+    }
+
+    /**
+     * Erste brauchbare Bitrate unter den genannten Schlüsseln. Eine 0 zählt als „keine Angabe“: Manche Server senden
+     * icy-br: 0 und nennen die Bitrate nur im Audio-Info-Feld.
+     *
+     * @param array<array-key, mixed> $values
+     * @param list<string>            $names
+     */
+    private static function firstBitrate(array $values, array $names): ?int
+    {
+        foreach ($names as $name) {
+            $value = $values[$name] ?? null;
+            if (\is_string($value) && ctype_digit(trim($value)) && (int) trim($value) > 0) {
+                return (int) trim($value);
+            }
+        }
+
+        return null;
     }
 
     /** Weicht das Format vom eingetragenen ab? Unbekannte Teile zählen nicht als Abweichung. */
@@ -70,9 +90,11 @@ final readonly class SourceFormat
             'mp3' => 'MP3',
             'aac' => 'AAC',
             'other' => 'anderes Format',
-            default => 'unbekanntes Format',
+            default => null,
         };
+        $bitrate = $this->bitrate !== null ? sprintf('%d kbps', $this->bitrate) : null;
 
-        return $this->bitrate !== null ? sprintf('%s, %d kbps', $codec, $this->bitrate) : $codec;
+        // Mindestens eines von beiden ist bekannt, sonst gäbe es dieses Objekt nicht.
+        return implode(', ', array_filter([$codec, $bitrate], static fn (?string $part): bool => $part !== null));
     }
 }

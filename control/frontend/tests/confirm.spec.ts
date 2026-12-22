@@ -160,6 +160,22 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([expect.objectContaining({ source_bitrate: 192 })])
   })
 
+  it('nennt bei abweichendem Format einer abgeholten Quelle die Angabe als Stellschraube (#148)', async () => {
+    respond({ '/api/stations/visador/connection': connection })
+    const pull = { ...station, source_mode: 'pull', pull_url: 'https://stream.example.org/live.mp3', source_format_mismatch: true, detected_format: '192 kbps' } as StationDetail
+    const wrapper = mount(SourceTab, { props: { station: pull, manage: true } })
+    await flushPromises()
+    const hint = wrapper.get('[data-testid="source-mismatch"]').text()
+    expect(hint).toContain('ankommt 192 kbps')
+    expect(hint).toContain('Passe die Angabe unten an.')
+    expect(hint).not.toContain('Sendeprogramm')
+    wrapper.unmount()
+
+    const push = mount(SourceTab, { props: { station: { ...station, source_format_mismatch: true, detected_format: 'AAC, 64 kbps' } as StationDetail, manage: true } })
+    await flushPromises()
+    expect(push.get('[data-testid="source-mismatch"]').text()).toContain('Passe die Angabe unten an oder stell das Sendeprogramm um.')
+  })
+
   it('zeigt die Adresse der Zuspielung je Sender und die ohne Verschlüsselung', async () => {
     respond({ '/api/stations/visador/connection': connection })
     const wrapper = mount(SourceTab, { props: { station, manage: true } })

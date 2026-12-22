@@ -96,9 +96,9 @@ onMounted(loadConnection)
   <div class="bc-panel__body">
     <ErrorAlert :message="error" />
     <div v-if="saved" class="bc-alert bc-alert--ok" role="status"><p class="bc-alert__title">Übernommen</p><p>{{ saved }}</p></div>
-    <div v-if="station.source_format_mismatch" class="bc-alert bc-alert--warn" role="status">
+    <div v-if="station.source_format_mismatch" class="bc-alert bc-alert--warn" role="status" data-testid="source-mismatch">
       <p class="bc-alert__title">Die Zuspielung kommt in einem anderen Format</p>
-      <p>Eingestellt ist {{ station.source_codec.toUpperCase() }} mit {{ station.source_bitrate }} kbps, ankommt {{ station.detected_format }}. Der MP3-Stream wird deshalb neu codiert. Passe die Angabe unten an oder stell das Sendeprogramm um.</p>
+      <p>Eingestellt ist {{ station.source_codec.toUpperCase() }} mit {{ station.source_bitrate }} kbps, ankommt {{ station.detected_format }}. Der MP3-Stream wird deshalb neu codiert. {{ station.source_mode === 'pull' ? 'Passe die Angabe unten an.' : 'Passe die Angabe unten an oder stell das Sendeprogramm um.' }}</p>
     </div>
 
     <div class="rp-grid-2">
