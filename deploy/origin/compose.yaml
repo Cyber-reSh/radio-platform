@@ -256,6 +256,8 @@ services:
       CONTROL_TOKEN: ${INTERNAL_TOKEN_ENCODER}
       AGENT_SYNC_INTERVAL: ${AGENT_SYNC_INTERVAL:-10s}
       AGENT_SOCKET_TIMEOUT: ${AGENT_SOCKET_TIMEOUT:-2s}
+      # Speicherverwaltung von Liquidsoap (OCaml): o=60 räumt früher auf und spart je Sender rund ein Sechstel Speicher.
+      OCAMLRUNPARAM: ${ENCODER_OCAMLRUNPARAM:-o=60}
       ICECAST_HOST: icecast
       ICECAST_PORT: '8000'
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}

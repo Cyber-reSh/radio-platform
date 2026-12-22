@@ -351,6 +351,21 @@ report $? "eine traefik.env ohne wert zählt wie eine fehlende" "$out"
 mv "$WORK/traefik.env.weg" "$WORK/traefik.env"
 echo 'FRONT_PROXY_NETWORK=' >> "$WORK/.env"
 
+# Speicherverwaltung der Sender-Prozesse (Issue 138): Vorgabe und andere Werte gelten, Unsinn wird erklärt.
+run render > /dev/null 2>&1
+report $? "render läuft mit der vorgabe für ENCODER_OCAMLRUNPARAM"
+echo 'ENCODER_OCAMLRUNPARAM=o=120' >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "ein anderer wert für ENCODER_OCAMLRUNPARAM wird angenommen"
+for value in 'o=5' 'o=999' 'v=0x400' 'viel'; do
+  echo "ENCODER_OCAMLRUNPARAM=$value" >> "$WORK/.env"
+  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "ENCODER_OCAMLRUNPARAM muss die Form o=<Zahl von 10 bis 200> haben" && printf '%s' "$out" | grep -qF "„$value“"
+  report $? "ENCODER_OCAMLRUNPARAM=$value wird erklärt" "$out"
+done
+echo 'ENCODER_OCAMLRUNPARAM=o=60' >> "$WORK/.env"
+grep -qF 'OCAMLRUNPARAM: ${ENCODER_OCAMLRUNPARAM:-o=60}' "$(dirname "$SCRIPT")/compose.yaml"
+report $? "compose.yaml gibt die einstellung an den encoder weiter"
+
 # CPU-Gewichte je Dienst (Issue 97): Ohne Angabe bekommen Encoder und Icecast bei Engpass den Vorrang.
 sed -i '/^SERVICE_CPU_WEIGHTS=/d' "$WORK/.env"
 run render > /dev/null 2>&1
