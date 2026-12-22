@@ -82,4 +82,19 @@ else
   report 1 "andere werte der überbrückung aus der .env gelten" "${other##*$'\n'}"
 fi
 
+# Icecast läuft über ein Ausrollen weiter (Issue 158): deploy.sh nennt das Abbild mit seinem Digest; ohne Angabe gilt
+# das Tag der Version. deploy.sh fragt genau diese Zeile ab, deshalb zählt auch, dass nur Icecast genannt wird.
+icecast_image() { docker compose --env-file "${1:-$WORK/.env}" -f "$COMPOSE_FILE_PATH" config --images icecast 2>&1 | tr '\n' ' '; }
+out="$(env -u RADIO_ICECAST_IMAGE bash -c "$(declare -f icecast_image); WORK='$WORK' COMPOSE_FILE_PATH='$COMPOSE_FILE_PATH' icecast_image")"
+[ "$out" = "ghcr.io/cyber-resh/radio-platform-icecast:platzhalter0123456789abcdef0123456789abcdef " ]
+report $? "ohne angabe von deploy.sh trägt icecast das tag der version, und die abfrage nennt nur icecast" "$out"
+pinned="ghcr.io/cyber-resh/radio-platform-icecast@sha256:$(printf 'a%.0s' $(seq 64))"
+out="$(RADIO_ICECAST_IMAGE="$pinned" icecast_image)"
+[ "$out" = "$pinned " ]
+report $? "mit angabe von deploy.sh trägt icecast das abbild mit digest" "$out"
+{ cat "$WORK/.env"; echo 'IMAGE_REGISTRY=registry.test:5000/team'; } > "$WORK/.env.registry"
+out="$(env -u RADIO_ICECAST_IMAGE bash -c "$(declare -f icecast_image); WORK='$WORK' COMPOSE_FILE_PATH='$COMPOSE_FILE_PATH' icecast_image '$WORK/.env.registry'")"
+[ "$out" = "registry.test:5000/team/radio-platform-icecast:platzhalter0123456789abcdef0123456789abcdef " ]
+report $? "eine andere ablage der abbilder gilt auch für icecast" "$out"
+
 [ "$FAILURES" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; }
