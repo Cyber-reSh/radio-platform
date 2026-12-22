@@ -16,6 +16,7 @@ mkdir -p "$WORK/bin" "$WORK/state"
 # calls.log.pins hält je Aufruf fest, welches Icecast-Abbild Compose genannt bekam („tag“: das Tag der Version).
 # MOCK_ICECAST_DIGEST: Digest, unter dem das Icecast-Abbild auf dem Server liegt; MOCK_RUNNING_ICECAST: Abbild des
 # laufenden Icecast-Containers; MOCK_WITH_ICECAST=1 nennt Icecast auch in der Liste aller Abbilder.
+# MOCK_BUILD_HELP: Hilfe von „docker build“ (Vorgabe: mit --resource).
 # MOCK_ICECAST_CONTENT und MOCK_RUNNING_CONTENT: Kennung des Inhalts im Label des neuen Abbilds und des laufenden
 # Containers.
 cat > "$WORK/bin/docker" <<'MOCK'
@@ -26,6 +27,7 @@ echo "v=$version ${args#*-f * -f * }" >> "$MOCK_LOG"
 echo "${RADIO_ICECAST_IMAGE:-tag} v=$version ${args#*-f * -f * }" >> "$MOCK_LOG.pins"
 if [ -n "${MOCK_FAIL:-}" ] && [[ "$args" == *"$MOCK_FAIL"* ]]; then exit 1; fi
 case "$args" in
+  "build --help") echo "${MOCK_BUILD_HELP-      --resource stringArray          Resource limits for build}" ;;
   *" pg_dump "*) printf 'PGDMP-attrappe' ;;
   *" config --images icecast"*) echo "ghcr.io/x/radio-platform-icecast:$version" ;;
   *" config --images"*) for r in ghcr.io/x/radio-platform-control radio-platform-encoder; do echo "$r:$version"; done; echo "traefik:v3.6"
@@ -72,6 +74,7 @@ INGEST_LEGACY_PORT=8010
 BACKUP_KEEP=2
 INGEST_TOKEN=0123456789abcdef0123456789abcdef
 SERVICE_CPU_WEIGHTS=off
+DEPLOY_BUILD_CPU_WEIGHT=off
 ENV
 
 run() { PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env" DEPLOY_PORTS_FILE="$WORK/ports.yaml" DEPLOY_TRAEFIK_ENV_FILE="$WORK/traefik.env" bash "$SCRIPT" "$@"; }
@@ -187,6 +190,43 @@ report $? "DEPLOY_BUILD_CACHE_MAX=0 lässt den cache unberührt"
 out="$(DEPLOY_IMAGE_KEEP=1 run status 2>&1)"; rc=$?
 [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_IMAGE_KEEP muss 0"
 report $? "DEPLOY_IMAGE_KEEP=1 wird mit meldung abgelehnt" "$out"
+# Gewicht beim Bau des Encoders: Die Vorgabe und ein anderer Wert gehen als Grenze an „docker build“, „off“ und ein
+# Docker ohne --resource bauen über Compose.
+grep -v '^DEPLOY_BUILD_CPU_WEIGHT=' "$WORK/.env" > "$WORK/.env.weight"
+weight_run() { : > "$WORK/calls.log"; PATH="$WORK/bin:$PATH" MOCK_LOG="$WORK/calls.log" DEPLOY_ENV_FILE="$WORK/.env.weight" DEPLOY_PORTS_FILE="$WORK/ports.yaml" DEPLOY_TRAEFIK_ENV_FILE="$WORK/traefik.env" bash "$SCRIPT" "$@" 2>&1; }
+build_calls() { grep -E '^v=[0-9.]* build ' "$WORK/calls.log" | grep -v -- '--help$'; }
+keep_version="$(cat "$WORK/state/current-version")"
+out="$(weight_run deploy "$keep_version")"; rc=$?
+[ $rc -eq 0 ] && [ "$(build_calls)" = "v= build --resource cpu-shares=128 -f encoder/Dockerfile -t radio-platform-encoder:$keep_version https://github.com/Cyber-reSh/radio-platform.git#v$keep_version" ]
+report $? "der encoder wird mit niedrigem cpu-gewicht gebaut (vorgabe 128)" "$(build_calls; echo "$out" | tail -3)"
+order="$(grep -oE 'build --resource|pg_dump|run --rm migrate|up -d' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "build --resource,pg_dump,run --rm migrate,up -d," ]
+report $? "der bau mit gewicht kommt vor sicherung, migration und start" "$order"
+out="$(DEPLOY_BUILD_CPU_WEIGHT=512 ENCODER_IMAGE=mirror/encoder ENCODER_SOURCE=ssh://git.example/radio.git weight_run deploy "$keep_version")"
+[ "$(build_calls)" = "v= build --resource cpu-shares=512 -f encoder/Dockerfile -t mirror/encoder:$keep_version ssh://git.example/radio.git#v$keep_version" ]
+report $? "gewicht, name des abbilds und quelle folgen den einstellungen" "$(build_calls)"
+# Der Bau steht auch in compose.yaml (Rückweg, wenn ein Abbild fehlt). Beide Stellen müssen dasselbe bauen.
+encoder_block="$(sed -n '/^  encoder:/,/^    environment:/p' "$(dirname "$SCRIPT")/compose.yaml")"
+printf '%s' "$encoder_block" | grep -qF 'image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}' \
+  && printf '%s' "$encoder_block" | grep -qF 'context: ${ENCODER_SOURCE:-https://github.com/Cyber-reSh/radio-platform.git}#v${RADIO_VERSION}' \
+  && printf '%s' "$encoder_block" | grep -qE '^      dockerfile: encoder/Dockerfile$' \
+  && [ "$(printf '%s\n' "$encoder_block" | sed -n '/^    build:/,/^    [a-z]/p' | grep -cE '^      [a-z_]+:')" -eq 2 ]
+report $? "compose.yaml baut dasselbe abbild aus derselben quelle, ohne weitere bau-angaben" "$encoder_block"
+out="$(DEPLOY_BUILD_CPU_WEIGHT=off weight_run deploy "$keep_version")"
+[ "$(build_calls)" = "v=$keep_version build encoder" ]
+report $? "DEPLOY_BUILD_CPU_WEIGHT=off baut über compose ohne gewicht" "$(build_calls)"
+out="$(MOCK_BUILD_HELP='--tag stringArray' weight_run deploy "$keep_version")"; rc=$?
+[ $rc -eq 0 ] && [ "$(build_calls)" = "v=$keep_version build encoder" ] && printf '%s' "$out" | grep -q 'Hinweis: .*--resource' && printf '%s' "$out" | grep -q 'DEPLOY_BUILD_CPU_WEIGHT=off'
+report $? "ein docker ohne --resource baut ohne gewicht weiter und meldet das" "$(build_calls; echo "$out" | head -4)"
+out="$(MOCK_FAIL='build --resource' weight_run deploy 9.9.9)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'ließ sich nicht bauen' && ! grep -qE 'pg_dump|migrate|up -d' "$WORK/calls.log"
+report $? "fehlgeschlagener bau mit gewicht bricht vor jeder änderung ab" "$out"
+for bad in 1 262145 viel 0128; do
+  out="$(DEPLOY_BUILD_CPU_WEIGHT=$bad weight_run status)"; rc=$?
+  [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CPU_WEIGHT muss" && printf '%s' "$out" | grep -qF "„$bad“"
+  report $? "DEPLOY_BUILD_CPU_WEIGHT=$bad wird mit meldung abgelehnt" "$out"
+done
+
 out="$(DEPLOY_BUILD_CACHE_MAX=viel run status 2>&1)"; rc=$?
 [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CACHE_MAX muss 0"
 report $? "DEPLOY_BUILD_CACHE_MAX=viel wird mit meldung abgelehnt" "$out"

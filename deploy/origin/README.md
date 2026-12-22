@@ -118,6 +118,11 @@ unberührt). Dieser Cache gehört dem ganzen Server; die zuletzt genutzten Eintr
 kann danach mehr zeigen: Unter „Shared“ stehen Schichten, die der Cache mit vorhandenen Abbildern teilt. Sie zählen nicht
 zur Grenze und werden frei, sobald die Abbilder weg sind.
 
+Der Bau des Encoders läuft mit niedrigem CPU-Gewicht (`DEPLOY_BUILD_CPU_WEIGHT`, Vorgabe 128, ein Dienst ohne Angabe hat
+1024): Wird die Rechenzeit knapp, haben die laufenden Dienste Vorrang; sind Kerne frei, nutzt der Bau sie ganz. Das zählt vor
+allem bei einem neuen Basisabbild, dann übersetzt Docker Liquidsoap samt Abhängigkeiten neu. Kennt Docker
+`docker build --resource` nicht, baut `deploy.sh` ohne Gewicht und meldet das. Rückweg: `DEPLOY_BUILD_CPU_WEIGHT=off` in `.env`.
+
 ## Worker-Betrieb von control
 
 Oberfläche und API laufen im Worker-Betrieb von FrankenPHP: PHP hält die Anwendung zwischen den Anfragen geladen.
