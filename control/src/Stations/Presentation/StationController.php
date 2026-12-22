@@ -110,6 +110,10 @@ final readonly class StationController
             $station->setAlertEmails(array_values(array_unique($emails)));
             $changes[] = 'alert_emails';
         }
+        if ($input->has('ingest_plain_allowed')) {
+            $station->setIngestPlainAllowed($input->bool('ingest_plain_allowed', 'Zuspielung ohne TLS erlauben'));
+            $changes[] = 'ingest_plain_allowed';
+        }
         if ($input->has('enabled')) {
             $this->access->requireOperator();
             $station->setEnabled($input->bool('enabled', 'Sender aktiv'));
@@ -133,7 +137,10 @@ final readonly class StationController
         return new JsonResponse([
             // Icecast-Sendeprogramme: Adresse des Senders mit TLS auf 443, ohne TLS auf INGEST_LEGACY_PORT.
             'ingest' => ['host' => $this->platform->ingestHostFor($station->slug()), 'port' => 443, 'tls' => true],
-            'ingest_legacy' => $legacyHost === null ? null : ['host' => $legacyHost, 'port' => $this->platform->ingestLegacyPort, 'tls' => false],
+            // Ohne TLS geht das Quellpasswort lesbar übers Netz: Die Adresse gibt es nur, wenn der Sender das erlaubt.
+            'ingest_legacy' => $legacyHost === null || !$station->isIngestPlainAllowed() ? null : ['host' => $legacyHost, 'port' => $this->platform->ingestLegacyPort, 'tls' => false],
+            'ingest_plain_available' => $legacyHost !== null,
+            'ingest_plain_allowed' => $station->isIngestPlainAllowed(),
             // Ports des Senders direkt am Server, nur wenn ENCODER_PORTS_PUBLIC sie freigibt (Shoutcast v1 braucht sie).
             'direct' => $this->platform->encoderPortsPublic ? ['host' => $this->platform->ingestHost, 'port' => $station->harborPort(), 'shoutcast_port' => $station->harborPort() + 1] : null,
             'host' => $this->platform->ingestHost,

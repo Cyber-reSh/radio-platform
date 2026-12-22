@@ -40,7 +40,7 @@ const station = {
   source_codec: 'mp3', source_bitrate: 128, alert_emails: [], fallback: null,
 } as unknown as StationDetail
 
-const connection = { ingest: { host: 'visador.in.example.org', port: 443, tls: true }, ingest_legacy: { host: 'visador.in-legacy.example.org', port: 8000, tls: false }, direct: null, host: 'ingest.example.org', port: 8005, shoutcast_port: 8006, mount: '/live', user: 'source', password: 'testwert', protocol: 'icecast', source_mode: 'push' }
+const connection = { ingest: { host: 'visador.in.example.org', port: 443, tls: true }, ingest_legacy: { host: 'visador.in-legacy.example.org', port: 8000, tls: false }, ingest_plain_available: true, ingest_plain_allowed: true, direct: null, host: 'ingest.example.org', port: 8005, shoutcast_port: 8006, mount: '/live', user: 'source', password: 'testwert', protocol: 'icecast', source_mode: 'push' }
 
 /** Wartet, bis eine Rückfrage offen ist, und gibt sie zurück. */
 async function nextQuestion() {
@@ -168,6 +168,28 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
     expect(wrapper.get('[data-testid="ingest"]').text()).toContain('443')
     expect(wrapper.get('[data-testid="ingest-legacy"]').text()).toContain('visador.in-legacy.example.org')
     expect(wrapper.find('[data-testid="shoutcast-ingest-off"]').exists()).toBe(false)
+  })
+
+  it('zeigt die Adresse ohne TLS erst, wenn der Sender sie erlaubt, und schaltet sie per Schalter ein (#57)', async () => {
+    const off = { ...connection, ingest_legacy: null, ingest_plain_allowed: false }
+    const calls = respond({ '/api/stations/visador/connection': off, '/api/stations/visador': {} })
+    const wrapper = mount(SourceTab, { props: { station, manage: true } })
+    await flushPromises()
+    const box = wrapper.get('[data-testid="ingest-legacy"]')
+    expect(box.text()).not.toContain('visador.in-legacy.example.org')
+    expect(box.text()).toContain('nimmt die Plattform dieses Sendeprogramm nur mit TLS an')
+    const toggle = wrapper.get('[data-testid="ingest-plain-switch"] input')
+    expect((toggle.element as HTMLInputElement).checked).toBe(false)
+    await toggle.setValue(true)
+    await flushPromises()
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ ingest_plain_allowed: true }])
+    expect(box.text()).toContain('Das Passwort geht dabei unverschlüsselt über die Leitung')
+
+    // Ohne Eingang ohne TLS auf der Plattform gibt es weder Schalter noch Abschnitt.
+    respond({ '/api/stations/visador/connection': { ...off, ingest_plain_available: false } })
+    const none = mount(SourceTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(none.find('[data-testid="ingest-legacy"]').exists()).toBe(false)
   })
 
   it('erklärt Shoutcast-Sendeprogramme, wenn ihre Ports nicht offen sind', async () => {

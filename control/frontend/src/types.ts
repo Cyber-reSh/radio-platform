@@ -80,6 +80,9 @@ export interface IngestAddress {
 export interface Connection {
   ingest: IngestAddress
   ingest_legacy: IngestAddress | null
+  /** Hat die Plattform einen Eingang ohne TLS, und erlaubt der Sender ihn? */
+  ingest_plain_available?: boolean
+  ingest_plain_allowed?: boolean
   direct: { host: string; port: number; shoutcast_port: number } | null
   host: string
   port: number

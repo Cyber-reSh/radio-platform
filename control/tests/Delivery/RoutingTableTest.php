@@ -49,7 +49,7 @@ final class RoutingTableTest extends ApiTestCase
         self::assertSame('listen.radio.localhost', $body['out_domain']);
         self::assertSame(['in.radio.localhost', 'in-legacy.radio.localhost'], $body['ingest_domains']);
         // Nur Sender, die selbst senden, bekommen die Zuspielung; der abholende Sender fehlt.
-        self::assertSame([['station' => 'visador', 'port' => $station->harborPort()]], $body['ingest']);
+        self::assertSame([['station' => 'visador', 'port' => $station->harborPort(), 'plain' => false]], $body['ingest'], 'Neue Sender nehmen die Zuspielung nur mit TLS an (Issue 57).');
         $flags = [];
         foreach ($body['streams'] as $s) {
             $flags[$s['station'].'/'.$s['stream']] = $s['shoutcast'];
