@@ -4,9 +4,16 @@
 # Stufen: liquidsoap-build (opam) → liquidsoap-runtime (schlank, für Tests ohne Agent) → agent-build (Rust) → runtime.
 
 ARG LIQUIDSOAP_VERSION=2.4.7
-ARG OCAML_IMAGE=ocaml/opam:debian-13-ocaml-5.3
-ARG DEBIAN_IMAGE=debian:trixie-slim
-ARG RUST_IMAGE=rust:1-slim-trixie
+
+# Basisabbilder mit festem Stand (Tag und Digest). Dependabot pflegt die FROM-Zeilen der Stufen „…-pinned“; ein
+# Build-Argument ersetzt eine Vorgabe bei Bedarf durch ein anderes Abbild, etwa aus einem Spiegel.
+ARG OCAML_IMAGE=ocaml-pinned
+ARG DEBIAN_IMAGE=debian-pinned
+ARG RUST_IMAGE=rust-pinned
+
+FROM ocaml/opam:debian-13-ocaml-5.3@sha256:cafa9d27c295a906f8352bda7f585dbc78b2f762914fdaa3f8584030c6a8004d AS ocaml-pinned
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-pinned
+FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS rust-pinned
 
 FROM ${OCAML_IMAGE} AS liquidsoap-build
 ARG LIQUIDSOAP_VERSION

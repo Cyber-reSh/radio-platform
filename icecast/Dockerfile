@@ -1,5 +1,10 @@
 # Origin-Icecast der Plattform. Die Konfiguration entsteht beim Start aus Umgebungsvariablen.
-ARG DEBIAN_IMAGE=debian:trixie-slim
+
+# Basisabbilder mit festem Stand (Tag und Digest). Dependabot pflegt die FROM-Zeilen der Stufen „…-pinned“; ein
+# Build-Argument ersetzt eine Vorgabe bei Bedarf durch ein anderes Abbild, etwa aus einem Spiegel.
+ARG DEBIAN_IMAGE=debian-pinned
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-pinned
+
 FROM ${DEBIAN_IMAGE}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends icecast2 gettext-base tini ca-certificates \

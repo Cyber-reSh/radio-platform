@@ -76,6 +76,13 @@ sie die Messwerte des Encoders. Der Player setzt keine Cookies und speichert nur
 sucht control serverseitig über die iTunes-Suche (oder MusicBrainz, Einstellung `player.cover_source`); der Browser
 der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 
+## Fremde Bausteine
+
+Fremde Bausteine stehen mit festem Stand im Repository: Actions auf einem Commit, die Basisabbilder der Dockerfiles mit Tag und
+Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor (`.github/dependabot.yml`), der Wächter
+`tests/guards/base-images-pinned.sh` hält lose Tags draußen. Ein Build-Argument (`RUST_IMAGE`, `DEBIAN_IMAGE`, `NODE_IMAGE`,
+`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild.
+
 ## Prüfen
 
 | Was | Befehl | Ort |

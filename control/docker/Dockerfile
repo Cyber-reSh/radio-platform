@@ -1,9 +1,16 @@
 # Abbild von control: FrankenPHP (Caddy mit PHP 8.4) liefert Oberfläche, API und statische Dateien aus einem Prozess.
 # Dasselbe Abbild läuft als Worker (`worker`) und für Migrationen (`migrate`), siehe docker/entrypoint.sh.
 # Bauen aus der Wurzel des Repositorys: docker build -f control/docker/Dockerfile .
-ARG NODE_IMAGE=node:24-trixie-slim
-ARG COMPOSER_IMAGE=composer:2
-ARG PHP_IMAGE=dunglas/frankenphp:1-php8.4-trixie
+
+# Basisabbilder mit festem Stand (Tag und Digest). Dependabot pflegt die FROM-Zeilen der Stufen „…-pinned“; ein
+# Build-Argument ersetzt eine Vorgabe bei Bedarf durch ein anderes Abbild, etwa aus einem Spiegel.
+ARG NODE_IMAGE=node-pinned
+ARG COMPOSER_IMAGE=composer-pinned
+ARG PHP_IMAGE=php-pinned
+
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node-pinned
+FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer-pinned
+FROM dunglas/frankenphp:1-php8.4-trixie@sha256:50b1f31c3e88c9e5fb76e7e3892fe0bb2e40fc5262fbb45de81d678b865a5e6b AS php-pinned
 
 FROM ${NODE_IMAGE} AS frontend
 WORKDIR /build/frontend
