@@ -12,8 +12,8 @@ Aktuelle Version: <!--version-->0.22.6<!--/version-->
 |---|---|---|
 | Steuerung | `control/` | Symfony 7.4 und Vue 3: Weboberfläche, API, Konten, Sender, Streams, Statistik |
 | Kodierung | `encoder/` | Liquidsoap mit FDK-AAC, ein Prozess je Sender, geführt von `encoder-agent` |
-| Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus |
-| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, später `eas` und `nss` |
+| Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus; der `standby-feeder` hält die Hörer über einen Neustart des Encoders |
+| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), später `eas` und `nss` |
 | Betrieb | `deploy/` | Docker Compose für Entwicklung, Tests und den Server |
 
 Entwurf: [docs/superpowers/specs/2026-12-16-radio-platform-design.md](docs/superpowers/specs/2026-12-16-radio-platform-design.md)
@@ -91,8 +91,9 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 | Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
+| Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
 | Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
-| Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer | `bash tests/e2e/streams.sh` | Wurzel |
+| Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
 
 Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.
 Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e2e`).
