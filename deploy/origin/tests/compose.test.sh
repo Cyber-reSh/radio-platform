@@ -61,4 +61,53 @@ out="$(q '[.services | to_entries[] | select((.value.ports // []) | length > 0) 
 [ "$out" = traefik ]
 report $? "nur traefik veröffentlicht ports" "$out"
 
+# Überbrückung bei einem Neustart des Encoders (Issue 96): Der Encoder schreibt die Stille, Icecast liest sie nur.
+mounts() { q "[.services | to_entries[] | . as \$s | (.value.volumes // [])[] | select(.source == \"standby\") | \"\(\$s.key):\(.target):\(if .read_only then \"ro\" else \"rw\" end)\"] | sort | join(\" \")"; }
+out="$(mounts)"
+[ "$out" = "encoder:/standby:rw icecast:/standby:ro" ]
+report $? "das volume standby: encoder schreibt, icecast liest, sonst niemand" "$out"
+out="$(q '[.services.icecast.environment.ICECAST_STANDBY, .services.icecast.environment.ICECAST_MAX_SOURCES, .services.icecast.environment.ICECAST_STANDBY_RESTART_DELAY, .services.encoder.environment.AGENT_STANDBY_TIMEOUT, .services.encoder.environment.AGENT_STANDBY_RETRY] | join(",")')"
+[ "$out" = "1,400,5,120s,60s" ]
+report $? "vorgaben der überbrückung: an, 400 quellen, 5 s pause, 120 s zeitgrenze, 60 s bis zum neuen versuch" "$out"
+out="$(q '.services.icecast.environment | [has("STANDBY_TICK"), (.STANDBY_TICK // "leer")] | join(",")')"
+case "$out" in false,leer|true,leer) true ;; *) false ;; esac
+report $? "feinwerte des speisers ohne angabe: die vorgabe des speisers gilt" "$out"
+# Protokoll, Fristen und Kontakt von Icecast (Issue 161) und der Takt der Hörer-Abfrage (Issue 160): Ohne Angabe gilt
+# die Vorgabe im Abbild, mit Angabe kommt der Wert aus der .env im Container an.
+out="$(q '.services.icecast.environment | [(.ICECAST_LOG_SIZE_KB // "leer"), (.ICECAST_LOG_ARCHIVE // "leer"), (.ICECAST_CLIENT_TIMEOUT // "leer"), (.ICECAST_SOURCE_TIMEOUT // "leer"), (.ICECAST_ADMIN_EMAIL // "leer"), (.STANDBY_HOLD_CHECK_INTERVAL // "leer")] | join(",")')"
+[ "$out" = "leer,leer,leer,leer,leer,leer" ]
+report $? "protokoll, fristen und kontakt von icecast ohne angabe: die vorgabe des abbilds gilt" "$out"
+{ cat "$WORK/.env"; printf '%s\n' ICECAST_LOG_SIZE_KB=2048 ICECAST_LOG_ARCHIVE=1 ICECAST_CLIENT_TIMEOUT=45 ICECAST_SOURCE_TIMEOUT=20 ICECAST_ADMIN_EMAIL=technik@example.org STANDBY_HOLD_CHECK_INTERVAL=30s; } > "$WORK/.env.icecast"
+if other="$(docker compose --env-file "$WORK/.env.icecast" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1)"; then
+  out="$(printf '%s' "$other" | jq -r '.services.icecast.environment | [.ICECAST_LOG_SIZE_KB, .ICECAST_LOG_ARCHIVE, .ICECAST_CLIENT_TIMEOUT, .ICECAST_SOURCE_TIMEOUT, .ICECAST_ADMIN_EMAIL, .STANDBY_HOLD_CHECK_INTERVAL] | join(",")')"
+  [ "$out" = "2048,1,45,20,technik@example.org,30s" ]
+  report $? "protokoll, fristen und kontakt von icecast und der takt der hörer-abfrage kommen aus der .env an" "$out"
+else
+  report 1 "protokoll, fristen und kontakt von icecast und der takt der hörer-abfrage kommen aus der .env an" "${other##*$'\n'}"
+fi
+# Andere Werte aus der .env erreichen beide Dienste.
+{ cat "$WORK/.env"; printf '%s\n' ICECAST_STANDBY=0 ICECAST_MAX_SOURCES=900 ICECAST_STANDBY_RESTART_DELAY=30 STANDBY_TICK=80ms STANDBY_MAX_MOUNTS=40 AGENT_STANDBY_TIMEOUT=45s AGENT_STANDBY_RETRY=10m; } > "$WORK/.env.other"
+if other="$(docker compose --env-file "$WORK/.env.other" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1)"; then
+  out="$(printf '%s' "$other" | jq -r '[.services.icecast.environment.ICECAST_STANDBY, .services.icecast.environment.ICECAST_MAX_SOURCES, .services.icecast.environment.ICECAST_STANDBY_RESTART_DELAY, .services.icecast.environment.STANDBY_TICK, .services.icecast.environment.STANDBY_MAX_MOUNTS, .services.encoder.environment.AGENT_STANDBY_TIMEOUT, .services.encoder.environment.AGENT_STANDBY_RETRY] | join(",")')"
+  [ "$out" = "0,900,30,80ms,40,45s,10m" ]
+  report $? "andere werte der überbrückung aus der .env gelten" "$out"
+else
+  report 1 "andere werte der überbrückung aus der .env gelten" "${other##*$'\n'}"
+fi
+
+# Icecast läuft über ein Ausrollen weiter (Issue 158): deploy.sh nennt das Abbild mit seinem Digest; ohne Angabe gilt
+# das Tag der Version. deploy.sh fragt genau diese Zeile ab, deshalb zählt auch, dass nur Icecast genannt wird.
+icecast_image() { docker compose --env-file "${1:-$WORK/.env}" -f "$COMPOSE_FILE_PATH" config --images icecast 2>&1 | tr '\n' ' '; }
+out="$(env -u RADIO_ICECAST_IMAGE bash -c "$(declare -f icecast_image); WORK='$WORK' COMPOSE_FILE_PATH='$COMPOSE_FILE_PATH' icecast_image")"
+[ "$out" = "ghcr.io/cyber-resh/radio-platform-icecast:platzhalter0123456789abcdef0123456789abcdef " ]
+report $? "ohne angabe von deploy.sh trägt icecast das tag der version, und die abfrage nennt nur icecast" "$out"
+pinned="ghcr.io/cyber-resh/radio-platform-icecast@sha256:$(printf 'a%.0s' $(seq 64))"
+out="$(RADIO_ICECAST_IMAGE="$pinned" icecast_image)"
+[ "$out" = "$pinned " ]
+report $? "mit angabe von deploy.sh trägt icecast das abbild mit digest" "$out"
+{ cat "$WORK/.env"; echo 'IMAGE_REGISTRY=registry.test:5000/team'; } > "$WORK/.env.registry"
+out="$(env -u RADIO_ICECAST_IMAGE bash -c "$(declare -f icecast_image); WORK='$WORK' COMPOSE_FILE_PATH='$COMPOSE_FILE_PATH' icecast_image '$WORK/.env.registry'")"
+[ "$out" = "registry.test:5000/team/radio-platform-icecast:platzhalter0123456789abcdef0123456789abcdef " ]
+report $? "eine andere ablage der abbilder gilt auch für icecast" "$out"
+
 [ "$FAILURES" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; }

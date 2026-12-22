@@ -2,6 +2,7 @@
 //! Prozess neu, abgestürzte Prozesse starten nach wachsender Wartezeit (1 s, 2 s, 4 s …, gedeckelt) neu.
 
 use crate::sound::{self, SoundError};
+use crate::standby::StandbyPlan;
 use control_client::write_private_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +27,9 @@ pub struct StationScript {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptList {
     pub scripts: Vec<StationScript>,
+    /// Plan für die Überbrückung bei einem Neustart; fehlt bei einem control ohne diese Funktion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby: Option<StandbyPlan>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

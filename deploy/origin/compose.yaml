@@ -235,18 +235,45 @@ services:
   icecast:
     <<: [*restart, *hardening]
     networks: [default, encoding]
-    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}
+    # RADIO_ICECAST_IMAGE setzt deploy.sh: das Abbild der Version mit seinem Digest. Bleibt der Digest von einer
+    # Version zur nächsten gleich, lässt Compose den Container stehen und die Hörer bleiben verbunden.
+    image: ${RADIO_ICECAST_IMAGE:-${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}}
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt in .env}
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt in .env}
       ICECAST_HOSTNAME: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
       ICECAST_MAX_CLIENTS: ${ICECAST_MAX_CLIENTS:-5000}
+      # Mit der Überbrückung belegt jeder Stream zwei Quellen: den Sender und seinen Ausweich.
+      ICECAST_MAX_SOURCES: ${ICECAST_MAX_SOURCES:-400}
       ICECAST_LOCATION: ${ICECAST_LOCATION:-Deutschland}
       # So viel Ton bekommt ein neuer Hörer sofort. Unter etwa 128 KB wartet der Browser Sekunden bis zum ersten Ton.
       ICECAST_BURST_SIZE: ${ICECAST_BURST_SIZE:-131072}
       ICECAST_QUEUE_SIZE: ${ICECAST_QUEUE_SIZE:-524288}
+      # Fristen, Kontakt und Zugriffsprotokoll haben ihre Vorgaben im Startbefehl des Abbilds und kommen nur dann aus
+      # der .env, wenn sie dort stehen.
+      ICECAST_CLIENT_TIMEOUT:
+      ICECAST_SOURCE_TIMEOUT:
+      ICECAST_ADMIN_EMAIL:
+      ICECAST_LOG_SIZE_KB:
+      ICECAST_LOG_ARCHIVE:
+      # Überbrückung bei einem Neustart des Encoders: Der Speiser im Container hält je Stream einen Ausweich-Mount mit
+      # Stille bereit. 0 schaltet ihn ab (Rückweg). Die Feinwerte haben ihre Vorgaben im Speiser und kommen nur dann
+      # aus der .env, wenn sie dort stehen.
+      ICECAST_STANDBY: ${ICECAST_STANDBY:-1}
+      ICECAST_STANDBY_RESTART_DELAY: ${ICECAST_STANDBY_RESTART_DELAY:-5}
+      STANDBY_SCAN_INTERVAL:
+      STANDBY_HOLD_CHECK_INTERVAL:
+      STANDBY_TICK:
+      STANDBY_LEAD:
+      STANDBY_MAX_LAG:
+      STANDBY_IO_TIMEOUT:
+      STANDBY_RETRY:
+      STANDBY_MAX_MOUNTS:
+      STANDBY_MAX_FILE_BYTES:
     volumes:
       - icecast-logs:/var/log/icecast2
+      # Stille je Format und das Verzeichnis der Mounts; der Encoder schreibt, Icecast liest.
+      - standby:/standby:ro
 
   encoder:
     <<: [*restart, *hardening]
@@ -264,6 +291,9 @@ services:
       CONTROL_TOKEN: ${INTERNAL_TOKEN_ENCODER}
       AGENT_SYNC_INTERVAL: ${AGENT_SYNC_INTERVAL:-10s}
       AGENT_SOCKET_TIMEOUT: ${AGENT_SOCKET_TIMEOUT:-2s}
+      # Stille für die Überbrückung: Zeitgrenze je Lauf und Pause nach einem Fehlschlag.
+      AGENT_STANDBY_TIMEOUT: ${AGENT_STANDBY_TIMEOUT:-120s}
+      AGENT_STANDBY_RETRY: ${AGENT_STANDBY_RETRY:-60s}
       # Speicherverwaltung von Liquidsoap (OCaml): o=60 räumt früher auf und spart je Sender rund ein Sechstel Speicher.
       OCAMLRUNPARAM: ${ENCODER_OCAMLRUNPARAM:-o=60}
       ICECAST_HOST: icecast
@@ -275,6 +305,7 @@ services:
     volumes:
       - fallback:/fallback:ro
       - encoder-data:/data
+      - standby:/standby
     depends_on:
       - control
       - icecast
@@ -380,6 +411,8 @@ volumes:
   encoder-data:
   balancer-data:
   icecast-logs:
+  # Stille für die Überbrückung bei einem Neustart des Encoders; entsteht bei Bedarf neu.
+  standby:
   traefik-logs:
   geoip:
   vector-data:

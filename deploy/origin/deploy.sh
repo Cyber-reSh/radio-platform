@@ -33,6 +33,7 @@ STATE_DIR="$(setting DEPLOY_STATE_DIR /srv/radio-platform)"
 BACKUP_DIR="$STATE_DIR/backup"
 HEALTH_TIMEOUT="$(setting DEPLOY_HEALTH_TIMEOUT 180)"
 AUTO_ROLLBACK="$(setting DEPLOY_AUTO_ROLLBACK 1)"
+KEEP_ICECAST="$(setting DEPLOY_KEEP_ICECAST 1)"
 BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
 IMAGE_KEEP="$(setting DEPLOY_IMAGE_KEEP 2)"
 BUILD_CACHE_MAX="$(setting DEPLOY_BUILD_CACHE_MAX 10gb)"
@@ -44,6 +45,8 @@ ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/Cyber-reSh/radio-pla
 [[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$HEALTH_TIMEOUT" -ge 10 ] && [ "$HEALTH_TIMEOUT" -le 3600 ] \
   || fail "DEPLOY_HEALTH_TIMEOUT muss eine Zahl von 10 bis 3600 sein (Sekunden), ist aber „$HEALTH_TIMEOUT“."
 [[ "$AUTO_ROLLBACK" =~ ^[01]$ ]] || fail "DEPLOY_AUTO_ROLLBACK muss 0 oder 1 sein, ist aber „$AUTO_ROLLBACK“."
+[[ "$KEEP_ICECAST" =~ ^[01]$ ]] \
+  || fail "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 (Icecast läuft weiter, solange sein Abbild gleich bleibt) sein, ist aber „$KEEP_ICECAST“."
 [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || fail "BACKUP_KEEP muss eine Zahl sein (0 behält alle Sicherungen), ist aber „$BACKUP_KEEP“."
 { [ "$IMAGE_KEEP" = 0 ] || { [[ "$IMAGE_KEEP" =~ ^[0-9]+$ ]] && [ "$IMAGE_KEEP" -ge 2 ] && [ "$IMAGE_KEEP" -le 50 ]; }; } \
   || fail "DEPLOY_IMAGE_KEEP muss 0 (alle Abbilder behalten) oder eine Zahl von 2 bis 50 sein, ist aber „$IMAGE_KEEP“. Unter 2 fehlte dem Rückweg das Abbild der vorigen Version."
@@ -56,10 +59,73 @@ mkdir -p "$BACKUP_DIR"
 current_version() { cat "$STATE_DIR/current-version" 2>/dev/null || true; }
 previous_version() { cat "$STATE_DIR/previous-version" 2>/dev/null || true; }
 
+# Abbild von Icecast je Version als Digest (leer: Compose nimmt das Tag der Version). Gefüllt von pin_icecast.
+declare -A ICECAST_PINS=()
+# Label, in dem images.yml die Kennung des Inhalts ablegt, aus dem ein Abbild entstand (bin/content-id).
+CONTENT_LABEL=radio-platform.content-id
+
 compose() {
   local version="$1"; shift
-  RADIO_VERSION="$version" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
+  local -a pin=()
+  [ -z "${ICECAST_PINS[$version]:-}" ] || pin=(RADIO_ICECAST_IMAGE="${ICECAST_PINS[$version]}")
+  env RADIO_VERSION="$version" "${pin[@]}" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
     -f "$DIR/compose.yaml" -f "$PORTS_FILE" "$@"
+}
+
+# Icecast über ein Ausrollen weiterlaufen lassen: Compose legt einen Container neu an, sobald sich die Angabe seines
+# Abbilds ändert, und das Tag mit der Version ändert sich bei jedem Ausrollen. Liegt das Abbild der Version auf dem
+# Server, bekommt Compose es deshalb mit seinem Digest genannt. images.yml baut Icecast nur bei geändertem Inhalt neu;
+# sonst trägt dasselbe Abbild das neue Tag, der Digest bleibt gleich und der Container bleibt stehen. Ohne Digest (ein
+# selbst gebautes Abbild) oder mit DEPLOY_KEEP_ICECAST=0 gilt das Tag der Version.
+# Folgen zwei Versionen so dicht aufeinander, dass der Bau der ersten noch läuft, entstehen aus demselben Inhalt zwei
+# Abbilder mit verschiedenem Digest. Sie tragen dieselbe Kennung im Label: Läuft Icecast schon aus diesem Inhalt,
+# bleibt deshalb sein Abbild das genannte.
+pin_icecast() {
+  local version="$1" ref digest content container running
+  ICECAST_PINS[$version]=""
+  [ "$KEEP_ICECAST" = 1 ] || return 0
+  ref="$(compose "$version" config --images icecast 2>/dev/null | head -n 1 || true)"
+  [ -n "$ref" ] || return 0
+  digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
+    | grep -F -- "${ref%:*}@sha256:" | head -n 1 || true)"
+  [ -n "$digest" ] || return 0
+  content="$(docker image inspect --format "{{index .Config.Labels \"$CONTENT_LABEL\"}}" "$ref" 2>/dev/null || true)"
+  container="$(compose "$version" ps -q icecast 2>/dev/null | head -n 1 || true)"
+  if [ -n "$content" ] && [ -n "$container" ] \
+    && [ "$(docker inspect --format "{{index .Config.Labels \"$CONTENT_LABEL\"}}" "$container" 2>/dev/null || true)" = "$content" ]; then
+    running="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true)"
+    # Nur ein Abbild mit Digest bleibt die Angabe: Ein Tag zeigte nach dem Aufräumen ins Leere.
+    [[ "$running" != "${ref%:*}@sha256:"* ]] || digest="$running"
+  fi
+  ICECAST_PINS[$version]="$digest"
+}
+
+# Sagt vor dem Start, ob Icecast weiterläuft.
+announce_icecast() {
+  local version="$1" pin="${ICECAST_PINS[$1]:-}" container running
+  [ -n "$pin" ] || return 0
+  container="$(compose "$version" ps -q icecast 2>/dev/null | head -n 1 || true)"
+  [ -n "$container" ] || return 0
+  running="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true)"
+  if [ "$running" = "$pin" ]; then
+    say "Das Abbild von Icecast ist in Version $version unverändert: Icecast läuft weiter und die Hörer bleiben verbunden, solange auch seine Einstellungen gleich sind."
+  else
+    say "Das Abbild von Icecast hat sich mit Version $version geändert: Icecast startet neu, die Hörer verbinden danach neu."
+  fi
+}
+
+# Startet die Dienste einer Version; Icecast bekommt vorher sein Abbild mit Digest.
+up() {
+  local version="$1"; shift
+  pin_icecast "$version"
+  compose "$version" up -d "$@"
+}
+
+# Abbilder einer Version mit ihren Tags, auch das von Icecast.
+tagged_images() {
+  local version="$1"
+  ICECAST_PINS[$version]=""
+  compose "$version" config --images 2>/dev/null | sort -u
 }
 
 # Ganze Zahl aus .env mit Vorgabe und Grenzen; der Hinweis sagt, wofür sie steht.
@@ -356,7 +422,7 @@ prune() {
     local -a repos=()
     while read -r ref; do
       [ "${ref##*:}" = "$version" ] && repos+=("${ref%:*}")
-    done < <(compose "$version" config --images 2>/dev/null | sort -u)
+    done < <(tagged_images "$version")
     for repo in "${repos[@]}"; do
       local -a tags=() keep=("$version")
       mapfile -t tags < <(docker image ls --format '{{.Tag}}' "$repo" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r)
@@ -406,12 +472,14 @@ deploy() {
     || fail "Die Rechte im Volume für GeoIP ließen sich nicht setzen. Es läuft weiter ${previous:-nichts}. Prüfe „docker volume ls“ und die Protokolle."
   compose "$version" run --rm migrate \
     || fail "Die Migration auf Version $version ist fehlgeschlagen. Es läuft weiter ${previous:-nichts}. Sicherung: ${LAST_BACKUP:-keine}."
-  compose "$version" up -d --remove-orphans \
+  pin_icecast "$version"
+  announce_icecast "$version"
+  up "$version" --remove-orphans \
     || fail "Die Dienste von Version $version ließen sich nicht starten. Zurück mit „deploy.sh rollback“, Sicherung: ${LAST_BACKUP:-keine}."
   if ! wait_healthy "$version"; then
     if [ "$AUTO_ROLLBACK" = 1 ] && [ -n "$previous" ]; then
       say "Version $version ist nicht gesund, zurück auf $previous."
-      compose "$previous" up -d --remove-orphans || true
+      up "$previous" --remove-orphans || true
       wait_healthy "$previous" || true
       fail "Version $version lief nicht an, $previous ist wieder aktiv. Die Datenbank ist schon migriert; läuft $previous damit nicht, hole die Sicherung zurück: deploy.sh restore ${LAST_BACKUP} --yes"
     fi
@@ -428,7 +496,7 @@ rollback() {
   current="$(current_version)"; previous="$(previous_version)"
   [ -n "$previous" ] || fail "Es ist keine vorige Version bekannt ($STATE_DIR/previous-version fehlt)."
   render
-  compose "$previous" up -d --remove-orphans || fail "Version $previous ließ sich nicht starten."
+  up "$previous" --remove-orphans || fail "Version $previous ließ sich nicht starten."
   wait_healthy "$previous" || fail "Version $previous ist nicht gesund. Prüfe „deploy.sh status“."
   remember current-version "$previous"
   [ -n "$current" ] && remember previous-version "$current"
@@ -450,7 +518,7 @@ restore() {
   compose "$version" stop control worker encoder balancer
   compose "$version" exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner < "$file" \
     || fail "Die Wiederherstellung ist fehlgeschlagen. Der Stand vor dem Versuch liegt in $LAST_BACKUP."
-  compose "$version" up -d
+  up "$version"
   wait_healthy "$version" || fail "Nach der Wiederherstellung ist nicht alles gesund. Prüfe „deploy.sh status“."
   say "Datenbank aus $file wiederhergestellt. Der Stand davor liegt in $LAST_BACKUP."
 }

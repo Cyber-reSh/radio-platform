@@ -1,0 +1,20 @@
+[package]
+name = "standby-feeder"
+version = "0.0.0"
+description = "Hält die Hörer eines Mounts über einen Neustart des Encoders: speist je Mount Stille in Echtzeit als Ausweich in Icecast"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

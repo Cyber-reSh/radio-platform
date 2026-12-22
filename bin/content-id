@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Kennung für den Inhalt, aus dem ein Abbild entsteht.
+#
+#   bin/content-id <Zusatz> <Pfad> [<Pfad> …]
+#
+# Die Kennung ist ein Hash über den Zusatz (etwa die Plattformen des Baus) und über den Stand der genannten Dateien und
+# Ordner im Commit HEAD, mit Inhalt, Namen und Dateirechten. Sie bleibt gleich, solange sich daran nichts ändert; die
+# Reihenfolge der Pfade spielt keine Rolle. Änderungen, die noch nicht im Commit stehen, zählen nicht.
+# .github/workflows/images.yml legt ein Abbild zusätzlich unter dem Tag „c-<Kennung>“ ab. Gibt es das Tag schon, bekommt
+# das vorhandene Abbild die Tags der neuen Version: Sein Digest bleibt gleich, und deploy.sh lässt den Container beim
+# Ausrollen stehen (deploy/origin/README.md, Abschnitt „Icecast läuft über ein Ausrollen weiter“).
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+  echo "Nutzung: bin/content-id <Zusatz> <Pfad> [<Pfad> …]. Nenne den Zusatz und mindestens einen Pfad, aus dem das Abbild entsteht." >&2
+  exit 64
+fi
+extra="$1"; shift
+
+if ! root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  echo "bin/content-id braucht ein Git-Repository: Der Stand der Pfade kommt aus dem Commit HEAD. Rufe das Skript im Arbeitsordner des Repositorys auf." >&2
+  exit 1
+fi
+
+entries=()
+for path in "$@"; do
+  path="${path%/}"
+  if ! object="$(git -C "$root" rev-parse --verify --quiet "HEAD:$path")"; then
+    echo "Der Pfad „$path“ steht nicht im Commit HEAD. Prüfe die Liste der Pfade: Sie zählen vom Wurzelordner des Repositorys aus." >&2
+    exit 1
+  fi
+  entries+=("$object $path")
+done
+
+{
+  printf 'extra %s\n' "$extra"
+  printf '%s\n' "${entries[@]}" | LC_ALL=C sort -u
+} | sha256sum | cut -c1-20

@@ -1,0 +1,17 @@
+{% autoescape false %}
+# Liquidsoap-Skript für {{ seconds }} Sekunden Stille im Format eines Streams.
+# Die Steuerung (control) erzeugt es; der encoder-agent ruft es je Format einmal auf und legt die Datei für den
+# Speiser im Icecast-Container ab. Liquidsoap beendet sich, sobald die Datei geschrieben ist.
+
+settings.log.stdout := true
+settings.log.file := false
+settings.log.level := 3
+
+output.file(
+  {{ encoder }},
+  environment.get("STANDBY_OUTPUT"),
+  fallible=true,
+  on_stop=shutdown,
+  once(blank(duration={{ seconds|liq_float }}))
+)
+{% endautoescape %}

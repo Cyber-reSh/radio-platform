@@ -68,6 +68,32 @@ Beim ersten Start gibt es noch kein Admin-Konto. Jede Adresse der Oberfläche f�
 
 Mit dem Code legst du das erste Admin-Konto an. Danach ist die Einrichtung geschlossen und antwortet mit 404.
 
+### Icecast läuft über ein Ausrollen weiter
+
+Die Hörer hängen an Icecast. Solange sich an Icecast nichts ändert, läuft sein Container deshalb über ein Ausrollen
+weiter und die Hörer bleiben verbunden. Die Encoder starten mit der neuen Version neu; diese Sekunden füllt die
+Überbrückung (Abschnitt „Überbrückung bei einem Neustart des Encoders“).
+
+So greifen die Teile ineinander:
+
+1. Beim Bau einer Version bildet `.github/workflows/images.yml` eine Kennung aus allem, woraus das Icecast-Abbild
+   entsteht (`bin/content-id` über `icecast/`, `services/`, `.dockerignore` und den Workflow selbst). Gibt es für
+   diese Kennung schon ein Abbild, bekommt es die Tags der neuen Version. Sein Digest bleibt gleich.
+2. `deploy.sh` holt das Abbild über das Tag der Version und nennt es Compose mit seinem Digest. Ist der Digest
+   derselbe wie beim laufenden Container und sind dessen Einstellungen gleich, lässt Compose ihn stehen.
+   Folgen zwei Versionen so dicht aufeinander, dass der Bau der ersten noch läuft, baut jede ihr eigenes Abbild. Beide
+   tragen dieselbe Kennung im Label `radio-platform.content-id`; `deploy.sh` erkennt daran den gleichen Inhalt und
+   bleibt beim laufenden Abbild.
+3. Vor dem Start sagt `deploy.sh`, was passiert: „Das Abbild von Icecast ist in Version … unverändert: Icecast läuft
+   weiter …“ oder „… hat sich mit Version … geändert: Icecast startet neu …“.
+
+Icecast startet beim Ausrollen neu, wenn sich sein Abbild geändert hat (Icecast selbst, der Speiser der Überbrückung,
+das Basisabbild) oder eine seiner Einstellungen in `.env` oder `compose.yaml`. Beim ersten Ausrollen einer Version mit
+diesem Verfahren startet er einmal neu, weil der laufende Container noch mit dem Tag angelegt wurde. Ein Abbild, das
+unverändert weiterläuft, trägt im Label `org.opencontainers.image.version` die Version, mit der es gebaut wurde.
+
+Rückweg: `DEPLOY_KEEP_ICECAST=0` in `.env` startet Icecast wieder bei jedem Ausrollen mit dem Tag der Version neu.
+
 ## Rückweg
 
 | Lage | Befehl | Wirkung |
@@ -132,6 +158,56 @@ Datenbank offen (Anwendung und Sitzungen). PostgreSQL lässt in der Vorgabe 100 
 
 Rückweg: `CONTROL_WORKERS=0` in `.env` und `./deploy.sh deploy <laufende Version>` starten den klassischen Betrieb, in
 dem jede Anfrage die Anwendung neu startet.
+
+## Überbrückung bei einem Neustart des Encoders
+
+Ändert jemand einen Sender (Quelle, Streams, Klang) oder stürzt Liquidsoap ab, startet der Encoder-Prozess dieses
+Senders neu. Die Hörer bleiben dabei verbunden: Icecast zieht sie für die Dauer des Neustarts auf einen Ausweich-Mount
+mit Stille und holt sie zurück, sobald der Sender wieder sendet. Im Player ist das eine kurze Pause im Ton.
+
+So entsteht der Ausweich:
+
+1. control nennt dem Encoder je Stream das Format, mit derselben Encoder-Zeile wie im Skript des Senders.
+2. Der `encoder-agent` lässt Liquidsoap je Format einmal Stille schreiben und legt sie zusammen mit dem Verzeichnis
+   `manifest.json` ins Volume `standby`.
+3. Im Icecast-Container liest der `standby-feeder` das Verzeichnis. Er trägt je Stream den Mount samt verstecktem
+   Ausweich-Mount (`/_standby/<sender>/<stream>`) in die Icecast-Konfiguration ein, lässt Icecast sie neu lesen und
+   speist jeden Ausweich-Mount im Takt der Stille.
+
+| Einstellung | Ort | Vorgabe | Wirkung |
+|---|---|---|---|
+| Hörer über einen Neustart des Encoders halten | Oberfläche, Einstellungen | an | Schaltet die Überbrückung für alle Sender an oder aus. |
+| Länge der Stille für die Überbrückung | Oberfläche, Einstellungen | 10 Sekunden | So lang ist die Stille, die als Schleife läuft (2 bis 60). |
+| Haltefrist bei einem Ausfall | Oberfläche, Einstellungen | 180 Sekunden | Kehrt ein Sender so lange nicht zurück, trennt der Speiser die wartenden Hörer (5 bis 86400). |
+| Pfad der Ausweich-Mounts | Oberfläche, Einstellungen | `/_standby` | Unter diesem Pfad liegen die Ausweich-Mounts; die Statistik zählt Abrufe dieses Pfads nicht. |
+| `ICECAST_STANDBY` | `.env` | 1 | 0 startet Icecast ohne Speiser (Rückweg auf dem Server). |
+| `ICECAST_MAX_SOURCES` | `.env` | 400 | Jeder Stream belegt zwei Quellen: den Sender und seinen Ausweich. 400 reichen für 200 Streams. |
+| `ICECAST_STANDBY_RESTART_DELAY` | `.env` | 5 | Pause in Sekunden, bevor ein beendeter Speiser neu startet. |
+| `AGENT_STANDBY_TIMEOUT`, `AGENT_STANDBY_RETRY` | `.env` | 120s, 60s | Zeitgrenze je Stille-Datei und Pause nach einem Fehlschlag. |
+| `STANDBY_…` | `.env` | siehe `.env.example` | Feinwerte des Speisers: Abgleich, Abfrage der wartenden Hörer, Takt, Vorlauf, Fristen, Obergrenzen. |
+
+Was dabei gilt:
+
+- Die Stille entsteht in Echtzeit. Ein neuer Stream oder ein geändertes Format ist überbrückt, sobald seine Datei
+  fertig ist; das dauert etwa so lang wie die eingestellte Stille.
+- Bleibt der Sender länger weg als die Haltefrist, trennt der Speiser die wartenden Hörer. So zählt niemand dauerhaft
+  als Hörer eines Senders, der gerade nichts sendet.
+- Der Speiser fragt Icecast alle `STANDBY_HOLD_CHECK_INTERVAL` (Vorgabe 10 Sekunden) nach wartenden Hörern. Die
+  Haltefrist beginnt deshalb höchstens um diesen Abstand verspätet. Wartet jemand, fragt er bei jedem Abgleich, und
+  die Frist endet auf den Abgleich genau.
+- Entfällt ein Stream oder wird die Überbrückung abgeschaltet, endet sein Ausweich. Hörer, die in diesem Moment dort
+  warten, werden getrennt.
+- Die Hörer zählen in der Statistik durchgehend unter der Adresse ihres Streams.
+- Ein Neustart des Icecast-Containers selbst trennt die Hörer. Beim Ausrollen läuft er weiter, solange sein Abbild
+  und seine Einstellungen gleich bleiben (Abschnitt „Icecast läuft über ein Ausrollen weiter“).
+
+Nachsehen, ob die Überbrückung steht: `docker compose logs icecast` zeigt je Stream die Zeile „Ausweich für
+/sender/stream steht“ und nach jeder Änderung „Icecast hat die Konfiguration neu gelesen: N Mounts mit Ausweich.“;
+`docker compose logs encoder` nennt jede erzeugte Stille-Datei und jeden Fehlschlag mit Ursache.
+
+Rückweg: In der Oberfläche die Einstellung „Hörer über einen Neustart des Encoders halten“ ausschalten; das wirkt
+ohne Neustart. Auf dem Server schaltet `ICECAST_STANDBY=0` in `.env` mit `./deploy.sh deploy <laufende Version>` den
+Speiser ab.
 
 ## Geteilter Server
 
@@ -222,6 +298,10 @@ Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antwortete
 - control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
   Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in
   den Einstellungen unter „Statistik“.
+- Icecast führt daneben ein eigenes Zugriffsprotokoll im Volume `icecast-logs`, das der Fehlersuche dient. Icecast
+  dreht die Datei ab `ICECAST_LOG_SIZE_KB` (Vorgabe 100 MB) und behält genau eine ältere Datei (`access.log.old`): Das
+  Protokoll belegt höchstens die doppelte Größe. Mit `ICECAST_LOG_ARCHIVE=1` bekommt jede gedrehte Datei einen
+  Zeitstempel und bleibt liegen, bis du sie entfernst.
 - Region und Netzbetreiber kommen aus DB-IP Lite im Volume `geoip`. `migrate` lädt die Datenbanken, der Worker prüft
   täglich auf neue. Von Hand: `docker compose exec control php bin/console app:geoip:update --force`. Fehlen sie,
   bleiben Region und Netzbetreiber leer, gezählt wird trotzdem.
