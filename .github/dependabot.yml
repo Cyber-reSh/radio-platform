@@ -1,23 +1,66 @@
 # Hält die festgelegten Stände aktuell: Actions (Commit-SHA), Basisabbilder und die Pakete der drei Sprachen.
+# Je Bereich entsteht ein Sammel-Pull-Request für kleine Schritte (minor und patch). Große Versionssprünge bleiben
+# außen vor: Sie brauchen eine eigene Entscheidung und kommen als geplante Arbeit, nicht als Vorschlag der Automatik.
+# Hinweise zu Sicherheitslücken meldet GitHub unabhängig davon.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
     labels: [patch]
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directories: [/control/docker, /encoder, /encoder/tests, /icecast, /balancer]
     schedule: { interval: weekly }
     labels: [patch]
+    open-pull-requests-limit: 2
+    groups:
+      images:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: cargo
     directory: /services
     schedule: { interval: weekly }
     labels: [patch]
+    open-pull-requests-limit: 2
+    groups:
+      rust:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /control/frontend
     schedule: { interval: weekly }
     labels: [patch]
+    open-pull-requests-limit: 2
+    groups:
+      frontend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: composer
     directory: /control
     schedule: { interval: weekly }
     labels: [patch]
+    open-pull-requests-limit: 2
+    groups:
+      php:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
