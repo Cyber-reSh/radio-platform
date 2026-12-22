@@ -39,14 +39,17 @@ final readonly class ReportFigures
             $rows[$group] = $this->kpis->rows($filter, $group);
         }
 
+        $previousMonth = new StatsFilter($stationId, $from->modify('-1 month'), $from);
+
         return [
             'period' => $period,
             'from' => $from->format('Y-m-d'),
             'to' => $from->modify('last day of this month')->format('Y-m-d'),
             'timezone' => $from->getTimezone()->getName(),
             'totals' => $this->kpis->totals($filter),
-            'previous_month' => $this->kpis->totals(new StatsFilter($stationId, $from->modify('-1 month'), $from)),
-            'previous_year' => $this->kpis->totals($filter->previousYear()),
+            // Ohne vollständig erfassten Vergleichsmonat steht in den Mediadaten kein Vergleich (Issue 80).
+            'previous_month' => $this->kpis->covers($previousMonth) ? $this->kpis->totals($previousMonth) : null,
+            'previous_year' => $this->kpis->covers($filter->previousYear()) ? $this->kpis->totals($filter->previousYear()) : null,
             'rows' => $rows,
         ];
     }

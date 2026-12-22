@@ -33,8 +33,10 @@ export interface StatsResponse {
   group: string
   definitions: { min_session_duration_seconds: number; session_merge_gap_seconds: number }
   totals: StatsTotals
-  previous: StatsTotals
-  previous_year: StatsTotals
+  /** null: Die Erfassung deckt den Vergleichszeitraum nicht ab. */
+  previous: StatsTotals | null
+  previous_year: StatsTotals | null
+  recorded_since?: string | null
   rows: StatsRow[]
 }
 
