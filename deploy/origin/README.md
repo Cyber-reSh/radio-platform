@@ -111,7 +111,7 @@ Die Dienste liegen in drei Netzen, damit ein Dienst nur erreicht, was er braucht
 
 | Netz | Dienste | Zweck |
 |---|---|---|
-| `default` | traefik, control, worker, icecast, balancer, vector | Oberfläche, Streams, Protokollversand |
+| `default` | traefik, control, worker, migrate, icecast, balancer, vector | Oberfläche, Streams, Protokollversand, Laden der GeoIP-Daten |
 | `db` | postgres, control, worker, migrate | Datenbank, ohne Weg nach außen |
 | `encoding` | encoder, control, worker, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
 

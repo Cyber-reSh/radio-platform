@@ -54,7 +54,7 @@ services:
   migrate:
     <<: *hardening
     cap_add: [NET_BIND_SERVICE]
-    networks: [db]
+    networks: [default, db]
     image: ${CONTROL_IMAGE:-radio-platform-control:test}
     command: migrate
     environment: *control-env

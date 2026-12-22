@@ -62,6 +62,9 @@ report $? "reihenfolge ohne sicherung bei erster installation" "$order"
 order="$(grep -oE 'entrypoint chown migrate -R control:control /geoip|run --rm migrate' "$WORK/calls.log" | uniq | tr '\n' ',')"
 [ "$order" = "entrypoint chown migrate -R control:control /geoip,run --rm migrate," ]
 report $? "volume für geoip gehört control, vor der migration" "$order"
+# Mit cap_drop ALL darf auch root keine Besitzer ändern: Der Schritt holt sich CHOWN ausdrücklich zurück.
+grep -q -- '--user root --cap-add CHOWN --entrypoint chown migrate -R control:control /geoip' "$WORK/calls.log"
+report $? "der schritt für das geoip-volume bekommt die fähigkeit CHOWN" "$(grep 'chown' "$WORK/calls.log" | head -2)"
 grep -q '^v=0.1.0 build encoder$' "$WORK/calls.log"
 report $? "encoder wird für 0.1.0 gebaut" "$(cat "$WORK/calls.log")"
 grep ' pull' "$WORK/calls.log" | grep -q -- '--ignore-buildable'

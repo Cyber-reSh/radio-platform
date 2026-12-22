@@ -32,6 +32,9 @@ report $? "im netz db liegen nur datenbank, control, worker und migrate" "$out"
 out="$(q '.networks.db.internal')"
 [ "$out" = true ]
 report $? "das netz db hat keinen weg nach außen" "$out"
+out="$(q '.services.migrate.networks | keys | sort | join(",")')"
+[ "$out" = "db,default" ]
+report $? "die migration erreicht datenbank und netz nach außen (geoip-daten)" "$out"
 out="$(q '.services.encoder.networks | keys | join(",")')"
 [ "$out" = encoding ]
 report $? "der encoder liegt nur im netz encoding" "$out"
