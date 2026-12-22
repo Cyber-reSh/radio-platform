@@ -173,7 +173,7 @@ final readonly class LivePoller
             ->where('e.station = :station')->andWhere('e.type IN (:types)')
             ->setParameter('station', $station->id(), 'uuid')
             ->setParameter('types', [SourceEvent::CONNECTED, SourceEvent::DISCONNECTED])
-            ->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults(1)
+            ->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults(1)
             ->getQuery()->getOneOrNullResult();
 
         return $last instanceof SourceEvent && $last->type() === SourceEvent::CONNECTED;
@@ -188,7 +188,7 @@ final readonly class LivePoller
             ->setParameter('type', SourceEvent::REJECTED)
             ->setParameter('since', $since, \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE);
         $count = (int) $query()->select('COUNT(e.id)')->getQuery()->getSingleScalarResult();
-        $last = $count > 0 ? $query()->select('e')->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults(1)->getQuery()->getOneOrNullResult() : null;
+        $last = $count > 0 ? $query()->select('e')->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults(1)->getQuery()->getOneOrNullResult() : null;
         $address = $last instanceof SourceEvent ? ($last->data()['address'] ?? null) : null;
 
         return [$count, $hours, $last instanceof SourceEvent ? $last->occurredAt() : null, \is_string($address) && $address !== '' ? $address : null];
@@ -215,7 +215,7 @@ final readonly class LivePoller
             ->select('p')->from(TrackPlay::class, 'p')
             ->where('p.station = :station')->andWhere('p.endedAt IS NULL')
             ->setParameter('station', $station->id(), 'uuid')
-            ->orderBy('p.startedAt', 'DESC')->setMaxResults(1)
+            ->orderBy('p.startedAt', \SortDirection::Descending)->setMaxResults(1)
             ->getQuery()->getOneOrNullResult();
 
         return $play instanceof TrackPlay ? $play->display() : null;

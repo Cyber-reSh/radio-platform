@@ -165,7 +165,7 @@ final readonly class StatusController
         $plays = $this->em->createQueryBuilder()
             ->select('p')->from(TrackPlay::class, 'p')
             ->where('p.station = :station')->setParameter('station', $station->id(), 'uuid')
-            ->orderBy('p.startedAt', 'DESC')
+            ->orderBy('p.startedAt', \SortDirection::Descending)
             ->setMaxResults($this->settings->int('status.played_history_size'))
             ->getQuery()->getResult();
         $zone = new \DateTimeZone(date_default_timezone_get());

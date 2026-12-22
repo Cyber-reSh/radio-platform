@@ -20,6 +20,8 @@ final readonly class IngestNode implements UserInterface
         return ['ROLE_INGEST'];
     }
 
+    /** Seit Symfony 7.3 veraltet: Der Knoten trägt keine Zugangsdaten, die hier zu löschen wären. */
+    #[\Deprecated('Seit Symfony 7.3 gibt es nichts mehr zu löschen.')]
     public function eraseCredentials(): void
     {
     }
