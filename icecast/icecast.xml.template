@@ -51,4 +51,8 @@
     <security>
         <chroot>0</chroot>
     </security>
+
+    <!-- Hinter dieser Marke ergänzt der standby-feeder je Stream den Mount samt Ausweich-Mount (Überbrückung bei einem
+         Neustart des Encoders). Die Marke bleibt genau einmal stehen. -->
+    <!--STANDBY_MOUNTS-->
 </icecast>

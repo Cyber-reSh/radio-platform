@@ -4,12 +4,13 @@ use control_client::{CachedFile, ControlClient};
 use encoder_agent::agent::Agent;
 use encoder_agent::config::{Config, DEFAULT_LISTEN};
 use encoder_agent::runner::LiquidsoapRunner;
+use encoder_agent::standby::{Keeper, LiquidsoapSilence};
 use encoder_agent::status::{router, SharedStatus, SoundControl};
 use encoder_agent::sync::{Outcome, Syncer};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 use tracing::{error, info};
 
@@ -76,6 +77,14 @@ async fn run(config: Config) -> ExitCode {
         config.restart_backoff_max,
     )));
     let status: SharedStatus = Arc::new(RwLock::new(Vec::new()));
+    let standby = Arc::new(Mutex::new(Keeper::new(
+        LiquidsoapSilence {
+            bin: config.liquidsoap_bin.clone(),
+            timeout: config.standby_timeout,
+        },
+        config.standby_dir.clone(),
+        config.standby_retry,
+    )));
 
     let listener = match tokio::net::TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
@@ -117,6 +126,18 @@ async fn run(config: Config) -> ExitCode {
                 if let Some(scripts) = scripts {
                     let agent = agent.clone();
                     let _ = tokio::task::spawn_blocking(move || lock(&agent).reconcile(scripts, Instant::now())).await;
+                }
+                // Stille für die Überbrückung, bei jedem Abgleich und auch ohne Antwort von control: So bekommt ein
+                // fehlgeschlagenes Format nach seiner Pause den nächsten Versuch. Ohne zu warten, denn Liquidsoap
+                // schreibt die Stille in Echtzeit und die Aufsicht der Sender läuft weiter. Ist ein Durchgang noch
+                // unterwegs, übernimmt der nächste Abgleich.
+                if let Some(plan) = syncer.standby().cloned() {
+                    let standby = standby.clone();
+                    tokio::task::spawn_blocking(move || match standby.try_lock() {
+                        Ok(mut keeper) => keeper.apply(&plan, Instant::now()),
+                        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().apply(&plan, Instant::now()),
+                        Err(TryLockError::WouldBlock) => {}
+                    });
                 }
             }
             _ = supervise_tick.tick() => {

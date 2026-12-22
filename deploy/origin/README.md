@@ -133,6 +133,52 @@ Datenbank offen (Anwendung und Sitzungen). PostgreSQL lässt in der Vorgabe 100 
 Rückweg: `CONTROL_WORKERS=0` in `.env` und `./deploy.sh deploy <laufende Version>` starten den klassischen Betrieb, in
 dem jede Anfrage die Anwendung neu startet.
 
+## Überbrückung bei einem Neustart des Encoders
+
+Ändert jemand einen Sender (Quelle, Streams, Klang) oder stürzt Liquidsoap ab, startet der Encoder-Prozess dieses
+Senders neu. Die Hörer bleiben dabei verbunden: Icecast zieht sie für die Dauer des Neustarts auf einen Ausweich-Mount
+mit Stille und holt sie zurück, sobald der Sender wieder sendet. Im Player ist das eine kurze Pause im Ton.
+
+So entsteht der Ausweich:
+
+1. control nennt dem Encoder je Stream das Format, mit derselben Encoder-Zeile wie im Skript des Senders.
+2. Der `encoder-agent` lässt Liquidsoap je Format einmal Stille schreiben und legt sie zusammen mit dem Verzeichnis
+   `manifest.json` ins Volume `standby`.
+3. Im Icecast-Container liest der `standby-feeder` das Verzeichnis. Er trägt je Stream den Mount samt verstecktem
+   Ausweich-Mount (`/_standby/<sender>/<stream>`) in die Icecast-Konfiguration ein, lässt Icecast sie neu lesen und
+   speist jeden Ausweich-Mount im Takt der Stille.
+
+| Einstellung | Ort | Vorgabe | Wirkung |
+|---|---|---|---|
+| Hörer über einen Neustart des Encoders halten | Oberfläche, Einstellungen | an | Schaltet die Überbrückung für alle Sender an oder aus. |
+| Länge der Stille für die Überbrückung | Oberfläche, Einstellungen | 10 Sekunden | So lang ist die Stille, die als Schleife läuft (2 bis 60). |
+| Haltefrist bei einem Ausfall | Oberfläche, Einstellungen | 180 Sekunden | Kehrt ein Sender so lange nicht zurück, trennt der Speiser die wartenden Hörer (5 bis 86400). |
+| Pfad der Ausweich-Mounts | Oberfläche, Einstellungen | `/_standby` | Unter diesem Pfad liegen die Ausweich-Mounts; die Statistik zählt Abrufe dieses Pfads nicht. |
+| `ICECAST_STANDBY` | `.env` | 1 | 0 startet Icecast ohne Speiser (Rückweg auf dem Server). |
+| `ICECAST_MAX_SOURCES` | `.env` | 400 | Jeder Stream belegt zwei Quellen: den Sender und seinen Ausweich. 400 reichen für 200 Streams. |
+| `ICECAST_STANDBY_RESTART_DELAY` | `.env` | 5 | Pause in Sekunden, bevor ein beendeter Speiser neu startet. |
+| `AGENT_STANDBY_TIMEOUT`, `AGENT_STANDBY_RETRY` | `.env` | 120s, 60s | Zeitgrenze je Stille-Datei und Pause nach einem Fehlschlag. |
+| `STANDBY_…` | `.env` | siehe `.env.example` | Feinwerte des Speisers: Abgleich, Takt, Vorlauf, Fristen, Obergrenzen. |
+
+Was dabei gilt:
+
+- Die Stille entsteht in Echtzeit. Ein neuer Stream oder ein geändertes Format ist überbrückt, sobald seine Datei
+  fertig ist; das dauert etwa so lang wie die eingestellte Stille.
+- Bleibt der Sender länger weg als die Haltefrist, trennt der Speiser die wartenden Hörer. So zählt niemand dauerhaft
+  als Hörer eines Senders, der gerade nichts sendet.
+- Entfällt ein Stream oder wird die Überbrückung abgeschaltet, endet sein Ausweich. Hörer, die in diesem Moment dort
+  warten, werden getrennt.
+- Die Hörer zählen in der Statistik durchgehend unter der Adresse ihres Streams.
+- Ein Neustart des Icecast-Containers selbst, etwa beim Ausrollen, trennt die Hörer weiterhin.
+
+Nachsehen, ob die Überbrückung steht: `docker compose logs icecast` zeigt je Stream die Zeile „Ausweich für
+/sender/stream steht“ und nach jeder Änderung „Icecast hat die Konfiguration neu gelesen: N Mounts mit Ausweich.“;
+`docker compose logs encoder` nennt jede erzeugte Stille-Datei und jeden Fehlschlag mit Ursache.
+
+Rückweg: In der Oberfläche die Einstellung „Hörer über einen Neustart des Encoders halten“ ausschalten; das wirkt
+ohne Neustart. Auf dem Server schaltet `ICECAST_STANDBY=0` in `.env` mit `./deploy.sh deploy <laufende Version>` den
+Speiser ab.
+
 ## Geteilter Server
 
 Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der Plattform diese Ports nicht selbst frei. Es hängt sich stattdessen in das Docker-Netz des anderen Proxys. Dafür gibt es drei Einstellungen in `.env`:

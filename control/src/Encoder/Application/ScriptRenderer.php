@@ -143,7 +143,14 @@ final readonly class ScriptRenderer
         return hash('sha256', $script);
     }
 
-    private static function encoder(StreamTemplate $template): string
+    /** Ein durchgereichter MP3-Strom als Datei: derselbe Encoder wie das Ersatzprogramm der Durchleitung. */
+    public static function passthroughFileEncoder(int $bitrate, int $samplerate): string
+    {
+        return sprintf('%%ffmpeg(format="mp3", %%audio(codec="libmp3lame", b="%dk", ar=%d, ac=2))', $bitrate, $samplerate);
+    }
+
+    /** Encoder-Ausdruck von Liquidsoap für eine Stream-Vorlage. */
+    public static function encoder(StreamTemplate $template): string
     {
         if ($template->codec() === 'mp3') {
             return sprintf('%%mp3(bitrate=%d, samplerate=%d, stereo=%s)', $template->bitrate(), $template->samplerate(), $template->channels() === 2 ? 'true' : 'false');

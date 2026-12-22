@@ -6,6 +6,7 @@ namespace App\Encoder\Presentation;
 
 use App\Encoder\Application\EventHandler;
 use App\Encoder\Application\ScriptRenderer;
+use App\Encoder\Application\StandbyPlan;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
 use App\Sound\Application\SoundPayload;
@@ -34,6 +35,7 @@ final readonly class InternalEncoderController
         private SettingsRegistry $settings,
         private ClockInterface $clock,
         private SoundPayload $sound,
+        private StandbyPlan $standby,
     ) {
     }
 
@@ -50,7 +52,7 @@ final readonly class InternalEncoderController
         }
 
         // Direkt kodieren: setEncodingOptions kodiert über json_decode neu und macht aus 0.0 wieder 0.
-        return JsonResponse::fromJsonString(json_encode(['scripts' => $scripts], SoundPayload::JSON_FLAGS | \JSON_THROW_ON_ERROR));
+        return JsonResponse::fromJsonString(json_encode(['scripts' => $scripts, 'standby' => $this->standby->payload($stations)], SoundPayload::JSON_FLAGS | \JSON_THROW_ON_ERROR));
     }
 
     #[Route('/api/internal/encoder/events', name: 'api_internal_encoder_events', methods: ['POST'])]

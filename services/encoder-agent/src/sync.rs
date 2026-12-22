@@ -2,6 +2,7 @@
 //! nicht erreichbar, gilt die abgelegte Liste. Fällt control später aus, bleibt alles, wie es ist.
 
 use crate::agent::{ScriptList, StationScript};
+use crate::standby::StandbyPlan;
 use control_client::{CachedFile, ControlClient, ControlError};
 use std::future::Future;
 use tracing::{info, warn};
@@ -9,14 +10,12 @@ use tracing::{info, warn};
 pub const SCRIPTS_PATH: &str = "/api/internal/encoder/scripts";
 
 pub trait ScriptSource {
-    fn fetch(&self) -> impl Future<Output = Result<Vec<StationScript>, ControlError>> + Send;
+    fn fetch(&self) -> impl Future<Output = Result<ScriptList, ControlError>> + Send;
 }
 
 impl ScriptSource for ControlClient {
-    async fn fetch(&self) -> Result<Vec<StationScript>, ControlError> {
-        self.get_json::<ScriptList>(SCRIPTS_PATH)
-            .await
-            .map(|list| list.scripts)
+    async fn fetch(&self) -> Result<ScriptList, ControlError> {
+        self.get_json::<ScriptList>(SCRIPTS_PATH).await
     }
 }
 
@@ -35,6 +34,7 @@ pub struct Syncer<S: ScriptSource> {
     cache: CachedFile<ScriptList>,
     applied_once: bool,
     reachable: Option<bool>,
+    standby: Option<StandbyPlan>,
 }
 
 impl<S: ScriptSource> Syncer<S> {
@@ -44,6 +44,7 @@ impl<S: ScriptSource> Syncer<S> {
             cache,
             applied_once: false,
             reachable: None,
+            standby: None,
         }
     }
 
@@ -51,20 +52,25 @@ impl<S: ScriptSource> Syncer<S> {
         &self.source
     }
 
+    /// Plan für die Überbrückung aus der Liste, die zuletzt galt (frisch aus control oder abgelegt).
+    pub fn standby(&self) -> Option<&StandbyPlan> {
+        self.standby.as_ref()
+    }
+
     pub async fn next(&mut self) -> Outcome {
         match self.source.fetch().await {
-            Ok(scripts) => {
+            Ok(list) => {
                 if self.reachable == Some(false) {
                     info!("control ist wieder erreichbar; der Abgleich läuft weiter.");
                 }
                 self.reachable = Some(true);
                 self.applied_once = true;
-                let list = ScriptList { scripts };
                 if self.cache.load().as_ref() != Some(&list) {
                     if let Err(e) = self.cache.store(&list) {
                         warn!("Der Stand ließ sich nicht nach {} schreiben: {e}. Nach einem Neustart ohne control fehlen die Sender.", self.cache.path().display());
                     }
                 }
+                self.standby = list.standby;
                 Outcome::Fresh(list.scripts)
             }
             Err(e) => {
@@ -83,6 +89,7 @@ impl<S: ScriptSource> Syncer<S> {
                             self.cache.path().display(),
                             list.scripts.len()
                         );
+                        self.standby = list.standby;
                         Outcome::FromCache(list.scripts)
                     }
                     None => {

@@ -65,7 +65,9 @@ RUN cargo build --release --locked -p encoder-agent
 FROM liquidsoap-runtime AS runtime
 USER root
 COPY --from=agent-build /src/target/release/encoder-agent /usr/local/bin/encoder-agent
-RUN mkdir -p /run/encoder /data /fallback && chown encoder:encoder /run/encoder /data
+# /standby nimmt die Stille für die Überbrückung auf; ein neues Volume übernimmt Besitzer und Rechte von hier, und der
+# Icecast-Container liest es unter einem anderen Nutzer.
+RUN mkdir -p /run/encoder /data /fallback /standby && chown encoder:encoder /run/encoder /data /standby && chmod 0755 /standby
 USER encoder
 ENV AGENT_SCRIPT_DIR=/run/encoder AGENT_CACHE_PATH=/data/scripts.json LIQUIDSOAP_BIN=/usr/local/bin/liquidsoap ENCODER_FALLBACK_DIR=/fallback
 EXPOSE 9100

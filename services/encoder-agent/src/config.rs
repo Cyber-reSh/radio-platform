@@ -21,6 +21,10 @@ pub struct Config {
     pub stop_timeout: Duration,
     pub socket_timeout: Duration,
     pub liquidsoap_bin: PathBuf,
+    /// Ordner für die Stille-Dateien der Überbrückung; der Icecast-Container liest ihn.
+    pub standby_dir: PathBuf,
+    pub standby_timeout: Duration,
+    pub standby_retry: Duration,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,6 +106,11 @@ impl Config {
             liquidsoap_bin: get("LIQUIDSOAP_BIN")
                 .unwrap_or_else(|| "liquidsoap".into())
                 .into(),
+            standby_dir: get("AGENT_STANDBY_DIR")
+                .unwrap_or_else(|| "/standby".into())
+                .into(),
+            standby_timeout: duration(&get, "AGENT_STANDBY_TIMEOUT", "120s", 10, 900)?,
+            standby_retry: duration(&get, "AGENT_STANDBY_RETRY", "60s", 5, 3600)?,
         })
     }
 }
@@ -165,6 +174,9 @@ mod tests {
         assert_eq!(c.restart_backoff_max, Duration::from_secs(60));
         assert_eq!(c.listen.to_string(), DEFAULT_LISTEN);
         assert_eq!(c.socket_timeout, Duration::from_secs(2));
+        assert_eq!(c.standby_dir, PathBuf::from("/standby"));
+        assert_eq!(c.standby_timeout, Duration::from_secs(120));
+        assert_eq!(c.standby_retry, Duration::from_secs(60));
         assert_eq!(
             c.events_url,
             "http://control:8080/api/internal/encoder/events"
@@ -178,8 +190,14 @@ mod tests {
             ("AGENT_RESTART_BACKOFF_MAX", "1500ms"),
             ("AGENT_LISTEN", "127.0.0.1:9200"),
             ("AGENT_SOCKET_TIMEOUT", "5s"),
+            ("AGENT_STANDBY_DIR", "/srv/stille"),
+            ("AGENT_STANDBY_TIMEOUT", "30s"),
+            ("AGENT_STANDBY_RETRY", "5m"),
         ])
         .unwrap();
+        assert_eq!(c.standby_dir, PathBuf::from("/srv/stille"));
+        assert_eq!(c.standby_timeout, Duration::from_secs(30));
+        assert_eq!(c.standby_retry, Duration::from_secs(300));
         assert_eq!(c.socket_timeout, Duration::from_secs(5));
         assert_eq!(c.sync_interval, Duration::from_secs(120));
         assert_eq!(c.restart_backoff_max, Duration::from_millis(1500));
@@ -210,6 +228,31 @@ mod tests {
                 err.starts_with("AGENT_SOCKET_TIMEOUT muss eine Dauer zwischen 1s und 30s sein"),
                 "{err}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_standby_durations_outside_bounds() {
+        for (name, bad, start) in [
+            (
+                "AGENT_STANDBY_TIMEOUT",
+                "9s",
+                "AGENT_STANDBY_TIMEOUT muss eine Dauer zwischen 10s und 900s sein",
+            ),
+            (
+                "AGENT_STANDBY_TIMEOUT",
+                "16m",
+                "AGENT_STANDBY_TIMEOUT muss eine Dauer zwischen 10s und 900s sein",
+            ),
+            (
+                "AGENT_STANDBY_RETRY",
+                "4s",
+                "AGENT_STANDBY_RETRY muss eine Dauer zwischen 5s und 3600s sein",
+            ),
+        ] {
+            let err = config(&[(name, bad)]).unwrap_err().to_string();
+            assert!(err.starts_with(start), "{err}");
+            assert!(err.contains(&format!("„{bad}“")), "{err}");
         }
     }
 
