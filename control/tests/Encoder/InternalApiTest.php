@@ -160,6 +160,54 @@ final class InternalApiTest extends ApiTestCase
         self::assertTrue($this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador'])?->sourceFormatMismatch());
     }
 
+    /**
+     * Issue 148: Eine Bitrate 0 zählt als „keine Angabe“. Das Audio-Info-Feld heißt bei zugespielten Quellen
+     * ice-audio-info, bei abgeholten reicht Liquidsoap es als icy-audio-info durch.
+     */
+    public function testZeroBitrateFallsThroughToAudioInfoUnderBothNames(): void
+    {
+        $this->createStation('visador');
+        $this->event('source_connected', [['icy-br', '0'], ['icy-pub', '0'], ['icy-audio-info', 'ice-samplerate=44100;ice-bitrate=192;ice-channels=2']], 1_797_000_000);
+        $this->em()->clear();
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        self::assertSame('192 kbps', $station->detectedFormat());
+        self::assertTrue($station->sourceFormatMismatch(), 'Eingetragen sind 128 kbps, die Quelle meldet 192 kbps.');
+        self::assertStringNotContainsString('%audio.copy', $this->service(ScriptRenderer::class)->render($station));
+
+        $this->event('source_connected', [['content-type', 'audio/mpeg'], ['ice-bitrate', '0'], ['icy-br', ' 0 '], ['ice-audio-info', 'ice-channels=2;bitrate=128']], 1_797_000_100);
+        $this->em()->clear();
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        self::assertSame('MP3, 128 kbps', $station->detectedFormat());
+        self::assertFalse($station->sourceFormatMismatch());
+
+        // Die erste brauchbare Angabe gewinnt: Eine echte Zahl in icy-br geht dem Audio-Info-Feld vor.
+        $this->event('source_connected', [['icy-br', '96'], ['icy-audio-info', 'ice-bitrate=192']], 1_797_000_200);
+        $this->em()->clear();
+        self::assertSame('96 kbps', $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador'])?->detectedFormat());
+    }
+
+    /** Issue 148: Nennt die Quelle weder Codec noch Bitrate, bleibt das zuletzt erkannte Format stehen. */
+    public function testHeadersWithoutFormatKeepTheDetectedFormat(): void
+    {
+        $this->createStation('visador');
+        $this->event('source_connected', [['icy-br', '0'], ['icy-pub', '1'], ['icy-name', 'Quelle'], ['icy-audio-info', 'ice-samplerate=44100;ice-bitrate=0']], 1_797_000_000);
+        $this->em()->clear();
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        self::assertNull($station->detectedFormat());
+        self::assertFalse($station->sourceFormatMismatch());
+
+        $this->event('source_connected', [['content-type', 'audio/mpeg'], ['icy-br', '192']], 1_797_000_100);
+        $this->event('source_connected', [['icy-br', '0'], ['icy-pub', '1']], 1_797_000_200);
+        $this->em()->clear();
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        self::assertSame('MP3, 192 kbps', $station->detectedFormat());
+        self::assertTrue($station->sourceFormatMismatch());
+    }
+
     public function testUnknownStationAndTypeGetReadableErrors(): void
     {
         $body = $this->json('POST', '/api/internal/encoder/events', ['station' => 'gibtsnicht', 'type' => 'metadata', 'data' => []], self::ENCODER);
