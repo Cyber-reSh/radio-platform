@@ -61,6 +61,50 @@ final readonly class SourceDownCheck
     }
 
     /**
+     * Warnung, wenn sich abgelehnte Anmeldungen der Zuspielung häufen: ab „alerts.rejected_logins_threshold“ Ablehnungen
+     * innerhalb von „alerts.rejected_logins_window_seconds“, höchstens eine Mail je „alerts.repeat_interval_seconds“.
+     */
+    public function rejectedLogins(Station $station, \DateTimeImmutable $at): bool
+    {
+        $threshold = $this->settings->int('alerts.rejected_logins_threshold');
+        if ($threshold <= 0) {
+            return false;
+        }
+        $window = $this->settings->int('alerts.rejected_logins_window_seconds');
+        /** @var list<SourceEvent> $events */
+        $events = $this->em->createQueryBuilder()
+            ->select('e')->from(SourceEvent::class, 'e')
+            ->where('e.station = :station')->andWhere('e.type = :type')->andWhere('e.occurredAt > :since')
+            ->setParameter('station', $station->id(), 'uuid')
+            ->setParameter('type', SourceEvent::REJECTED)
+            ->setParameter('since', $at->modify(\sprintf('-%d seconds', $window)), \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE)
+            ->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults($threshold)
+            ->getQuery()->getResult();
+        if (\count($events) < $threshold) {
+            return false;
+        }
+        $lastAlarm = $this->lastAlert($station, AlertSent::SOURCE_REJECTED);
+        if ($lastAlarm !== null && $this->clock->now()->getTimestamp() - $lastAlarm->sentAt()->getTimestamp() < $this->settings->int('alerts.repeat_interval_seconds')) {
+            return false;
+        }
+        $count = (int) $this->em->createQueryBuilder()
+            ->select('COUNT(e.id)')->from(SourceEvent::class, 'e')
+            ->where('e.station = :station')->andWhere('e.type = :type')->andWhere('e.occurredAt > :since')
+            ->setParameter('station', $station->id(), 'uuid')
+            ->setParameter('type', SourceEvent::REJECTED)
+            ->setParameter('since', $at->modify(\sprintf('-%d seconds', $window)), \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE)
+            ->getQuery()->getSingleScalarResult();
+        $minutes = max(1, intdiv($window, 60));
+        $address = $events[0]->data()['address'] ?? null;
+
+        return $this->send($station, AlertSent::SOURCE_REJECTED, \sprintf('%s: Anmeldungen der Zuspielung abgelehnt', $station->name()), 'source_rejected', [
+            'count' => $count,
+            'window' => $minutes === 1 ? 'in der letzten Minute' : \sprintf('in den letzten %d Minuten', $minutes),
+            'address' => \is_string($address) && $address !== '' ? $address : 'unbekannt',
+        ]);
+    }
+
+    /**
      * Testmail an die Alarm-Kontakte. Gibt die Empfänger zurück; leer, wenn niemand erreichbar ist oder der Versand scheitert.
      *
      * @return list<string>

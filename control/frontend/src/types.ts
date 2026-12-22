@@ -159,6 +159,11 @@ export interface LiveSnapshot {
   stream_errors?: number
   stream_error_hours?: number
   last_stream_error_at?: string | null
+  /** Abgelehnte Anmeldungen der Zuspielung in den letzten rejected_login_hours Stunden. */
+  rejected_logins?: number
+  rejected_login_hours?: number
+  last_rejected_at?: string | null
+  last_rejected_address?: string | null
 }
 
 export interface LiveResponse {

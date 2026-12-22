@@ -67,6 +67,29 @@ final class LivePollerTest extends LiveTestCase
         self::assertNull($wismar->lastStreamErrorAt);
     }
 
+    /** Abgelehnte Anmeldungen der Zuspielung stehen mit Anzahl, Zeitpunkt und Adresse in den Live-Daten (Issue 59). */
+    public function testRejectedLoginsOfTheWindowAreCounted(): void
+    {
+        $visador = $this->createStation('visador');
+        $now = $this->clock->now();
+        foreach ([[90_000, '198.51.100.1'], [7_200, '198.51.100.2'], [60, '203.0.113.9']] as [$secondsAgo, $address]) {
+            $this->em()->persist(new SourceEvent($visador, SourceEvent::REJECTED, $now->modify('-'.$secondsAgo.' seconds'), ['user' => 'source', 'address' => $address]));
+        }
+        $this->em()->flush();
+
+        $this->poller([$this->icecastFixture()])->poll();
+        $live = $this->poller([])->snapshot('visador');
+        self::assertSame(2, $live?->rejectedLogins);
+        self::assertSame(24, $live->rejectedLoginHours);
+        self::assertEquals($now->modify('-60 seconds'), $live->lastRejectedAt);
+        self::assertSame('203.0.113.9', $live->lastRejectedAddress);
+        self::assertSame(['rejected_logins' => 2, 'rejected_login_hours' => 24, 'last_rejected_address' => '203.0.113.9'], array_intersect_key($live->toArray(), ['rejected_logins' => 0, 'rejected_login_hours' => 0, 'last_rejected_address' => 0]));
+
+        $this->service(SettingsRegistry::class)->set('live.rejected_login_window_hours', 1, null);
+        $this->poller([$this->icecastFixture()])->poll();
+        self::assertSame(1, $this->poller([])->snapshot('visador')?->rejectedLogins);
+    }
+
     public function testPeakTodayKeepsMaximum(): void
     {
         $this->createStation('visador');

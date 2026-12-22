@@ -17,6 +17,8 @@ class AlertSent
 {
     public const SOURCE_DOWN = 'source_down';
     public const SOURCE_BACK = 'source_back';
+    /** Häufung abgelehnter Anmeldungen der Zuspielung. */
+    public const SOURCE_REJECTED = 'source_rejected';
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

@@ -35,6 +35,23 @@ describe('LiveTab', () => {
     vi.unstubAllGlobals()
   })
 
+  it('zeigt abgelehnte Anmeldungen der Zuspielung mit Anzahl, Zeitraum und letzter Adresse (#59)', async () => {
+    respond(live({ rejected_logins: 12, rejected_login_hours: 24, last_rejected_at: '2026-12-21T14:05:00+01:00', last_rejected_address: '203.0.113.9' }))
+    const wrapper = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    const line = wrapper.get('[data-testid="live-rejected-logins"]').text()
+    expect(line).toContain('12 abgelehnte Anmeldungen in den letzten 24 Stunden, zuletzt')
+    expect(line).toContain('von 203.0.113.9')
+    expect(wrapper.text()).toContain('Stimmt das Passwort im Sendeprogramm?')
+    wrapper.unmount()
+
+    respond(live())
+    const quiet = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(quiet.find('[data-testid="live-rejected-logins"]').exists()).toBe(false)
+    quiet.unmount()
+  })
+
   it('zeigt Störungen im Datenstrom der Quelle mit Anzahl, Zeitraum und letztem Zeitpunkt (#3)', async () => {
     respond(live({ stream_errors: 3, stream_error_hours: 12, last_stream_error_at: '2026-12-21T14:05:00+01:00' }))
     const wrapper = mount(LiveTab, { props: { station, manage: true } })
