@@ -131,7 +131,7 @@ final readonly class ReportController
             throw ApiException::invalid('Es kam keine Datei an. Wähle ein Logo als PNG oder SVG und lade es im Feld „logo“ hoch.', ['logo' => 'Datei fehlt.']);
         }
         $data = (string) file_get_contents($file->getPathname());
-        $type = LogoFile::check($data, $this->settings->int('reports.logo_max_bytes'));
+        $type = LogoFile::check($data, $this->settings->int('reports.logo_max_bytes'), $this->settings->int('reports.logo_max_pixels'));
         $this->brandingFor($station)->setLogo($data, $type, $this->clock->now());
         $this->audit->record($user, 'station.logo_changed', 'station', $station->slug(), ['type' => $type, 'bytes' => \strlen($data)]);
         $this->em->flush();
