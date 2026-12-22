@@ -61,6 +61,8 @@ previous_version() { cat "$STATE_DIR/previous-version" 2>/dev/null || true; }
 
 # Abbild von Icecast je Version als Digest (leer: Compose nimmt das Tag der Version). Gefüllt von pin_icecast.
 declare -A ICECAST_PINS=()
+# Label, in dem images.yml die Kennung des Inhalts ablegt, aus dem ein Abbild entstand (bin/content-id).
+CONTENT_LABEL=radio-platform.content-id
 
 compose() {
   local version="$1"; shift
@@ -75,14 +77,26 @@ compose() {
 # Server, bekommt Compose es deshalb mit seinem Digest genannt. images.yml baut Icecast nur bei geändertem Inhalt neu;
 # sonst trägt dasselbe Abbild das neue Tag, der Digest bleibt gleich und der Container bleibt stehen. Ohne Digest (ein
 # selbst gebautes Abbild) oder mit DEPLOY_KEEP_ICECAST=0 gilt das Tag der Version.
+# Folgen zwei Versionen so dicht aufeinander, dass der Bau der ersten noch läuft, entstehen aus demselben Inhalt zwei
+# Abbilder mit verschiedenem Digest. Sie tragen dieselbe Kennung im Label: Läuft Icecast schon aus diesem Inhalt,
+# bleibt deshalb sein Abbild das genannte.
 pin_icecast() {
-  local version="$1" ref digest
+  local version="$1" ref digest content container running
   ICECAST_PINS[$version]=""
   [ "$KEEP_ICECAST" = 1 ] || return 0
   ref="$(compose "$version" config --images icecast 2>/dev/null | head -n 1 || true)"
   [ -n "$ref" ] || return 0
   digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
     | grep -F -- "${ref%:*}@sha256:" | head -n 1 || true)"
+  [ -n "$digest" ] || return 0
+  content="$(docker image inspect --format "{{index .Config.Labels \"$CONTENT_LABEL\"}}" "$ref" 2>/dev/null || true)"
+  container="$(compose "$version" ps -q icecast 2>/dev/null | head -n 1 || true)"
+  if [ -n "$content" ] && [ -n "$container" ] \
+    && [ "$(docker inspect --format "{{index .Config.Labels \"$CONTENT_LABEL\"}}" "$container" 2>/dev/null || true)" = "$content" ]; then
+    running="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true)"
+    # Nur ein Abbild mit Digest bleibt die Angabe: Ein Tag zeigte nach dem Aufräumen ins Leere.
+    [[ "$running" != "${ref%:*}@sha256:"* ]] || digest="$running"
+  fi
   ICECAST_PINS[$version]="$digest"
 }
 

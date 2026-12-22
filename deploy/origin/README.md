@@ -81,6 +81,9 @@ So greifen die Teile ineinander:
    diese Kennung schon ein Abbild, bekommt es die Tags der neuen Version. Sein Digest bleibt gleich.
 2. `deploy.sh` holt das Abbild über das Tag der Version und nennt es Compose mit seinem Digest. Ist der Digest
    derselbe wie beim laufenden Container und sind dessen Einstellungen gleich, lässt Compose ihn stehen.
+   Folgen zwei Versionen so dicht aufeinander, dass der Bau der ersten noch läuft, baut jede ihr eigenes Abbild. Beide
+   tragen dieselbe Kennung im Label `radio-platform.content-id`; `deploy.sh` erkennt daran den gleichen Inhalt und
+   bleibt beim laufenden Abbild.
 3. Vor dem Start sagt `deploy.sh`, was passiert: „Das Abbild von Icecast ist in Version … unverändert: Icecast läuft
    weiter …“ oder „… hat sich mit Version … geändert: Icecast startet neu …“.
 

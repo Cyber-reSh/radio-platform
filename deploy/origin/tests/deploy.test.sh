@@ -16,6 +16,8 @@ mkdir -p "$WORK/bin" "$WORK/state"
 # calls.log.pins hält je Aufruf fest, welches Icecast-Abbild Compose genannt bekam („tag“: das Tag der Version).
 # MOCK_ICECAST_DIGEST: Digest, unter dem das Icecast-Abbild auf dem Server liegt; MOCK_RUNNING_ICECAST: Abbild des
 # laufenden Icecast-Containers; MOCK_WITH_ICECAST=1 nennt Icecast auch in der Liste aller Abbilder.
+# MOCK_ICECAST_CONTENT und MOCK_RUNNING_CONTENT: Kennung des Inhalts im Label des neuen Abbilds und des laufenden
+# Containers.
 cat > "$WORK/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 args="$*"
@@ -30,12 +32,22 @@ case "$args" in
     [ -z "${MOCK_WITH_ICECAST:-}" ] || echo "${RADIO_ICECAST_IMAGE:-ghcr.io/x/radio-platform-icecast:$version}" ;;
   "image inspect "*)
     [[ "$args" == *" ghcr.io/x/radio-platform-icecast:"* ]] || exit 1
+    if [[ "$args" == *"Config.Labels"* ]]; then
+      [[ "$args" == *'"radio-platform.content-id"'* ]] || exit 1
+      echo "${MOCK_ICECAST_CONTENT:-}"; exit 0
+    fi
     [ -n "${MOCK_ICECAST_DIGEST:-}" ] || exit 0
     # Dasselbe Abbild liegt auch unter einem fremden Namen vor; gefragt ist der Digest des eigenen.
     echo "ghcr.io/mirror/radio-platform-icecast@sha256:$(printf '0%.0s' $(seq 64))"
     echo "ghcr.io/x/radio-platform-icecast@sha256:$MOCK_ICECAST_DIGEST" ;;
   *" ps -q icecast"*) [ -z "${MOCK_RUNNING_ICECAST:-}" ] || echo c0ffee ;;
-  "inspect --format "*) echo "${MOCK_RUNNING_ICECAST:-}" ;;
+  "inspect --format "*)
+    if [[ "$args" == *"Config.Labels"* ]]; then
+      [[ "$args" == *'"radio-platform.content-id"'* ]] || exit 1
+      echo "${MOCK_RUNNING_CONTENT:-}"
+    else
+      echo "${MOCK_RUNNING_ICECAST:-}"
+    fi ;;
   "image ls "*) for t in ${MOCK_IMAGE_TAGS:-}; do echo "$t"; done ;;
   *" pg_restore --list"*) cat > /dev/null ;;
   *" pg_restore "*) cat > /dev/null ;;
@@ -207,6 +219,30 @@ report $? "anderer digest: neues abbild und meldung zum neustart" "$out"
 fresh; out="$(MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE:0.2.0" run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "hat sich mit Version 0.3.0 geändert"
 report $? "erster lauf mit digest: der container lief noch mit dem tag und startet einmal neu" "$out"
+# Zwei Versionen kurz nacheinander gebaut: gleicher Inhalt (Kennung im Label), verschiedene Digests. Icecast läuft
+# aus diesem Inhalt schon, sein Abbild bleibt die Angabe und der Container bleibt stehen.
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D1" ] && printf '%s' "$out" | grep -q "ist in Version 0.3.0 unverändert"
+report $? "gleicher inhalt, anderer digest: das laufende abbild bleibt" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-b MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ] && printf '%s' "$out" | grep -q "hat sich mit Version 0.3.0 geändert"
+report $? "anderer inhalt: das neue abbild gilt" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ]
+report $? "laufendes abbild ohne kennung: das neue abbild gilt" "$(grep 'up -d' "$WORK/calls.log.pins")"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ]
+report $? "zwei abbilder ohne kennung gelten nicht als gleich" "$(grep 'up -d' "$WORK/calls.log.pins")"
+# Lief der Container noch mit einem Tag, bleibt es beim Digest des neuen Abbilds: Ein Tag fiele dem Aufräumen zum Opfer.
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="$ICE:0.2.0" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ]
+report $? "gleicher inhalt, aber der container lief mit einem tag: das neue abbild mit digest gilt" "$(grep 'up -d' "$WORK/calls.log.pins")"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="ghcr.io/mirror/radio-platform-icecast@sha256:$D1" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ]
+report $? "gleicher inhalt aus einer anderen ablage: das abbild der eingestellten ablage gilt" "$(grep 'up -d' "$WORK/calls.log.pins")"
+grep -qF "CONTENT_LABEL=radio-platform.content-id" "$SCRIPT" \
+  && grep -qF "radio-platform.content-id={0}" "$HERE/../../../.github/workflows/images.yml"
+report $? "deploy.sh und images.yml nennen dasselbe label für die kennung des inhalts"
 # Ein selbst gebautes Abbild hat keinen Digest: Es gilt das Tag der Version, wie bisher.
 fresh; out="$(run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! printf '%s' "$out" | grep -q "Abbild von Icecast"

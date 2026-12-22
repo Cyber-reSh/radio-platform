@@ -64,7 +64,9 @@ jobs:
             file: icecast/Dockerfile
             # Alles, woraus dieses Abbild entsteht. Bleibt der Stand von einer Version zur nächsten gleich, bekommt
             # das vorhandene Abbild die Tags der neuen Version: Sein Digest bleibt gleich, und deploy.sh lässt Icecast
-            # beim Ausrollen weiterlaufen, die Hörer bleiben verbunden.
+            # beim Ausrollen weiterlaufen, die Hörer bleiben verbunden. Die Kennung steht auch im Label
+            # radio-platform.content-id: Daran erkennt deploy.sh gleichen Inhalt, wenn zwei Versionen so dicht
+            # aufeinander folgen, dass beide ihr Abbild selbst bauen.
             content: icecast services .dockerignore .github/workflows/images.yml
           - name: balancer
             file: balancer/Dockerfile
@@ -91,7 +93,9 @@ jobs:
           IMAGE: ${{ steps.registry.outputs.registry }}/radio-platform-${{ matrix.name }}
         run: |
           read -r -a paths <<< "$CONTENT"
-          ref="$IMAGE:c-$(bash bin/content-id "$PLATFORMS" "${paths[@]}")"
+          id="$(bash bin/content-id "$PLATFORMS" "${paths[@]}")"
+          ref="$IMAGE:c-$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
             echo "reuse=1" >> "$GITHUB_OUTPUT"
@@ -122,6 +126,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            ${{ steps.content.outputs.id && format('radio-platform.content-id={0}', steps.content.outputs.id) || '' }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
 
