@@ -3,8 +3,9 @@ framework:
     trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
     trusted_headers: ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port']
     session:
-        # Sitzungen liegen in PostgreSQL (Tabelle sessions), damit sie einen Neustart überstehen.
-        handler_id: '%env(DATABASE_URL)%'
+        # Sitzungen liegen in PostgreSQL (Tabelle sessions), damit sie einen Neustart überstehen. Den Speicher baut
+        # App\Shared\Infrastructure\SessionStore: mit dauerhafter Verbindung (SESSION_DB_PERSISTENT).
+        handler_id: app.session_handler
         cookie_secure: auto
         cookie_samesite: lax
         name: radio_session

@@ -26,6 +26,14 @@ services:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
 
+    app.session_handler:
+        class: Symfony\Component\HttpFoundation\Session\Storage\Handler\PdoSessionHandler
+        factory: ['App\Shared\Infrastructure\SessionStore', 'handler']
+        arguments:
+            - '%env(DATABASE_URL)%'
+            - '%env(SESSION_DB_PERSISTENT)%'
+            - '@logger'
+
     App\Shared\Infrastructure\ConnectionGuard:
         arguments:
             $idleCheckSeconds: '%env(DATABASE_IDLE_CHECK_SECONDS)%'

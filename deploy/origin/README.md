@@ -109,10 +109,26 @@ Gemessen auf einem Server mit zwei Kernen (dasselbe Abbild, je 200 Anfragen):
 | `CONTROL_WORKERS` | 4 | So viele Worker beantworten Anfragen gleichzeitig (0 bis 64). Ein laufendes Vorhören belegt einen Worker. |
 | `CONTROL_WORKER_MAX_REQUESTS` | 500 | Nach so vielen Anfragen startet ein Worker frisch (0 lässt ihn durchlaufen). |
 | `DATABASE_IDLE_CHECK_SECONDS` | 2 | Nach so vielen Sekunden Ruhe prüft control die Verbindung zur Datenbank vor der nächsten Anfrage. |
+| `SESSION_DB_PERSISTENT` | 1 | Die Verbindung der Sitzungen zur Datenbank bleibt bestehen (0 baut sie bei jeder Anfrage neu auf). |
 
 Die Verbindung zur Datenbank bleibt im Worker-Betrieb offen. Vor jeder Anfrage rollt control eine offen gebliebene
 Transaktion zurück und ersetzt eine abgerissene Verbindung. Nach einem Neustart der Datenbank antworten die Worker
 deshalb ohne Fehler weiter (geprüft mit 40 Anfragen direkt nach dem Neustart).
+
+Die Sitzungen liegen in der Datenbank und nutzen eine eigene Verbindung, weil die Sitzung ihre Zeile für die Dauer der
+Anfrage sperrt. Mit `SESSION_DB_PERSISTENT=1` bleibt auch diese Verbindung bestehen. Gemessen mit 4 Workern, je 200
+angemeldete Anfragen:
+
+| | neue Verbindung je Anfrage (`SESSION_DB_PERSISTENT=0`) | dauerhafte Verbindung (Vorgabe) |
+|---|---|---|
+| Antwortzeit `/api/me` | 26,4 ms | 5,5 ms |
+| Antwortzeit `/api/stations` | 25,5 ms | 4,8 ms |
+| Rechenzeit je Anfrage (`/api/me`) | 9,7 ms | 3,0 ms |
+
+Reißt die Verbindung der Sitzungen ab, verbindet control beim Lesen der Sitzung einmal neu; 40 angemeldete Anfragen
+direkt nach einem Neustart der Datenbank liefen ohne Fehler. Jeder Worker hält damit bis zu zwei Verbindungen zur
+Datenbank offen (Anwendung und Sitzungen). PostgreSQL lässt in der Vorgabe 100 Verbindungen zu, das reicht für rund
+40 Worker neben den übrigen Diensten.
 
 Rückweg: `CONTROL_WORKERS=0` in `.env` und `./deploy.sh deploy <laufende Version>` starten den klassischen Betrieb, in
 dem jede Anfrage die Anwendung neu startet.

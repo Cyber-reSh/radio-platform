@@ -229,7 +229,15 @@ echo 'DATABASE_IDLE_CHECK_SECONDS=3601' >> "$WORK/.env"
 out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "DATABASE_IDLE_CHECK_SECONDS muss eine ganze Zahl von 0 bis 3600 sein"
 report $? "zu lange ruhezeit wird erklärt" "$out"
 echo 'DATABASE_IDLE_CHECK_SECONDS=2' >> "$WORK/.env"
-for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECONDS; do
+# Verbindung der Sitzungen (Issue 141): dauerhaft als Vorgabe, 0 als Rückweg, alles andere wird erklärt.
+echo 'SESSION_DB_PERSISTENT=0' >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "SESSION_DB_PERSISTENT=0 wird angenommen (neue verbindung je anfrage)"
+echo 'SESSION_DB_PERSISTENT=ja' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "SESSION_DB_PERSISTENT muss 1 (Verbindung der Sitzungen bleibt bestehen) oder 0 (neue Verbindung je Anfrage) sein, ist aber „ja“"
+report $? "SESSION_DB_PERSISTENT=ja wird erklärt" "$out"
+echo 'SESSION_DB_PERSISTENT=1' >> "$WORK/.env"
+for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECONDS SESSION_DB_PERSISTENT; do
   grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
   report $? "compose.yaml gibt $name an control weiter"
 done
