@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prüft bin/assign-version mit einem Wegwerf-Repository: einfache Vergabe, zwei Läufe gleichzeitig (jeder Merge bekommt
-# seine eigene Nummer) und ein Tag, zu dem VERSION nicht passt.
+# seine eigene Nummer), die feste Stufe für Pull Requests einer Automatik und ein Tag, zu dem VERSION nicht passt.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,10 +45,29 @@ report $? "der verdrängte lauf sagt, dass er neu rechnet" "$out"
 [ "$(git --git-dir="$WORK/origin.git" log --format=%s main | grep -c '^Version ')" = 3 ]
 report $? "jeder merge hat seinen eigenen versions-commit" "$(git --git-dir="$WORK/origin.git" log --format=%s main | tr '\n' '|')"
 
+# Pull Requests einer Automatik: Dependabot hängt neben dem eingestellten Label von sich aus die Stufe des Pakets an
+# (Issue 153). Für diese Autoren zählt die feste Stufe; alle anderen behalten die höchste Stufe ihrer Labels.
+out="$(cd "$WORK/a" && ASSIGN_VERSION_AUTHOR='dependabot[bot]' bash bin/assign-version "minor,patch" 20 "Pakete der Oberfläche" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "version=1.3.2" ] && [ "$(origin_version)" = 1.3.2 ] \
+  && printf '%s' "$out" | grep -q 'dependabot\[bot\]' && printf '%s' "$out" | grep -q 'feste Stufe patch'
+report $? "ein pull request von dependabot mit minor und patch hebt um patch und sagt warum" "$out"
+out="$(cd "$WORK/a" && ASSIGN_VERSION_AUTHOR='jemand' bash bin/assign-version "minor,patch" 21 "Neue Funktion" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "version=1.4.0" ] && ! printf '%s' "$out" | grep -q 'feste Stufe'
+report $? "bei anderen autoren gilt weiter die höchste stufe der labels" "$out"
+out="$(cd "$WORK/a" && ASSIGN_VERSION_FIXED_LEVEL_AUTHORS='dependabot[bot], renovate[bot]' ASSIGN_VERSION_FIXED_LEVEL=minor ASSIGN_VERSION_AUTHOR='renovate[bot]' bash bin/assign-version "major" 22 "Pakete" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "version=1.5.0" ] && printf '%s' "$out" | grep -q 'feste Stufe minor'
+report $? "autoren und feste stufe kommen aus den einstellungen" "$out"
+out="$(cd "$WORK/a" && ASSIGN_VERSION_FIXED_LEVEL_AUTHORS='' ASSIGN_VERSION_AUTHOR='dependabot[bot]' bash bin/assign-version "minor,patch" 23 "Pakete" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "version=1.6.0" ]
+report $? "eine leere liste der autoren schaltet die feste stufe ab" "$out"
+out="$(cd "$WORK/a" && ASSIGN_VERSION_FIXED_LEVEL=riesig ASSIGN_VERSION_AUTHOR='dependabot[bot]' bash bin/assign-version "patch" 24 "Pakete" 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'ASSIGN_VERSION_FIXED_LEVEL muss major, minor oder patch sein' && [ "$(origin_version)" = 1.6.0 ]
+report $? "eine unbekannte feste stufe wird erklärt und ändert nichts" "$out"
+
 # Ein Tag, zu dem VERSION nicht passt (etwa nach einem abgebrochenen Lauf), wird erklärt statt überschrieben.
-git --git-dir="$WORK/origin.git" tag v1.3.2 main
+git --git-dir="$WORK/origin.git" tag v1.6.1 main
 out="$(cd "$WORK/a" && ASSIGN_VERSION_ATTEMPTS=2 bash bin/assign-version "patch" 10 "Vierter Merge" 2>&1)"; rc=$?
-[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Das Tag v1.3.2 gibt es schon' && printf '%s' "$out" | grep -q 'ließ sich in 2 Versuchen nicht vergeben' && [ "$(origin_version)" = 1.3.1 ]
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Das Tag v1.6.1 gibt es schon' && printf '%s' "$out" | grep -q 'ließ sich in 2 Versuchen nicht vergeben' && [ "$(origin_version)" = 1.6.0 ]
 report $? "ein verwaistes tag bricht mit erklärung ab und ändert nichts" "$out"
 
 out="$(cd "$WORK/a" && bash bin/assign-version "patch" "" 2>&1)"; rc=$?
