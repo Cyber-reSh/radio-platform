@@ -68,6 +68,8 @@ final class Definitions
                 'So lange wartet der Encoder auf die Steuerung, wenn er Verbindungen und Titel meldet. Der Stream wartet nie darauf.', 1, 60, 'Sekunden'),
             new SettingDefinition('encoder.frame_duration_ms', 'Blockgröße des Encoders', SettingDefinition::TYPE_INT, 40,
                 'So viel Ton verarbeitet der Encoder je Schritt. Größere Blöcke sparen Rechenzeit, vor allem mit Klangbearbeitung, und verzögern den Ton um die Blocklänge. Eine Änderung startet die Encoder aller Sender neu.', 20, 100, 'Millisekunden'),
+            new SettingDefinition('delivery.ownership_record_prefix', 'Name des TXT-Eintrags für eigene Domains', SettingDefinition::TYPE_STRING, \App\Delivery\Application\DnsCheck::DEFAULT_OWNERSHIP_PREFIX,
+                'Mit einem TXT-Eintrag unter diesem Namen vor der Domain belegt ein Sender, dass ihm eine eigene Domain gehört, etwa _radio-verify.listen.sender.de.', itemPattern: '~^_[a-z0-9][a-z0-9-]{0,40}$~', itemHint: 'Unterstrich, dann Kleinbuchstaben, Ziffern und Bindestriche, etwa _radio-verify'),
             new SettingDefinition('live.poll_interval_seconds', 'Abfrage der Live-Daten', SettingDefinition::TYPE_INT, 10,
                 'In diesem Abstand werden Hörerzahlen und Zustand der Encoder abgefragt.', 2, 300, 'Sekunden'),
             new SettingDefinition('live.stream_error_window_hours', 'Zeitraum für Störungen der Quelle', SettingDefinition::TYPE_INT, 24,

@@ -19,7 +19,9 @@ final class RoutingTableTest extends ApiTestCase
         $this->createStation('wismar', 'wismar.fm');
         $mp3 = $station->stream('mp3');
         self::assertNotNull($mp3);
-        $this->em()->persist(new CustomHost($station, 'listen.visador.example'));
+        $custom = new CustomHost($station, 'listen.visador.example');
+        $custom->recordOwnershipCheck(true, 'belegt');
+        $this->em()->persist($custom);
         $this->em()->persist(new HostAlias($station, 'LISTEN.Visador.Example.', 8040, '/visador.mp3', HostAlias::KIND_STREAM, $mp3, null));
         $this->em()->persist(new HostAlias($station, null, 8040, '/7.html', HostAlias::KIND_STATUS, null, 'shoutcast-7'));
         $this->em()->flush();
@@ -86,7 +88,9 @@ final class RoutingTableTest extends ApiTestCase
     {
         $station = $this->createStation('visador');
         $station->setEnabled(false);
-        $this->em()->persist(new CustomHost($station, 'listen.visador.example'));
+        $custom = new CustomHost($station, 'listen.visador.example');
+        $custom->recordOwnershipCheck(true, 'belegt');
+        $this->em()->persist($custom);
         $this->em()->flush();
 
         $body = $this->json('GET', '/api/internal/routing', null, self::BALANCER);

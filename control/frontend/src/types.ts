@@ -226,6 +226,9 @@ export interface CustomHost {
   tls_method: TlsMethod
   tls_ok: boolean | null
   tls_message: string | null
+  /** Hat der Sender den Besitz der Domain mit dem TXT-Eintrag belegt? Vorher wird sie nicht geroutet. */
+  ownership_ok?: boolean | null
+  ownership_message?: string | null
   ready: boolean
   records: DnsRecord[]
 }

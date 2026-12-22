@@ -40,6 +40,18 @@ final class SystemDnsResolver implements DnsResolver
         return $addresses;
     }
 
+    public function txt(string $host): array
+    {
+        $values = [];
+        foreach ($this->records($host, \DNS_TXT) as $record) {
+            if (isset($record['txt']) && \is_string($record['txt'])) {
+                $values[] = trim($record['txt']);
+            }
+        }
+
+        return $values;
+    }
+
     /** @return list<array<string, mixed>> */
     private function records(string $host, int $type): array
     {

@@ -39,6 +39,7 @@ final class PlayerOptionsTest extends ApiTestCase
         }
         $host->recordDnsCheck(true, 'ok', new \DateTimeImmutable());
         $host->recordTlsCheck(true, 'ok');
+        $host->recordOwnershipCheck(true, 'ok');
         $this->em()->flush();
         self::assertSame('listen.visador.example', $options->normalize($station, ['stream' => 'mp3', 'host' => 'listen.visador.example'])['host']);
     }

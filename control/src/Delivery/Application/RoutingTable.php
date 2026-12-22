@@ -61,7 +61,8 @@ final readonly class RoutingTable
         /** @var list<CustomHost> $customHosts */
         $customHosts = $this->em->getRepository(CustomHost::class)->findBy([], ['host' => 'ASC']);
         foreach ($customHosts as $host) {
-            if (isset($enabled[$host->station()->slug()])) {
+            // Geroutet wird erst, wenn der Sender den Besitz der Domain belegt hat (Issue 68).
+            if (isset($enabled[$host->station()->slug()]) && $host->ownershipOk() === true) {
                 $hosts[] = ['host' => $host->host(), 'station' => $host->station()->slug()];
             }
         }

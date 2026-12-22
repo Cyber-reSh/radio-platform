@@ -14,4 +14,7 @@ interface DnsResolver
 
     /** @return list<string> IPv4- und IPv6-Adressen, denen der Name am Ende folgt */
     public function addresses(string $host): array;
+
+    /** @return list<string> Werte der TXT-Einträge des Namens */
+    public function txt(string $host): array;
 }

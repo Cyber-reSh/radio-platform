@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Delivery\Application;
 
 use App\Delivery\Domain\CustomHost;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 
 /**
@@ -13,8 +14,35 @@ use App\Shared\Application\PlatformConfig;
  */
 final readonly class DnsCheck
 {
-    public function __construct(private DnsResolver $resolver, private PlatformConfig $platform)
+    /** Vorgabe der Einstellung „delivery.ownership_record_prefix“. */
+    public const DEFAULT_OWNERSHIP_PREFIX = '_radio-verify';
+
+    public function __construct(private DnsResolver $resolver, private PlatformConfig $platform, private ?SettingsRegistry $settings = null)
     {
+    }
+
+    /** Name des TXT-Eintrags für den Besitznachweis, etwa `_radio-verify.listen.sender.de`. */
+    public function ownershipRecordName(string $host): string
+    {
+        return ($this->settings?->string('delivery.ownership_record_prefix') ?? self::DEFAULT_OWNERSHIP_PREFIX).'.'.mb_strtolower(rtrim($host, '.'));
+    }
+
+    /**
+     * Belegt der Sender den Besitz der Domain? Dafür steht der zufällige Wert der Eintragung als TXT-Eintrag unter der
+     * Domain. Ohne diesen Nachweis könnte ein Sender die Domain eines anderen belegen, sobald sie auf die Plattform zeigt.
+     */
+    public function checkOwnership(CustomHost $host): DnsCheckResult
+    {
+        $name = $this->ownershipRecordName($host->host());
+        $values = $this->resolver->txt($name);
+        if (\in_array($host->verificationToken(), $values, true)) {
+            return new DnsCheckResult(true, \sprintf('Der TXT-Eintrag %s belegt, dass die Domain zum Sender gehört.', $name), [], []);
+        }
+        if ($values === []) {
+            return new DnsCheckResult(false, \sprintf('Als Nachweis, dass dir die Domain gehört, fehlt der TXT-Eintrag %s mit dem Wert %s. Lege ihn beim Anbieter der Domain an und prüfe dann erneut.', $name, $host->verificationToken()), [], []);
+        }
+
+        return new DnsCheckResult(false, \sprintf('Der TXT-Eintrag %s hat einen anderen Wert. Nötig ist %s. Ändere ihn beim Anbieter der Domain und prüfe dann erneut.', $name, $host->verificationToken()), [], []);
     }
 
     public function pointsToPlatform(string $host): bool
@@ -63,6 +91,11 @@ final readonly class DnsCheck
         $host->recordDnsCheck($result->ok, $result->message, $now);
         $tls = $this->checkTls($host->host(), $host->tlsMethod(), $result->ok);
         $host->recordTlsCheck($tls->ok, $tls->message);
+        // Ein einmal erbrachter Nachweis bleibt gültig: Der TXT-Eintrag darf danach wieder weg.
+        if ($host->ownershipOk() !== true) {
+            $ownership = $this->checkOwnership($host);
+            $host->recordOwnershipCheck($ownership->ok, $ownership->message);
+        }
     }
 
     /** Prüft den gewählten Weg zum Zertifikat. */
@@ -94,6 +127,9 @@ final readonly class DnsCheck
     public function requiredRecords(CustomHost $host): array
     {
         $records = [['name' => $host->host(), 'type' => 'CNAME', 'value' => $this->platform->platformHost]];
+        if ($host->ownershipOk() !== true) {
+            $records[] = ['name' => $this->ownershipRecordName($host->host()), 'type' => 'TXT', 'value' => $host->verificationToken()];
+        }
         $target = $this->platform->acmeAliasTargetFor($host->host());
         if ($host->tlsMethod() === CustomHost::TLS_DNS_ALIAS && $target !== null) {
             $records[] = ['name' => '_acme-challenge.'.$host->host(), 'type' => 'CNAME', 'value' => $target];

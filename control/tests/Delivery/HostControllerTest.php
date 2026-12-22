@@ -34,6 +34,72 @@ final class HostControllerTest extends ApiTestCase
         parent::tearDown();
     }
 
+    /**
+     * Legt den TXT-Eintrag für den Besitznachweis an und lässt die Domain neu prüfen.
+     *
+     * @param array<string, mixed> $host
+     *
+     * @return array<string, mixed>
+     */
+    private function prove(string $station, array $host): array
+    {
+        foreach ($host['records'] as $record) {
+            if ($record['type'] === 'TXT') {
+                FakeDnsResolver::txtRecord($record['name'], $record['value']);
+            }
+        }
+
+        return $this->json('POST', \sprintf('/api/stations/%s/hosts/%s/check', $station, $host['id']));
+    }
+
+    /** Ohne Besitznachweis könnte ein Sender die Domain eines anderen belegen, sobald sie auf die Plattform zeigt (Issue 68). */
+    public function testHostIsRoutedOnlyAfterOwnershipProof(): void
+    {
+        FakeDnsResolver::cname('listen.visador.example', 'stream.radio.localhost');
+        $this->login($this->createUser());
+        $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'listen.visador.example']);
+        $this->assertStatus(201);
+        self::assertTrue($host['dns_ok']);
+        self::assertFalse($host['ownership_ok']);
+        self::assertFalse($host['ready']);
+        $txt = array_values(array_filter($host['records'], static fn (array $r): bool => $r['type'] === 'TXT'));
+        self::assertCount(1, $txt);
+        self::assertSame('_radio-verify.listen.visador.example', $txt[0]['name']);
+        self::assertMatchesRegularExpression('~^[a-f0-9]{32}$~', $txt[0]['value']);
+        self::assertStringContainsString('fehlt der TXT-Eintrag _radio-verify.listen.visador.example mit dem Wert '.$txt[0]['value'], $host['ownership_message']);
+
+        $routing = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame([], $routing['hosts'], 'Ohne Nachweis leitet der Verteiler die Domain nicht.');
+        $this->client->request('GET', '/api/internal/traefik', [], [], ['HTTP_AUTHORIZATION' => self::TRAEFIK['Authorization']]);
+        self::assertSame('{}', $this->client->getResponse()->getContent());
+
+        FakeDnsResolver::txtRecord('_radio-verify.listen.visador.example', 'ein-anderer-wert');
+        $host = $this->json('POST', '/api/stations/visador/hosts/'.$host['id'].'/check');
+        self::assertFalse($host['ownership_ok']);
+        self::assertStringContainsString('hat einen anderen Wert', $host['ownership_message']);
+
+        $host = $this->prove('visador', $host);
+        self::assertTrue($host['ownership_ok']);
+        self::assertTrue($host['ready']);
+        self::assertCount(1, $host['records'], 'Nach dem Nachweis steht der TXT-Eintrag nicht mehr in der Liste.');
+        $routing = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertContains(['host' => 'listen.visador.example', 'station' => 'visador'], $routing['hosts']);
+
+        // Der Nachweis bleibt, auch wenn der TXT-Eintrag danach wieder verschwindet.
+        FakeDnsResolver::reset();
+        FakeDnsResolver::cname('listen.visador.example', 'stream.radio.localhost');
+        $host = $this->json('POST', '/api/stations/visador/hosts/'.$host['id'].'/check');
+        self::assertTrue($host['ownership_ok']);
+    }
+
+    public function testOwnershipRecordNameFollowsSetting(): void
+    {
+        $this->service(\App\Settings\Application\SettingsRegistry::class)->set('delivery.ownership_record_prefix', '_besitz', null);
+        $this->login($this->createUser());
+        $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'listen.visador.example']);
+        self::assertContains('_besitz.listen.visador.example', array_column($host['records'], 'name'));
+    }
+
     public function testCustomHostAppearsInRoutingAndTraefikConfig(): void
     {
         FakeDnsResolver::cname('listen.visador.example', 'stream.radio.localhost');
@@ -44,6 +110,7 @@ final class HostControllerTest extends ApiTestCase
         self::assertSame('listen.visador.example', $host['host']);
         self::assertTrue($host['dns_ok']);
         self::assertSame('listen.visador.example zeigt per CNAME auf stream.radio.localhost.', $host['dns_message']);
+        $this->prove('visador', $host);
 
         $this->json('POST', '/api/stations/visador/aliases', ['host' => 'listen.visador.example', 'port' => 8040, 'path' => '/visador.mp3/', 'target_kind' => 'stream', 'stream' => 'mp3']);
         $this->assertStatus(201);
@@ -89,6 +156,7 @@ final class HostControllerTest extends ApiTestCase
         $this->login($this->createUser());
         $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'radio.kunde.de', 'tls_method' => 'dns-alias']);
         $this->assertStatus(201);
+        $host = $this->prove('visador', $host);
         self::assertTrue($host['dns_ok']);
         self::assertFalse($host['tls_ok']);
         self::assertFalse($host['ready']);
@@ -117,6 +185,7 @@ final class HostControllerTest extends ApiTestCase
         FakeDnsResolver::cname('radio.kunde.de', 'stream.radio.localhost');
         $this->login($this->createUser());
         $host = $this->json('POST', '/api/stations/visador/hosts', ['host' => 'radio.kunde.de']);
+        $host = $this->prove('visador', $host);
         self::assertSame('http', $host['tls_method']);
         self::assertTrue($host['ready']);
         self::assertCount(1, $host['records']);

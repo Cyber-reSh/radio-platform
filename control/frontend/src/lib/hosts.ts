@@ -16,8 +16,15 @@ export function dnsState(host: CustomHost): State {
 
 export function dnsLabel(host: CustomHost): string {
   if (host.dns_ok === null) return 'DNS noch nicht geprüft'
+  if (host.ownership_ok === false) return 'Wartet auf den Besitznachweis (TXT-Eintrag)'
   if (!host.dns_ok) return 'Wartet auf DNS'
   return host.ready ? 'DNS zeigt auf die Plattform' : 'Wartet auf den Eintrag für das Zertifikat'
+}
+
+/** Meldung der Prüfung, die als Nächstes zu erledigen ist: Besitznachweis, dann DNS, dann Zertifikat. */
+export function nextHostMessage(host: CustomHost): string {
+  if (host.ownership_ok === false) return host.ownership_message ?? ''
+  return (host.dns_ok ? host.tls_message : host.dns_message) ?? ''
 }
 
 export const tlsMethodLabels: Record<TlsMethod, string> = {
