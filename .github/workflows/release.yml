@@ -12,8 +12,11 @@ on:
     types: [closed]
     branches: [main]
 
+# Je Pull Request eine eigene Gruppe: Kein Lauf wartet auf einen anderen, und GitHub bricht keinen wartenden Lauf ab
+# (in einer gemeinsamen Gruppe bliebe neben dem laufenden nur ein wartender bestehen). Gleichzeitige Läufe ordnet
+# bin/assign-version: Bewegt sich main zwischen Rechnen und Push, rechnet es neu.
 concurrency:
-  group: release
+  group: release-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 permissions:
@@ -34,44 +37,23 @@ jobs:
           # weiteren Ablauf. Deshalb ruft dieser Ablauf images.yml am Ende selbst auf (workflow_dispatch).
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Nächste Version berechnen
+      - name: Version vergeben, eintragen und Tag setzen
         id: version
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: |
-          # Basis ist die aktuelle Version auf origin/main. Der Lauf davor hat seinen Commit schon gepusht (concurrency), das Merge-Commit
-          # dieses Laufs kennt ihn eventuell noch nicht.
-          git fetch --quiet origin main
-          base="$(git show origin/main:VERSION | tr -d '[:space:]')"
-          new="$(bash bin/next-version "$base" "$LABELS")"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$new" >/dev/null 2>&1; then
-            echo "::error::Das Tag v$new gibt es schon. Bitte VERSION auf main prüfen und das Tag von Hand klären."
-            exit 1
-          fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "new=$new" >> "$GITHUB_OUTPUT"
-          echo "Version $base wird zu $new (Labels: ${LABELS:-keine})"
-
-      - name: Version eintragen und Tag setzen
-        env:
-          NEW: ${{ steps.version.outputs.new }}
           NUMBER: ${{ github.event.pull_request.number }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           git config user.name "radio-platform-release"
           git config user.email "noreply@github.com"
-          git fetch origin main
-          git checkout -B main origin/main
-          bash bin/write-version "$NEW"
-          git add VERSION README.md docs
-          git commit -m "Version $NEW (Pull Request #$NUMBER)" -m "[skip ci]"
-          for attempt in 1 2 3; do
-            if git push origin main; then break; fi
-            if [ "$attempt" = 3 ]; then echo "::error::Der Push nach main ist dreimal gescheitert."; exit 1; fi
-            git pull --rebase origin main
-          done
-          git tag -a "v$NEW" -m "Version $NEW: $TITLE"
-          git push origin "v$NEW"
+          # Rechnet von der aktuellen VERSION auf origin/main und wiederholt, wenn ein anderer Lauf dazwischenkam.
+          if ! out="$(bash bin/assign-version "$LABELS" "$NUMBER" "$TITLE" 2>&1)"; then
+            printf '%s\n' "$out"
+            echo "::error::${out##*$'\n'}"
+            exit 1
+          fi
+          printf '%s\n' "$out"
+          echo "new=$(printf '%s\n' "$out" | sed -n 's/^version=//p' | tail -n 1)" >> "$GITHUB_OUTPUT"
 
       - name: Images bauen lassen
         env:

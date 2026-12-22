@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Vergibt die nächste Version für einen gemergten Pull Request: rechnet von der aktuellen VERSION auf dem Hauptzweig,
+# trägt sie ein und pusht Commit und Tag. Hat ein anderer Lauf den Hauptzweig inzwischen bewegt, rechnet das Skript neu.
+# So brauchen die Läufe keine gemeinsame Warteschlange, in der GitHub wartende Läufe abbricht.
+#
+#   bin/assign-version <Labels> <Nummer des Pull Requests> [<Titel>]
+#
+# Gibt als letzte Zeile „version=X.Y.Z“ aus. Einstellungen über die Umgebung:
+#   ASSIGN_VERSION_REMOTE    Name des Remotes (Vorgabe origin)
+#   ASSIGN_VERSION_BRANCH    Hauptzweig (Vorgabe main)
+#   ASSIGN_VERSION_ATTEMPTS  Versuche, 1 bis 20 (Vorgabe 6)
+#   ASSIGN_VERSION_PAUSE     Sekunden zwischen den Versuchen, 0 bis 60 (Vorgabe 3)
+# Der Ablauf steht in .github/workflows/release.yml, die Beschreibung in der README (Abschnitt „Version und Tag“).
+set -euo pipefail
+
+main() {
+  local labels="${1:-}" number="${2:-}" title="${3:-}"
+  local remote="${ASSIGN_VERSION_REMOTE:-origin}" branch="${ASSIGN_VERSION_BRANCH:-main}"
+  local attempts="${ASSIGN_VERSION_ATTEMPTS:-6}" pause="${ASSIGN_VERSION_PAUSE:-3}"
+  local attempt base new hook push_error=""
+
+  [[ "$number" =~ ^[0-9]+$ ]] || { echo "FEHLER: Die Nummer des Pull Requests fehlt oder ist keine Zahl („$number“). Aufruf: bin/assign-version <Labels> <Nummer> [<Titel>]." >&2; exit 1; }
+  [[ "$attempts" =~ ^[0-9]+$ ]] && [ "$attempts" -ge 1 ] && [ "$attempts" -le 20 ] \
+    || { echo "FEHLER: ASSIGN_VERSION_ATTEMPTS muss eine Zahl von 1 bis 20 sein, ist aber „$attempts“." >&2; exit 1; }
+  [[ "$pause" =~ ^[0-9]+$ ]] && [ "$pause" -le 60 ] \
+    || { echo "FEHLER: ASSIGN_VERSION_PAUSE muss eine Zahl von 0 bis 60 sein (Sekunden), ist aber „$pause“." >&2; exit 1; }
+  cd "$(git rev-parse --show-toplevel)"
+
+  for attempt in $(seq 1 "$attempts"); do
+    git fetch --quiet --tags "$remote" "$branch"
+    git checkout --quiet -B "$branch" "$remote/$branch"
+    base="$(tr -d '[:space:]' < VERSION)"
+    new="$(bash bin/next-version "$base" "$labels")"
+    if git ls-remote --exit-code --tags "$remote" "refs/tags/v$new" > /dev/null 2>&1; then
+      # Ein anderer Lauf hat diese Nummer gerade vergeben; sein Commit erreicht den Hauptzweig gleich.
+      echo "Das Tag v$new gibt es schon, $branch steht noch auf $base (Versuch $attempt von $attempts)." >&2
+      sleep "$pause"
+      continue
+    fi
+    bash bin/write-version "$new"
+    git add VERSION README.md
+    [ -d docs ] && git add docs
+    git commit --quiet -m "Version $new (Pull Request #$number)" -m "[skip ci]"
+    # Nur für tests/assign-version.sh: lässt vor dem ersten Push einen zweiten Lauf dazwischenkommen.
+    if [ "$attempt" = 1 ] && [ -n "${ASSIGN_VERSION_BEFORE_PUSH:-}" ]; then
+      hook="$ASSIGN_VERSION_BEFORE_PUSH"
+      # Der eingeschobene Lauf darf den Haken nicht erben, sonst riefe er sich endlos selbst auf.
+      unset ASSIGN_VERSION_BEFORE_PUSH
+      bash -c "$hook"
+    fi
+    if push_error="$(git push --quiet "$remote" "$branch" 2>&1)"; then
+      git tag -a "v$new" -m "Version $new: $title"
+      git push --quiet "$remote" "v$new"
+      echo "Version $base wird zu $new (Labels: ${labels:-keine}, Pull Request #$number)."
+      echo "version=$new"
+      exit 0
+    fi
+    echo "$branch hat sich bewegt, die Version wird neu berechnet (Versuch $attempt von $attempts)." >&2
+    sleep "$pause"
+  done
+
+  echo "FEHLER: Die Version ließ sich in $attempts Versuchen nicht vergeben. Entweder bewegt sich $branch ständig, oder das Tag v${new:-?} besteht, ohne dass VERSION auf $branch dazu passt.${push_error:+ Letzte Meldung von git: ${push_error##*$'\n'}.} Prüfe VERSION und die Tags und starte den Lauf neu." >&2
+  exit 1
+}
+
+# Die Funktion ist vollständig gelesen, bevor sie läuft: Das Skript wechselt unterwegs den Stand des Arbeitsordners.
+main "$@"
