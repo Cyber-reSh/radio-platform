@@ -125,6 +125,7 @@ impl Config {
                     &get("INGEST_TRUSTED_PROXIES").unwrap_or_else(|| DEFAULT_TRUSTED_PROXIES.into()),
                 )
                 .map_err(|problem| format!("INGEST_TRUSTED_PROXIES: {problem}"))?,
+                plain_ports: ports(&get("INGEST_PLAIN_PORTS").unwrap_or_default())?,
                 guard: crate::ingest_guard::GuardSettings {
                     max_connections: count(&get, "INGEST_MAX_CONNECTIONS", 200, 1, 100_000)?,
                     max_per_sender: count(&get, "INGEST_MAX_PER_SENDER", 10, 1, 1_000)?,
@@ -162,6 +163,20 @@ impl Config {
                 .transpose()?,
         })
     }
+}
+
+/// Liste von Ports, durch Komma getrennt; 0 und leere Einträge zählen nicht (0 heißt: Eingang abgeschaltet).
+fn ports(value: &str) -> Result<Vec<u16>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && *entry != "0")
+        .map(|entry| {
+            entry.parse::<u16>().map_err(|_| {
+                format!("INGEST_PLAIN_PORTS enthält „{entry}“. Erwartet werden Ports von 1 bis 65535, durch Komma getrennt, etwa 8000.")
+            })
+        })
+        .collect()
 }
 
 fn count(
@@ -265,6 +280,30 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.starts_with("BALANCER_TRUSTED_PROXIES: "), "{err}");
+    }
+
+    #[test]
+    fn plain_ports_are_a_list_and_zero_means_none() {
+        let with = |value: &'static str| {
+            Config::from_lookup(move |name: &str| match name {
+                "PLATFORM_HOST" => Some("s".to_owned()),
+                "CONTROL_URL" => Some("http://c".to_owned()),
+                "CONTROL_TOKEN" => Some("t".to_owned()),
+                "INGEST_PLAIN_PORTS" => Some(value.to_owned()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            with("8000, 8010").unwrap().ingest.plain_ports,
+            vec![8000, 8010]
+        );
+        assert!(with("0").unwrap().ingest.plain_ports.is_empty());
+        assert!(with("").unwrap().ingest.plain_ports.is_empty());
+        let err = with("achttausend").unwrap_err();
+        assert!(
+            err.contains("INGEST_PLAIN_PORTS enthält „achttausend“"),
+            "{err}"
+        );
     }
 
     #[test]

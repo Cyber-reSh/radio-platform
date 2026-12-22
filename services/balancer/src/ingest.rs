@@ -27,11 +27,14 @@ pub struct IngestSettings {
     pub connect_timeout: Duration,
     /// Nur von diesen Adressen wird ein PROXY-Kopf mit der Adresse des Absenders gelesen.
     pub trusted_proxies: Vec<Cidr>,
+    /// Ports des vorgelagerten Proxys, auf denen die Zuspielung ohne TLS ankommt (INGEST_PLAIN_PORTS).
+    pub plain_ports: Vec<u16>,
     /// Grenzen für gleichzeitige Verbindungen und Sperre nach Fehlversuchen.
     pub guard: GuardSettings,
 }
 
 pub const NO_HOST: &str = "Dein Sendeprogramm schickt keinen Servernamen mit. Trag als Server die Adresse der Zuspielung aus der Oberfläche ein (etwa kürzel.in.example.org), keine IP-Adresse.";
+pub const PLAIN_NOT_ALLOWED: &str = "Dieser Sender nimmt die Zuspielung nur verschlüsselt an, weil das Passwort sonst lesbar übers Netz geht. Verbinde dein Sendeprogramm mit TLS (Port 443) unter der Adresse der Zuspielung aus der Oberfläche, oder schalte dort „Zuspielung ohne TLS erlauben“ ein.";
 pub const UNKNOWN_HOST: &str = "Unter dieser Adresse nimmt die Plattform keinen Sender an. Prüfe den Servernamen im Sendeprogramm gegen die Adresse der Zuspielung in der Oberfläche.";
 pub const NO_TABLE: &str =
     "Die Plattform startet gerade. Verbinde dich in einer Minute noch einmal.";
@@ -153,14 +156,20 @@ async fn handle(
     let mut buffer = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let mut sender = peer;
+    let mut entry_port = None;
     let mut proxy_done = !trusted;
     let read_head = async {
         loop {
             if !proxy_done {
                 match proxy_protocol::parse(&buffer) {
                     Parsed::Absent => proxy_done = !buffer.is_empty(),
-                    Parsed::Header { length, source } => {
+                    Parsed::Header {
+                        length,
+                        source,
+                        entry_port: port,
+                    } => {
                         sender = source.unwrap_or(peer);
+                        entry_port = port;
                         buffer.drain(..length);
                         proxy_done = true;
                     }
@@ -206,10 +215,16 @@ async fn handle(
     let Some(table) = current(table) else {
         return refuse(&mut client, "503 Service Unavailable", NO_TABLE).await;
     };
-    let Some(port) = table.ingest_port(&host) else {
+    let Some(entry) = table.ingest_entry(&host) else {
         warn!("Zuspielung von {sender} für unbekannten Host „{host}“ abgewiesen.");
         return refuse(&mut client, "404 Not Found", UNKNOWN_HOST).await;
     };
+    // Kam die Verbindung über einen Eingang ohne TLS, braucht sie die Erlaubnis des Senders.
+    if !entry.plain && entry_port.is_some_and(|p| settings.plain_ports.contains(&p)) {
+        warn!("Zuspielung von {sender} für „{host}“ abgewiesen: ohne TLS, der Sender erlaubt das nicht.");
+        return refuse(&mut client, "403 Forbidden", PLAIN_NOT_ALLOWED).await;
+    }
+    let port = entry.port;
     let target = format!("{}:{port}", settings.encoder_host);
     let mut encoder =
         match tokio::time::timeout(settings.connect_timeout, TcpStream::connect(&target)).await {

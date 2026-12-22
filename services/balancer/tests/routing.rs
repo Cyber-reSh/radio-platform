@@ -236,7 +236,15 @@ fn out_table() -> RoutingTable {
     let mut t = table();
     t.out_domain = "out.radio.example".into();
     t.ingest_domains = vec!["in.radio.example".into(), "in-legacy.radio.example".into()];
+    // Ohne Angabe aus control gilt die Zuspielung ohne TLS als erlaubt (ältere Steuerung beim Aktualisieren).
+    let parsed: balancer::routing::IngestEntry =
+        serde_json::from_str(r#"{"station":"x","port":8100}"#).unwrap();
+    assert!(parsed.plain);
+    let parsed: balancer::routing::IngestEntry =
+        serde_json::from_str(r#"{"station":"x","port":8100,"plain":false}"#).unwrap();
+    assert!(!parsed.plain);
     t.ingest = vec![balancer::routing::IngestEntry {
+        plain: false,
         station: "wismar".into(),
         port: 8102,
     }];

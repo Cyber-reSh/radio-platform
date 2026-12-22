@@ -76,6 +76,13 @@ api POST /api/stations '{"slug":"e2e","name":"E2E-Sender"}' >/dev/null
 report $? "sender angelegt"
 api PATCH /api/stations/e2e '{"source_codec":"mp3","source_bitrate":128}' >/dev/null
 report $? "quelle als mp3 128 kbps eingetragen"
+# Neue Sender nehmen die Zuspielung nur mit TLS an; die Adresse ohne TLS gibt es erst mit der Erlaubnis des Senders.
+connection="$(api GET /api/stations/e2e/connection)"
+out="$(printf '%s' "$connection" | json '(d["ingest_legacy"], d["ingest_plain_available"], d["ingest_plain_allowed"])')"
+[ "$out" = '(None, True, False)' ]
+report $? "neuer sender zeigt keine adresse ohne tls" "$out"
+api PATCH /api/stations/e2e '{"ingest_plain_allowed":true}' >/dev/null
+report $? "zuspielung ohne tls für den sender erlaubt"
 connection="$(api GET /api/stations/e2e/connection)"
 port="$(printf '%s' "$connection" | json 'd["port"]')"
 ingest_host="$(printf '%s' "$connection" | json 'd["ingest"]["host"]')"
@@ -184,6 +191,15 @@ report $? "zuspielung ohne tls weist fremden host ab" "$out"
 out="$(tools sh -c "printf 'SOURCE /live HTTP/1.0\r\nHost: $legacy_host:8000\r\nAuthorization: Basic c291cmNlOmZhbHNjaA==\r\n\r\n' | curl -s --max-time 5 telnet://traefik:8000" 2>&1)"
 printf '%s' "$out" | grep -q '^HTTP/1\.[01] 40[13]' && ! printf '%s' "$out" | grep -q 'Plattform'
 report $? "zuspielung ohne tls erreicht den harbor (falsches passwort wird abgelehnt)" "$out"
+# Nimmt der Sender die Erlaubnis zurück, weist das Gateway den Eingang ohne TLS ab, sobald es die neue Tabelle hat.
+api PATCH /api/stations/e2e '{"ingest_plain_allowed":false}' >/dev/null
+plain_refused() {
+  out="$(tools sh -c "printf 'SOURCE /live HTTP/1.0\r\nHost: $legacy_host:8000\r\nAuthorization: Basic c291cmNlOmZhbHNjaA==\r\n\r\n' | curl -s --max-time 5 telnet://traefik:8000" 2>&1)"
+  printf '%s' "$out" | grep -q '^HTTP/1\.[01] 403' && printf '%s' "$out" | grep -q 'nimmt die Zuspielung nur verschlüsselt an'
+}
+wait_for 40 plain_refused
+report $? "zuspielung ohne tls wird ohne erlaubnis des senders abgewiesen" "$out"
+api PATCH /api/stations/e2e '{"ingest_plain_allowed":true}' >/dev/null
 
 # Hörer-Adresse je Sender: <kürzel>.out mit Stream, Playlist und erst mit Haken den Shoutcast-Pfaden.
 out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: e2e.out.radio.test' 'http://traefik/aac-high?src=web')"

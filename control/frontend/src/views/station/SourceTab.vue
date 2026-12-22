@@ -77,6 +77,18 @@ async function newPassword(): Promise<void> {
   await loadConnection()
 }
 
+/** Erlaubt oder sperrt die Zuspielung ohne TLS für diesen Sender; die Adresse erscheint erst mit Erlaubnis. */
+async function togglePlain(allowed: boolean): Promise<void> {
+  const result = await run(() => api<unknown>('PATCH', `/api/stations/${props.station.slug}`, { ingest_plain_allowed: allowed }))
+  if (result === undefined) {
+    await loadConnection()
+    return
+  }
+  if (connection.value) connection.value = { ...connection.value, ingest_plain_allowed: allowed }
+  await loadConnection()
+  emit('changed')
+}
+
 onMounted(loadConnection)
 </script>
 
@@ -166,12 +178,19 @@ onMounted(loadConnection)
             <button class="bc-button bc-button--secondary" type="button" style="margin-top: 8px" :disabled="busy" @click="newPassword">Neues Passwort erzeugen</button>
           </dd>
         </dl>
-        <details v-if="connection && connection.protocol === 'icecast' && (connection.ingest_legacy || connection.direct)" class="rp-guide" data-testid="ingest-legacy">
+        <details v-if="connection && connection.protocol === 'icecast' && (connection.ingest_plain_available || connection.ingest_legacy || connection.direct)" class="rp-guide" data-testid="ingest-legacy">
           <summary>Sendeprogramm ohne Verschlüsselung</summary>
           <p class="rp-hint" style="margin: 12px 0 0">
             Ältere Sendeprogramme können kein TLS. Sie nehmen diese Adresse; Passwort, Mount und Benutzer bleiben gleich. Das
             Passwort geht dabei unverschlüsselt über die Leitung, nimm deshalb die Adresse oben, wann immer es geht.
           </p>
+          <template v-if="connection.ingest_plain_available">
+            <label v-if="manage" class="rp-actions" data-testid="ingest-plain-switch" style="margin-top: 12px">
+              <input type="checkbox" :checked="connection.ingest_plain_allowed" :disabled="busy" @change="togglePlain(($event.target as HTMLInputElement).checked)" />
+              Zuspielung ohne TLS erlauben
+            </label>
+            <p v-if="!connection.ingest_plain_allowed" class="rp-hint">Solange der Schalter aus ist, nimmt die Plattform dieses Sendeprogramm nur mit TLS an.</p>
+          </template>
           <dl class="rp-facts" style="padding-top: 8px">
             <template v-if="connection.ingest_legacy">
               <dt>Server</dt><dd><CopyField :value="connection.ingest_legacy.host" label="Server ohne Verschlüsselung" /></dd>

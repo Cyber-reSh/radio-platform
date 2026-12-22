@@ -28,6 +28,13 @@ pub struct RoutingTable {
 pub struct IngestEntry {
     pub station: String,
     pub port: u16,
+    /// Erlaubt der Sender die Zuspielung ohne TLS? Ohne Angabe ja, damit eine ältere Steuerung nichts abschneidet.
+    #[serde(default = "plain_by_default")]
+    pub plain: bool,
+}
+
+fn plain_by_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +186,16 @@ impl RoutingTable {
             .iter()
             .find(|i| i.station == station)
             .map(|i| i.port)
+    }
+
+    /// Eintrag des Senders zur Adresse der Zuspielung, mit Port und Erlaubnis für die Zuspielung ohne TLS.
+    pub fn ingest_entry(&self, host: &str) -> Option<&IngestEntry> {
+        let (host, _) = normalize(host, "/");
+        let station = self
+            .ingest_domains
+            .iter()
+            .find_map(|d| self.subdomain_station(&host, &d.to_ascii_lowercase()))?;
+        self.ingest.iter().find(|i| i.station == station)
     }
 
     /// Shoutcast-kompatible Streams eines Senders in fester Reihenfolge: MP3 zuerst, dann nach Name.

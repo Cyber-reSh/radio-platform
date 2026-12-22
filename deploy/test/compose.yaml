@@ -103,6 +103,7 @@ services:
       ROUTING_REFRESH_INTERVAL: 2s
       BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
       INGEST_GATEWAY_LISTEN: 0.0.0.0:9000
+      INGEST_PLAIN_PORTS: '8000'
       ENCODER_HOST: encoder
     volumes:
       - balancer-data:/data

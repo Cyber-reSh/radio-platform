@@ -173,6 +173,14 @@ final class StationTest extends ApiTestCase
         self::assertSame(8100, $connection['port']);
         self::assertSame(8101, $connection['shoutcast_port']);
         self::assertSame(['host' => 'visador.in.radio.localhost', 'port' => 443, 'tls' => true], $connection['ingest']);
+        // Ohne Erlaubnis des Senders bleibt die Adresse ohne TLS weg; der Schalter ist verfügbar (Issue 57).
+        self::assertNull($connection['ingest_legacy']);
+        self::assertTrue($connection['ingest_plain_available']);
+        self::assertFalse($connection['ingest_plain_allowed']);
+        $this->json('PATCH', '/api/stations/visador', ['ingest_plain_allowed' => true]);
+        $this->assertStatus(200);
+        $connection = $this->json('GET', '/api/stations/visador/connection');
+        self::assertTrue($connection['ingest_plain_allowed']);
         self::assertSame(['host' => 'visador.in-legacy.radio.localhost', 'port' => 8010, 'tls' => false], $connection['ingest_legacy']);
         // Ab Werk sind die Ports der Sendeprogramme nicht direkt offen.
         self::assertNull($connection['direct']);

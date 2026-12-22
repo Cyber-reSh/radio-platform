@@ -1,4 +1,4 @@
-use balancer::ingest::{serve, IngestSettings, BUSY, TOO_MANY, UNKNOWN_HOST};
+use balancer::ingest::{serve, IngestSettings, BUSY, PLAIN_NOT_ALLOWED, TOO_MANY, UNKNOWN_HOST};
 use balancer::ingest_guard::GuardSettings;
 use balancer::refresh::SharedTable;
 use balancer::routing::{IngestEntry, RoutingTable};
@@ -32,12 +32,24 @@ async fn gateway_with(
     trusted: &str,
     guard: GuardSettings,
 ) -> std::net::SocketAddr {
+    gateway_plain(harbor_port, header_max_bytes, trusted, guard, true).await
+}
+
+/// Eingang ohne TLS ist der Port 8010; `plain` sagt, ob der Sender ihn erlaubt.
+async fn gateway_plain(
+    harbor_port: u16,
+    header_max_bytes: usize,
+    trusted: &str,
+    guard: GuardSettings,
+    plain: bool,
+) -> std::net::SocketAddr {
     let table = RoutingTable {
         version: "v1".into(),
         ingest_domains: vec!["in.radio.example".into(), "in-legacy.radio.example".into()],
         ingest: vec![IngestEntry {
             station: "wismar".into(),
             port: harbor_port,
+            plain,
         }],
         ..Default::default()
     };
@@ -53,6 +65,7 @@ async fn gateway_with(
             header_timeout: Duration::from_secs(2),
             connect_timeout: Duration::from_secs(2),
             trusted_proxies: balancer::proxy_protocol::Cidr::parse_list(trusted).unwrap(),
+            plain_ports: vec![8010],
             guard,
         },
     ));
@@ -164,6 +177,75 @@ fn proxy_header() -> Vec<u8> {
 }
 
 const REQUEST: &[u8] = b"PUT /live HTTP/1.1\r\nHost: wismar.in.radio.example\r\n\r\n";
+
+/// PROXY-Kopf wie von Traefik, mit dem Port, auf dem die Verbindung bei Traefik ankam.
+fn proxy_header_to(entry_port: u16) -> Vec<u8> {
+    let mut header = b"\r\n\r\n\0\r\nQUIT\n".to_vec();
+    header.extend_from_slice(&[0x21, 0x11, 0x00, 0x0C]);
+    header.extend_from_slice(&[203, 0, 113, 7, 10, 0, 0, 1, 0x13, 0x88]);
+    header.extend_from_slice(&entry_port.to_be_bytes());
+    header
+}
+
+/// Schickt eine Zuspielung über den Eingang `entry_port` (ohne Kopf: direkt) und liefert, was das Gateway antwortet
+/// und ob der Harbor die Anfrage bekam.
+async fn ingest_via(entry_port: Option<u16>, plain_allowed: bool) -> (String, bool) {
+    let harbor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let harbor_port = harbor.local_addr().unwrap().port();
+    let reached = tokio::spawn(async move {
+        match tokio::time::timeout(Duration::from_millis(700), harbor.accept()).await {
+            Ok(Ok((mut socket, _))) => {
+                let mut all = Vec::new();
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(500), socket.read_to_end(&mut all))
+                        .await;
+                all.ends_with(REQUEST)
+            }
+            _ => false,
+        }
+    });
+    let addr = gateway_plain(
+        harbor_port,
+        16384,
+        "127.0.0.0/8",
+        GuardSettings::default(),
+        plain_allowed,
+    )
+    .await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let mut data = entry_port.map(proxy_header_to).unwrap_or_default();
+    data.extend_from_slice(REQUEST);
+    client.write_all(&data).await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut answer = String::new();
+    let _ = tokio::time::timeout(Duration::from_secs(2), client.read_to_string(&mut answer)).await;
+    (answer, reached.await.unwrap())
+}
+
+/// Ohne TLS geht das Quellpasswort lesbar übers Netz. Der Eingang ohne TLS gilt deshalb nur für Sender, die ihn
+/// ausdrücklich erlauben (Issue 57).
+#[tokio::test]
+async fn plain_entry_needs_the_permission_of_the_station() {
+    let (answer, reached) = ingest_via(Some(8010), false).await;
+    assert!(answer.starts_with("HTTP/1.0 403 Forbidden"), "{answer}");
+    assert!(answer.contains(PLAIN_NOT_ALLOWED), "{answer}");
+    assert!(
+        PLAIN_NOT_ALLOWED.contains("TLS")
+            && PLAIN_NOT_ALLOWED.contains("Zuspielung ohne TLS erlauben")
+    );
+    assert!(!reached, "Der Encoder bekommt die Anfrage nicht.");
+
+    let (_, reached) = ingest_via(Some(8010), true).await;
+    assert!(reached, "Mit Erlaubnis geht die Zuspielung ohne TLS durch.");
+}
+
+#[tokio::test]
+async fn tls_entry_and_direct_connections_do_not_need_the_permission() {
+    let (answer, reached) = ingest_via(Some(443), false).await;
+    assert!(reached, "{answer}");
+    let (answer, reached) = ingest_via(None, false).await;
+    assert!(reached, "{answer}");
+}
 
 #[tokio::test]
 async fn proxy_header_of_a_trusted_proxy_is_removed() {

@@ -255,6 +255,8 @@ services:
       INGEST_HEADER_TIMEOUT: ${INGEST_HEADER_TIMEOUT:-10s}
       # Von diesen Netzen nimmt das Gateway die Absender-Adresse per PROXY-Protokoll an (Traefik der Plattform).
       INGEST_TRUSTED_PROXIES: ${INGEST_TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      # Über diesen Port von Traefik kommt die Zuspielung ohne TLS an; das Gateway lässt sie nur für Sender durch, die sie erlauben.
+      INGEST_PLAIN_PORTS: ${INGEST_LEGACY_PORT:-8000}
       BALANCER_TRUSTED_PROXIES: ${BALANCER_TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       INGEST_HEADER_MAX_BYTES: ${INGEST_HEADER_MAX_BYTES:-16384}
       INGEST_MAX_CONNECTIONS: ${INGEST_MAX_CONNECTIONS:-200}

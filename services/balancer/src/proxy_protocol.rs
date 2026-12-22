@@ -58,7 +58,8 @@ impl Cidr {
     }
 }
 
-/// Ergebnis des Lesens: Länge des Kopfs und die Adresse des Absenders, falls genannt.
+/// Ergebnis des Lesens: Länge des Kopfs, die Adresse des Absenders und der Port, auf dem die Verbindung beim Proxy
+/// ankam, falls genannt.
 #[derive(Debug, PartialEq)]
 pub enum Parsed {
     /// Noch nicht genug Daten.
@@ -68,6 +69,8 @@ pub enum Parsed {
     Header {
         length: usize,
         source: Option<SocketAddr>,
+        /// Zielport beim Proxy, etwa 443 für den Eingang mit TLS.
+        entry_port: Option<u16>,
     },
     Invalid,
 }
@@ -105,7 +108,16 @@ pub fn parse(buffer: &[u8]) -> Parsed {
         }
         _ => None,
     };
-    Parsed::Header { length, source }
+    let entry_port = match buffer[13] >> 4 {
+        1 if proxied && body.len() >= 12 => Some(u16::from_be_bytes([body[10], body[11]])),
+        2 if proxied && body.len() >= 36 => Some(u16::from_be_bytes([body[34], body[35]])),
+        _ => None,
+    };
+    Parsed::Header {
+        length,
+        source,
+        entry_port,
+    }
 }
 
 #[cfg(test)]
@@ -122,7 +134,8 @@ mod tests {
             parse(&data),
             Parsed::Header {
                 length: 28,
-                source: Some("203.0.113.7:5000".parse().unwrap())
+                source: Some("203.0.113.7:5000".parse().unwrap()),
+                entry_port: Some(8080),
             }
         );
         assert_eq!(parse(&data[..20]), Parsed::Incomplete);

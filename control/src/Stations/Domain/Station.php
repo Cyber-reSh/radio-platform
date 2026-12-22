@@ -65,6 +65,10 @@ class Station
     #[ORM\Column]
     private bool $enabled = true;
 
+    /** Zuspielung ohne TLS: Das Quellpasswort geht dabei lesbar übers Netz, deshalb gilt sie nur mit dieser Erlaubnis. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $ingestPlainAllowed = false;
+
     /** Klangbearbeitung auf Sendung. Sie bestimmt Skript und Durchleitung, deshalb steht sie am Sender. */
     #[ORM\Column(options: ['default' => false])]
     private bool $soundEnabled = false;
@@ -224,6 +228,16 @@ class Station
     public function setEnabled(bool $enabled): void
     {
         $this->enabled = $enabled;
+    }
+
+    public function isIngestPlainAllowed(): bool
+    {
+        return $this->ingestPlainAllowed;
+    }
+
+    public function setIngestPlainAllowed(bool $allowed): void
+    {
+        $this->ingestPlainAllowed = $allowed;
     }
 
     public function isSoundEnabled(): bool
