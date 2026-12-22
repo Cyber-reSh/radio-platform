@@ -1,5 +1,3 @@
-{% autoescape false %}
-{% import _self as sound_macros %}
 {#- Kette einer Seite (air: auf Sendung, draft: Entwurf für das Vorhören). Sie liest jeden Wert aus seinem Ref. -#}
 {% macro chain(side, name, sound) %}
 {% autoescape false %}
@@ -80,6 +78,8 @@ sound_{{ side }}_audio = track.audio.amplify({lin_of_dB(sound_{{ side }}_limiter
 sound_{{ side }}_chain = source(id="{{ name }}_kette", sound_{{ side }}_tracks.{audio=sound_{{ side }}_audio})
 {% endautoescape %}
 {% endmacro %}
+{% autoescape false %}
+{% import _self as sound_macros %}
 # Klangbearbeitung. Die Werte kommen zur Laufzeit über den Steuer-Socket (ENCODER_CONTROL_SOCKET) und beim Start aus
 # ENCODER_SOUND_FILE. Sie stehen nicht im Skript, damit eine Änderung den Sender nicht neu startet. Jeder Wert hat ein
 # Ziel und einen aktuellen Wert; eine Rampe führt den aktuellen Wert in gleichen Schritten zum Ziel, damit nichts

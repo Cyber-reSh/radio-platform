@@ -78,7 +78,7 @@ final readonly class SourceDownCheck
             ->setParameter('station', $station->id(), 'uuid')
             ->setParameter('type', SourceEvent::REJECTED)
             ->setParameter('since', $at->modify(\sprintf('-%d seconds', $window)), \Doctrine\DBAL\Types\Types::DATETIMETZ_IMMUTABLE)
-            ->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults($threshold)
+            ->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults($threshold)
             ->getQuery()->getResult();
         if (\count($events) < $threshold) {
             return false;
@@ -168,7 +168,7 @@ final readonly class SourceDownCheck
             ->where('e.station = :station')->andWhere('e.type IN (:types)')
             ->setParameter('station', $station->id(), 'uuid')
             ->setParameter('types', [SourceEvent::CONNECTED, SourceEvent::DISCONNECTED])
-            ->orderBy('e.occurredAt', 'DESC')->addOrderBy('e.id', 'DESC')->setMaxResults(1)
+            ->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults(1)
             ->getQuery()->getOneOrNullResult();
 
         return $event instanceof SourceEvent ? $event : null;

@@ -38,7 +38,7 @@ final readonly class NowPlaying
         $plays = $this->em->createQueryBuilder()
             ->select('p')->from(TrackPlay::class, 'p')
             ->where('p.station = :station')->setParameter('station', $station->id(), 'uuid')
-            ->orderBy('p.startedAt', 'DESC')
+            ->orderBy('p.startedAt', \SortDirection::Descending)
             ->setMaxResults($historyLength + 1)
             ->getQuery()->getResult();
 
