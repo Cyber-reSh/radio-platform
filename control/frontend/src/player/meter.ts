@@ -116,6 +116,8 @@ export class Meter {
   private pollServer(): void {
     if (this.serverTimer !== null) return
     const tick = async () => {
+      // Im verdeckten Tab sieht niemand die Anzeige; jede Abfrage kostet auf dem Server Rechenzeit.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       const levels = await fetchLevels(this.levelsUrl)
       this.serverValue = levelFromDb(levels?.momentary ?? levels?.peak ?? null)
     }

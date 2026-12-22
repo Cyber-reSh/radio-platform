@@ -312,6 +312,16 @@ describe('Player: Laden und Pegel', () => {
     expect(fallback).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(10)
     expect(fetchMock).toHaveBeenCalledWith('https://s.test/now-playing/levels.json', expect.anything())
+
+    // Im verdeckten Tab sieht niemand die Anzeige: Dann fragt der Player den Server nicht (jede Abfrage kostet dort Rechenzeit).
+    const before = fetchMock.mock.calls.length
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fetchMock.mock.calls.length).toBe(before)
+    visibility.mockReturnValue('visible')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(before)
+    visibility.mockRestore()
   })
 
   it('spielt nach einem Abbruch ohne Klanganalyse weiter', () => {
