@@ -51,6 +51,13 @@ x-control-env: &control-env
   WORKER_TIME_LIMIT: ${WORKER_TIME_LIMIT:-3600}
   WORKER_MEMORY_LIMIT: ${WORKER_MEMORY_LIMIT:-256M}
 
+# Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 x-restart: &restart
   restart: unless-stopped
   logging:
@@ -61,7 +68,10 @@ x-restart: &restart
 
 services:
   traefik:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Bindet 80 und 443 als root; mehr braucht Traefik nicht.
+    cap_add: [NET_BIND_SERVICE]
+    networks: [default]
     image: ${TRAEFIK_IMAGE:-traefik:v3.6}
     # Altports aus LEGACY_LISTENER_PORTS werden je ein Eingang „legacy-<port>“, INGEST_LEGACY_PORT der Eingang
     # „ingest-legacy“ für Sendeprogramme ohne TLS; deploy.sh render prüft die Werte und gibt die Ports frei. exec macht
@@ -148,7 +158,11 @@ services:
       timeout: 3s
 
   postgres:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Der Start des offiziellen Abbilds legt das Datenverzeichnis an und wechselt zum Benutzer postgres.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    # Die Datenbank liegt nur im Netz „db“: Erreichbar ist sie für control, worker und migrate.
+    networks: [db]
     image: ${POSTGRES_IMAGE:-postgres:17}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-radio}
@@ -162,6 +176,10 @@ services:
       retries: 30
 
   migrate:
+    <<: *hardening
+    # Das Programm im Abbild trägt eine Dateifähigkeit; ohne sie im erlaubten Satz ließe es sich nicht starten.
+    cap_add: [NET_BIND_SERVICE]
+    networks: [db]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
     command: migrate
     environment: *control-env
@@ -173,7 +191,10 @@ services:
     profiles: [migrate]
 
   control:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Das Programm im Abbild trägt eine Dateifähigkeit; ohne sie im erlaubten Satz ließe es sich nicht starten.
+    cap_add: [NET_BIND_SERVICE]
+    networks: [default, db, encoding]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
     environment: *control-env
     volumes:
@@ -185,7 +206,10 @@ services:
         condition: service_healthy
 
   worker:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Das Programm im Abbild trägt eine Dateifähigkeit; ohne sie im erlaubten Satz ließe es sich nicht starten.
+    cap_add: [NET_BIND_SERVICE]
+    networks: [default, db, encoding]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
     command: worker
     environment: *control-env
@@ -200,7 +224,8 @@ services:
         condition: service_healthy
 
   icecast:
-    <<: *restart
+    <<: [*restart, *hardening]
+    networks: [default, encoding]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt in .env}
@@ -215,7 +240,10 @@ services:
       - icecast-logs:/var/log/icecast2
 
   encoder:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Der Encoder verarbeitet fremde Audiodaten. Er liegt nur im Netz „encoding“ und erreicht dort control, icecast,
+    # worker und den Verteiler, aber weder die Datenbank noch Traefik oder den Protokollversand.
+    networks: [encoding]
     # Das Abbild enthält FDK-AAC und wird nicht verteilt: deploy.sh baut es auf diesem Server aus dem Quelltext der
     # Version (Tag v<version> in ENCODER_SOURCE) und nennt es ENCODER_IMAGE:<version>.
     image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}
@@ -241,7 +269,8 @@ services:
       - icecast
 
   balancer:
-    <<: *restart
+    <<: [*restart, *hardening]
+    networks: [default, encoding]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-balancer:${RADIO_VERSION}
     environment:
       PLATFORM_HOST: ${PLATFORM_HOST:-stream.${PLATFORM_DOMAIN}}
@@ -273,7 +302,9 @@ services:
   # Dreht das Zugriffsprotokoll von Traefik und entfernt alte Dateien. Teilt den Prozessraum mit Traefik, damit USR1
   # ankommt; Traefik öffnet die Datei danach neu.
   logrotate:
-    <<: *restart
+    <<: [*restart, *hardening]
+    # Benennt nur Dateien um und weckt Traefik im gemeinsamen Prozessraum; ein Netz braucht der Dienst nicht.
+    network_mode: none
     image: ${LOGROTATE_IMAGE:-alpine:3.22}
     pid: service:traefik
     command: ["/bin/sh", "/logrotate.sh"]
@@ -292,7 +323,8 @@ services:
   # Liefert das Zugriffsprotokoll an control. Puffert auf der Platte und liefert nach, wenn control nicht antwortet;
   # das Hören hängt davon nicht ab.
   vector:
-    <<: *restart
+    <<: [*restart, *hardening]
+    networks: [default]
     image: ${VECTOR_IMAGE:-timberio/vector:0.64.0-alpine}
     command: ["--config", "/etc/vector/vector.yaml"]
     environment:
@@ -310,6 +342,13 @@ services:
       - vector-data:/var/lib/vector
     depends_on:
       - traefik
+
+networks:
+  # Datenbank mit control, worker und migrate; ohne Weg nach außen.
+  db:
+    internal: true
+  # Encoder mit den Diensten, die er braucht oder die ihn erreichen müssen (control, worker, icecast, Verteiler).
+  encoding: {}
 
 volumes:
   pgdata:

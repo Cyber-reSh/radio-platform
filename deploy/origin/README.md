@@ -105,6 +105,22 @@ Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der P
 
 Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOST` und `*.<OUT_DOMAIN>` per HTTP an `http://radio-platform-traefik-1:80` weiter, mit der Kopfzeile `X-Forwarded-Proto: https`. Die Zuspielung `*.<INGEST_DOMAIN>` reicht er ohne TLS zu beenden als TCP an `radio-platform-traefik-1:443` weiter (bei Traefik: TCP-Router mit `HostSNIRegexp` und `tls.passthrough: true`); das Zertifikat holt Traefik der Plattform selbst. `deploy.sh render` schreibt die passenden Abschnitte nach `compose.ports.yaml`; `INGEST_LEGACY_PORT`, die Altports und mit `ENCODER_PORTS_PUBLIC=1` die Ports der Sendeprogramme bleiben direkt am Server offen.
 
+## Netze und Härtung
+
+Die Dienste liegen in drei Netzen, damit ein Dienst nur erreicht, was er braucht:
+
+| Netz | Dienste | Zweck |
+|---|---|---|
+| `default` | traefik, control, worker, icecast, balancer, vector | Oberfläche, Streams, Protokollversand |
+| `db` | postgres, control, worker, migrate | Datenbank, ohne Weg nach außen |
+| `encoding` | encoder, control, worker, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
+
+Der Encoder erreicht damit control und icecast, aber weder die Datenbank noch Traefik. `logrotate` hat kein Netz.
+Jeder Dienst gibt alle Fähigkeiten ab (`cap_drop: ALL`) und darf keine neuen Rechte erlangen (`no-new-privileges`).
+Zusätzlich bekommen nur Traefik (Ports 80 und 443), postgres (Start des offiziellen Abbilds) und die Dienste aus dem
+control-Abbild (Dateifähigkeit des Programms) einzelne Fähigkeiten zurück. Geprüft wird das in
+`deploy/origin/tests/compose.test.sh` und im Gesamtlauf.
+
 ## Bisherige Stream-Adressen und eigene Domains
 
 - Alte Ports wie `:8040` trägt `LEGACY_LISTENER_PORTS` ein; `deploy.sh` erzeugt daraus `compose.ports.yaml`. Traefik

@@ -29,8 +29,18 @@ x-control-env: &control-env
   LEGACY_LISTENER_PORTS: '8040'
   PLATFORM_PUBLIC_IPS: ''
 
+# Härtung und Netze wie in deploy/origin/compose.yaml, damit der Gesamtlauf die Plattform unter denselben Grenzen prüft.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   postgres:
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    networks: [db]
     image: postgres:17
     environment:
       POSTGRES_USER: radio
@@ -42,6 +52,9 @@ services:
       retries: 30
 
   migrate:
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
+    networks: [db]
     image: ${CONTROL_IMAGE:-radio-platform-control:test}
     command: migrate
     environment: *control-env
@@ -50,6 +63,9 @@ services:
         condition: service_healthy
 
   control:
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
+    networks: [default, db, encoding]
     image: ${CONTROL_IMAGE:-radio-platform-control:test}
     environment: *control-env
     volumes:
@@ -60,6 +76,9 @@ services:
         condition: service_completed_successfully
 
   worker:
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
+    networks: [default, db, encoding]
     image: ${CONTROL_IMAGE:-radio-platform-control:test}
     command: worker
     environment: *control-env
@@ -71,6 +90,8 @@ services:
         condition: service_completed_successfully
 
   icecast:
+    <<: *hardening
+    networks: [default, encoding]
     image: ${ICECAST_IMAGE:-radio-platform-icecast:test}
     environment:
       ICECAST_SOURCE_PASSWORD: e2e-icecast-source
@@ -78,6 +99,8 @@ services:
       ICECAST_HOSTNAME: icecast
 
   encoder:
+    <<: *hardening
+    networks: [encoding]
     image: ${ENCODER_IMAGE:-radio-platform-encoder:test}
     environment:
       CONTROL_URL: http://control:8080
@@ -94,6 +117,8 @@ services:
       - icecast
 
   balancer:
+    <<: *hardening
+    networks: [default, encoding]
     image: ${BALANCER_IMAGE:-radio-platform-balancer:test}
     environment:
       BALANCER_LISTEN: 0.0.0.0:8080,0.0.0.0:8040
@@ -111,6 +136,8 @@ services:
       - control
 
   traefik:
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
     image: ${TRAEFIK_IMAGE:-traefik:v3.6}
     command:
       - --entrypoints.web.address=:80
@@ -143,6 +170,8 @@ services:
       - icecast
 
   vector:
+    <<: *hardening
+    networks: [default]
     image: ${VECTOR_IMAGE:-timberio/vector:0.64.0-alpine}
     command: ["--config", "/etc/vector/vector.yaml"]
     environment:
@@ -160,6 +189,11 @@ services:
     depends_on:
       - traefik
       - control
+
+networks:
+  db:
+    internal: true
+  encoding: {}
 
 volumes:
   traefik-logs:
