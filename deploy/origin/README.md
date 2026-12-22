@@ -94,6 +94,12 @@ unverändert weiterläuft, trägt im Label `org.opencontainers.image.version` di
 
 Rückweg: `DEPLOY_KEEP_ICECAST=0` in `.env` startet Icecast wieder bei jedem Ausrollen mit dem Tag der Version neu.
 
+Die Hörer hängen über Traefik an Icecast. Ein Ausrollen holt auch die fremden Abbilder (`TRAEFIK_IMAGE`, `POSTGRES_IMAGE`,
+`VECTOR_IMAGE`, `LOGROTATE_IMAGE`); zeigt ein Tag inzwischen auf ein anderes Abbild, startet der Dienst neu. `deploy.sh`
+sagt das nach dem Holen an, bevor es etwas ändert. Mit `DEPLOY_UPDATE_BASE_IMAGES=0` in `.env` bleiben die fremden Abbilder beim
+Ausrollen, wie sie sind; aktualisiert wird dann zu einem Zeitpunkt deiner Wahl mit dem Wert 1. Ganz fest wird ein Stand
+mit Digest (`traefik:v3.6@sha256:…`), denn ein Tag kann auch ein anderes Projekt auf demselben Server neu holen.
+
 ## Rückweg
 
 | Lage | Befehl | Wirkung |

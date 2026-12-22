@@ -15,6 +15,9 @@ ENV_FILE="${DEPLOY_ENV_FILE:-$DIR/.env}"
 PORTS_FILE="${DEPLOY_PORTS_FILE:-$DIR/compose.ports.yaml}"
 TRAEFIK_ENV_FILE="${DEPLOY_TRAEFIK_ENV_FILE:-$DIR/traefik.env}"
 REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer logrotate vector)
+# Dienste aus fremden Abbildern und Dienste, deren Abbild die Plattform veröffentlicht (den Encoder baut der Server selbst).
+BASE_SERVICES=(traefik postgres logrotate vector)
+PUBLISHED_SERVICES=(migrate control worker icecast balancer)
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
@@ -34,6 +37,7 @@ BACKUP_DIR="$STATE_DIR/backup"
 HEALTH_TIMEOUT="$(setting DEPLOY_HEALTH_TIMEOUT 180)"
 AUTO_ROLLBACK="$(setting DEPLOY_AUTO_ROLLBACK 1)"
 KEEP_ICECAST="$(setting DEPLOY_KEEP_ICECAST 1)"
+UPDATE_BASE_IMAGES="$(setting DEPLOY_UPDATE_BASE_IMAGES 1)"
 BACKUP_KEEP="$(setting BACKUP_KEEP 0)"
 IMAGE_KEEP="$(setting DEPLOY_IMAGE_KEEP 2)"
 BUILD_CACHE_MAX="$(setting DEPLOY_BUILD_CACHE_MAX 10gb)"
@@ -47,6 +51,8 @@ ENCODER_SOURCE="$(setting ENCODER_SOURCE https://github.com/Cyber-reSh/radio-pla
 [[ "$AUTO_ROLLBACK" =~ ^[01]$ ]] || fail "DEPLOY_AUTO_ROLLBACK muss 0 oder 1 sein, ist aber „$AUTO_ROLLBACK“."
 [[ "$KEEP_ICECAST" =~ ^[01]$ ]] \
   || fail "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 (Icecast läuft weiter, solange sein Abbild gleich bleibt) sein, ist aber „$KEEP_ICECAST“."
+[[ "$UPDATE_BASE_IMAGES" =~ ^[01]$ ]] \
+  || fail "DEPLOY_UPDATE_BASE_IMAGES muss 0 (fremde Abbilder bleiben beim Ausrollen, wie sie sind) oder 1 (sie werden mit aktualisiert) sein, ist aber „$UPDATE_BASE_IMAGES“."
 [[ "$BACKUP_KEEP" =~ ^[0-9]+$ ]] || fail "BACKUP_KEEP muss eine Zahl sein (0 behält alle Sicherungen), ist aber „$BACKUP_KEEP“."
 { [ "$IMAGE_KEEP" = 0 ] || { [[ "$IMAGE_KEEP" =~ ^[0-9]+$ ]] && [ "$IMAGE_KEEP" -ge 2 ] && [ "$IMAGE_KEEP" -le 50 ]; }; } \
   || fail "DEPLOY_IMAGE_KEEP muss 0 (alle Abbilder behalten) oder eine Zahl von 2 bis 50 sein, ist aber „$IMAGE_KEEP“. Unter 2 fehlte dem Rückweg das Abbild der vorigen Version."
@@ -101,13 +107,37 @@ pin_icecast() {
 }
 
 # Sagt vor dem Start, ob Icecast weiterläuft.
+# Sagt an, welche fremden Dienste neu starten. Compose legt einen Container neu an, sobald sein Tag auf ein anderes
+# Abbild zeigt oder sich seine Einstellungen ändern; der Probelauf nennt das vorher und ändert nichts. Die Datenbank wäre
+# schon vor der Migration an der Reihe, deshalb kommt die Ansage direkt nach dem Holen der Abbilder.
+declare -A BASE_RESTARTS=()
+announce_base() {
+  local version="$1" plan service
+  BASE_RESTARTS=()
+  if ! plan="$(compose "$version" --dry-run up -d 2>&1)"; then
+    say "Hinweis: Der Probelauf „docker compose --dry-run up -d“ ist gescheitert. Ob Traefik oder die Datenbank neu starten, zeigt sich erst beim Start. Das Ausrollen geht weiter."
+    return 0
+  fi
+  for service in "${BASE_SERVICES[@]}"; do
+    [[ "$plan" =~ -$service-[0-9]+[[:space:]]+Recreate([[:space:]]|$) ]] || continue
+    BASE_RESTARTS[$service]=1
+    case "$service" in
+      traefik) say "Traefik startet mit neuem Abbild oder neuen Einstellungen neu: Alle Hörer und Zuspielungen werden dabei einmal getrennt und verbinden danach neu." ;;
+      postgres) say "Die Datenbank startet mit neuem Abbild oder neuen Einstellungen neu: Oberfläche und Statistik warten solange, die Streams laufen weiter." ;;
+      *) say "$service startet mit neuem Abbild oder neuen Einstellungen neu, die Streams laufen weiter." ;;
+    esac
+  done
+}
+
 announce_icecast() {
   local version="$1" pin="${ICECAST_PINS[$1]:-}" container running
   [ -n "$pin" ] || return 0
   container="$(compose "$version" ps -q icecast 2>/dev/null | head -n 1 || true)"
   [ -n "$container" ] || return 0
   running="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true)"
-  if [ "$running" = "$pin" ]; then
+  if [ "$running" = "$pin" ] && [ -n "${BASE_RESTARTS[traefik]:-}" ]; then
+    say "Das Abbild von Icecast ist in Version $version unverändert: Icecast läuft weiter. Die Verbindungen der Hörer trennt in diesem Lauf der Neustart von Traefik."
+  elif [ "$running" = "$pin" ]; then
     say "Das Abbild von Icecast ist in Version $version unverändert: Icecast läuft weiter und die Hörer bleiben verbunden, solange auch seine Einstellungen gleich sind."
   else
     say "Das Abbild von Icecast hat sich mit Version $version geändert: Icecast startet neu, die Hörer verbinden danach neu."
@@ -473,6 +503,7 @@ prune() {
 
 deploy() {
   local version="${1:-}" previous
+  local -a pull_services=()
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
     || fail "Gib die Version als MAJOR.MINOR.PATCH an, zum Beispiel „deploy.sh deploy 0.4.0“."
   previous="$(current_version)"
@@ -488,8 +519,11 @@ deploy() {
   else
     say "Erste Installation: Es gibt noch keine Datenbank zum Sichern."
   fi
-  compose "$version" pull --ignore-buildable \
+  # Ohne fremde Abbilder holt Compose nur die der Plattform; ein fremdes, das auf dem Server fehlt, holt der Start.
+  [ "$UPDATE_BASE_IMAGES" = 1 ] || pull_services=("${PUBLISHED_SERVICES[@]}")
+  compose "$version" pull --ignore-buildable "${pull_services[@]}" \
     || fail "Die Abbilder für Version $version ließen sich nicht holen. Prüfe die Version und die Verbindung zu ghcr.io. Es läuft weiter ${previous:-nichts}."
+  announce_base "$version"
   # Das Volume für GeoIP entstand bis 0.9.2 mit root als Besitzer; control (ohne root) konnte dort nichts schreiben (#49).
   # Die Dienste geben alle Fähigkeiten ab (cap_drop ALL); für diesen einen Schritt bekommt root CHOWN zurück.
   compose "$version" run --rm --no-deps --user root --cap-add CHOWN --entrypoint chown migrate -R control:control /geoip \

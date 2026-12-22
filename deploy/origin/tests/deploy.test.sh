@@ -16,6 +16,7 @@ mkdir -p "$WORK/bin" "$WORK/state"
 # calls.log.pins hält je Aufruf fest, welches Icecast-Abbild Compose genannt bekam („tag“: das Tag der Version).
 # MOCK_ICECAST_DIGEST: Digest, unter dem das Icecast-Abbild auf dem Server liegt; MOCK_RUNNING_ICECAST: Abbild des
 # laufenden Icecast-Containers; MOCK_WITH_ICECAST=1 nennt Icecast auch in der Liste aller Abbilder.
+# MOCK_PLAN: Ausgabe des Probelaufs „--dry-run up -d“; MOCK_PLAN_FAIL=1 lässt ihn scheitern. In calls.log steht er als „preview“.
 # MOCK_BUILD_HELP: Hilfe von „docker build“ (Vorgabe: mit --resource).
 # MOCK_ICECAST_CONTENT und MOCK_RUNNING_CONTENT: Kennung des Inhalts im Label des neuen Abbilds und des laufenden
 # Containers.
@@ -23,6 +24,9 @@ cat > "$WORK/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 args="$*"
 version="${RADIO_VERSION:-}"
+if [[ "$args" == *" --dry-run up -d" ]]; then
+  echo "v=$version preview" >> "$MOCK_LOG"; printf '%s\n' "${MOCK_PLAN:-}"; [ -z "${MOCK_PLAN_FAIL:-}" ]; exit $?
+fi
 echo "v=$version ${args#*-f * -f * }" >> "$MOCK_LOG"
 echo "${RADIO_ICECAST_IMAGE:-tag} v=$version ${args#*-f * -f * }" >> "$MOCK_LOG.pins"
 if [ -n "${MOCK_FAIL:-}" ] && [[ "$args" == *"$MOCK_FAIL"* ]]; then exit 1; fi
@@ -226,6 +230,46 @@ for bad in 1 262145 viel 0128; do
   [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CPU_WEIGHT muss" && printf '%s' "$out" | grep -qF "„$bad“"
   report $? "DEPLOY_BUILD_CPU_WEIGHT=$bad wird mit meldung abgelehnt" "$out"
 done
+
+# Fremde Dienste (Traefik, Datenbank, Protokolle): Ein neues Abbild startet sie neu. deploy.sh sagt das vor dem ersten
+# Eingriff an, und DEPLOY_UPDATE_BASE_IMAGES=0 holt beim Ausrollen nur die Abbilder der Plattform.
+base_run() { : > "$WORK/calls.log"; run deploy "$keep_version" 2>&1; }
+plan_line() { printf ' Container radio-platform-%s-1 %s \n' "$1" "$2"; }
+out="$(MOCK_PLAN="$(plan_line traefik Recreate; plan_line traefik Recreated; plan_line postgres Running; plan_line vector Running)" base_run)"; rc=$?
+[ $rc -eq 0 ] && grep -q '^Traefik startet .*neu.*Hörer.*getrennt' <<< "$out" && ! grep -qE '^(Die Datenbank|vector|logrotate) startet' <<< "$out"
+report $? "neues abbild von traefik: ansage, dass die hörer getrennt werden" "$out"
+order="$(grep -oE 'pg_dump|pull|preview|run --rm (--no-deps )?|up -d' "$WORK/calls.log" | uniq | tr '\n' ',')"
+[ "$order" = "pg_dump,pull,preview,run --rm --no-deps ,run --rm ,up -d," ]
+report $? "die ansage kommt nach dem holen und vor dem ersten eingriff" "$order"
+out="$(MOCK_PLAN="$(plan_line postgres Recreate; plan_line vector Recreate; plan_line traefik Running)" base_run)"
+grep -q '^Die Datenbank startet .*neu.*Streams laufen weiter' <<< "$out" && grep -q '^vector startet .*neu' <<< "$out" && ! grep -q '^Traefik startet' <<< "$out"
+report $? "neues abbild der datenbank und von vector: ansage, dass die streams weiterlaufen" "$out"
+out="$(MOCK_PLAN="$(for s in traefik postgres logrotate vector; do plan_line $s Running; done; plan_line control Recreate)" base_run)"
+! grep -qE '^(Traefik|Die Datenbank|logrotate|vector|control) startet' <<< "$out"
+report $? "bleiben die fremden dienste stehen, gibt es keine ansage" "$out"
+out="$(MOCK_PLAN_FAIL=1 base_run)"; rc=$?
+[ $rc -eq 0 ] && grep -q '^Hinweis: .*Probelauf' <<< "$out"
+report $? "ein gescheiterter probelauf hält das ausrollen nicht an und wird gemeldet" "$out"
+ice="$(printf 'a%.0s' $(seq 64))"
+ice_run() { MOCK_ICECAST_DIGEST="$ice" MOCK_RUNNING_ICECAST="ghcr.io/x/radio-platform-icecast@sha256:$ice" base_run; }
+out="$(MOCK_PLAN="$(plan_line traefik Recreate)" ice_run)"
+grep -q 'Icecast läuft weiter' <<< "$out" && ! grep -q 'Hörer bleiben verbunden' <<< "$out"
+report $? "startet traefik neu, verspricht die ansage zu icecast keine durchgehende verbindung" "$out"
+out="$(MOCK_PLAN="$(plan_line traefik Running)" ice_run)"
+grep -q 'Icecast läuft weiter und die Hörer bleiben verbunden' <<< "$out"
+report $? "bleibt traefik stehen, bleibt die ansage zu icecast" "$out"
+base_run >/dev/null; grep -q "^v=$keep_version pull --ignore-buildable$" "$WORK/calls.log"
+report $? "vorgabe: das ausrollen holt alle abbilder" "$(grep pull "$WORK/calls.log")"
+DEPLOY_UPDATE_BASE_IMAGES=0 base_run >/dev/null; pulled="$(sed -n "s/^v=$keep_version pull --ignore-buildable //p" "$WORK/calls.log")"
+[ "$pulled" = "migrate control worker icecast balancer" ]
+report $? "DEPLOY_UPDATE_BASE_IMAGES=0 holt nur die abbilder der plattform" "$(grep pull "$WORK/calls.log")"
+services="$(sed -n '/^services:/,/^networks:\|^volumes:/p' "$(dirname "$SCRIPT")/compose.yaml" | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort | tr '\n' ' ')"
+known="$(printf '%s\n' $pulled encoder traefik postgres logrotate vector | sort | tr '\n' ' ')"
+[ -n "$services" ] && [ "$services" = "$known" ]
+report $? "jeder dienst aus compose.yaml ist als eigener oder fremder dienst bekannt" "compose: $services / deploy.sh: $known"
+out="$(DEPLOY_UPDATE_BASE_IMAGES=ja run status 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q "DEPLOY_UPDATE_BASE_IMAGES muss 0" <<< "$out"
+report $? "DEPLOY_UPDATE_BASE_IMAGES=ja wird mit meldung abgelehnt" "$out"
 
 out="$(DEPLOY_BUILD_CACHE_MAX=viel run status 2>&1)"; rc=$?
 [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CACHE_MAX muss 0"
