@@ -121,7 +121,7 @@ check_acme_alias() {
 }
 
 render() {
-  local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public traefik_ports=()
+  local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public ocaml traefik_ports=()
   check_stats_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
@@ -153,6 +153,9 @@ render() {
   fi
   check_acme_alias
   check_acme_credentials
+  ocaml="$(setting ENCODER_OCAMLRUNPARAM "o=60")"
+  [[ "$ocaml" =~ ^o=([0-9]{2,3})$ ]] && [ "${BASH_REMATCH[1]}" -ge 10 ] && [ "${BASH_REMATCH[1]}" -le 200 ] \
+    || fail "ENCODER_OCAMLRUNPARAM muss die Form o=<Zahl von 10 bis 200> haben, etwa o=60, ist aber „$ocaml“. Der Wert steuert, wie viel Speicher die Sender-Prozesse über das Nötige hinaus belegen."
   public="$(setting ENCODER_PORTS_PUBLIC 0)"
   [[ "$public" =~ ^[01]$ ]] \
     || fail "ENCODER_PORTS_PUBLIC muss 0 (Sendeprogramme nur über die Adresse der Zuspielung) oder 1 (Ports aus ENCODER_PORT_RANGE direkt offen) sein, ist aber „$public“."

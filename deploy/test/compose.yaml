@@ -106,6 +106,7 @@ services:
       CONTROL_URL: http://control:8080
       CONTROL_TOKEN: e2e-encoder-token
       AGENT_SYNC_INTERVAL: 2s
+      OCAMLRUNPARAM: o=60
       ICECAST_HOST: icecast
       ICECAST_PORT: '8000'
       ICECAST_SOURCE_PASSWORD: e2e-icecast-source
