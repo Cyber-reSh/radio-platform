@@ -96,7 +96,8 @@ Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim 
 die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`) von der aktuellen `VERSION` auf `origin/main`,
 schreibt sie mit `bin/write-version` in `VERSION`, in die Zeile „Aktuelle Version“ dieser README und anstelle des Platzhalters
 `0.12.1` in `README.md` und `docs/`, <!--keep-->
-legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an. Zeilen, die den Platzhalter beschreiben,
+legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an (`bin/assign-version`). Werden mehrere Pull Requests kurz nacheinander gemergt, bekommt jeder
+seine eigene Nummer: Bewegt sich `main` zwischen Rechnen und Push, rechnet der Lauf neu. Zeilen, die den Platzhalter beschreiben,
 tragen die Marke `keep` (ein HTML-Kommentar) und bleiben unberührt.
 
 Die Stufe steht als genau ein Label am Pull Request:

@@ -24,6 +24,8 @@ jobs:
         run: bash tests/next-version.sh
       - name: Eintragen der Version prüfen
         run: bash tests/write-version.sh
+      - name: Vergabe der Version bei gleichzeitigen Merges prüfen
+        run: bash tests/assign-version.sh
       - name: Auswertung von cargo audit prüfen
         run: bash tests/cargo-audit.test.sh
 
