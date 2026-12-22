@@ -27,6 +27,8 @@ RUN opam install -y --confirm-level=unsafe-yes \
       "liquidsoap.${LIQUIDSOAP_VERSION}" fdkaac ffmpeg lame ssl \
  && opam clean -a -c -s --logs
 # Laufzeitpakete aus den verknüpften Bibliotheken ableiten, damit die Endstufe genau diese installiert.
+# Der opam-Präfix trägt die OCaml-Version des Basisabbilds. /tmp/stage/root bildet ihn nach, damit die Endstufe die
+# Dateien unter demselben Pfad bekommt und die Version nur in der FROM-Zeile steht.
 RUN set -eu; bin="$(opam var bin)/liquidsoap"; \
     "$bin" --build-config | tee /tmp/build-config.txt; \
     grep -qi 'fdkaac' /tmp/build-config.txt || { echo "Liquidsoap wurde ohne fdkaac gebaut." >&2; exit 1; }; \
@@ -34,7 +36,9 @@ RUN set -eu; bin="$(opam var bin)/liquidsoap"; \
       | cut -d: -f1 | sort -u > /tmp/runtime-packages.txt; \
     cat /tmp/runtime-packages.txt; \
     mkdir -p /tmp/stage; cp "$bin" /tmp/stage/liquidsoap; \
-    echo "$(opam var prefix)" > /tmp/stage/prefix
+    prefix="$(opam var prefix)"; echo "$prefix" > /tmp/stage/prefix; \
+    mkdir -p "/tmp/stage/root$prefix/share"; \
+    cp -a "$prefix/share/liquidsoap-lang" "$prefix/share/camomile" "/tmp/stage/root$prefix/share/"
 
 FROM ${DEBIAN_IMAGE} AS liquidsoap-runtime
 COPY --from=liquidsoap-build /tmp/runtime-packages.txt /tmp/runtime-packages.txt
@@ -44,15 +48,18 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free/' /etc/apt/so
  && rm -rf /var/lib/apt/lists/* /tmp/runtime-packages.txt \
  && useradd --system --uid 10001 --home-dir /var/lib/encoder --create-home encoder
 COPY --from=liquidsoap-build /tmp/stage/liquidsoap /usr/local/bin/liquidsoap
-# Die Standardbibliothek von Liquidsoap liegt unter dem opam-Präfix; derselbe Pfad wie beim Bau.
-COPY --from=liquidsoap-build /home/opam/.opam/5.3/share/liquidsoap-lang /home/opam/.opam/5.3/share/liquidsoap-lang
-# Zeichensätze für Titel aus Shoutcast-Quellen (Latin-1 nach UTF-8).
-COPY --from=liquidsoap-build /home/opam/.opam/5.3/share/camomile /home/opam/.opam/5.3/share/camomile
+# Die Standardbibliothek von Liquidsoap und die Zeichensätze für Titel aus Shoutcast-Quellen (Latin-1 nach UTF-8)
+# liegen unter dem opam-Präfix; die Endstufe bekommt beide unter demselben Pfad wie beim Bau.
+COPY --from=liquidsoap-build /tmp/stage/root/ /
+COPY --from=liquidsoap-build /tmp/stage/prefix /usr/local/share/liquidsoap/prefix
 # Cache der Standardbibliothek beim Bau anlegen: Ohne ihn prüft Liquidsoap bei jedem Start die ganze Bibliothek neu
 # und meldet „Error while loading cache … Permission denied“.
-RUN liquidsoap --version && liquidsoap --build-config | grep -qi fdkaac \
- && liquidsoap --cache-stdlib \
- && chmod -R a+rX /home/opam/.opam/5.3/share/liquidsoap-lang
+RUN set -eu; prefix="$(cat /usr/local/share/liquidsoap/prefix)"; \
+    test -d "$prefix/share/liquidsoap-lang" && test -d "$prefix/share/camomile" \
+      || { echo "Unter $prefix/share fehlen liquidsoap-lang oder camomile aus der Baustufe." >&2; exit 1; }; \
+    liquidsoap --version; liquidsoap --build-config | grep -qi fdkaac; \
+    liquidsoap --cache-stdlib; \
+    chmod -R a+rX "$prefix/share/liquidsoap-lang"
 USER encoder
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["liquidsoap", "--version"]
@@ -65,7 +72,9 @@ RUN cargo build --release --locked -p encoder-agent
 FROM liquidsoap-runtime AS runtime
 USER root
 COPY --from=agent-build /src/target/release/encoder-agent /usr/local/bin/encoder-agent
-RUN mkdir -p /run/encoder /data /fallback && chown encoder:encoder /run/encoder /data
+# /standby nimmt die Stille für die Überbrückung auf; ein neues Volume übernimmt Besitzer und Rechte von hier, und der
+# Icecast-Container liest es unter einem anderen Nutzer.
+RUN mkdir -p /run/encoder /data /fallback /standby && chown encoder:encoder /run/encoder /data /standby && chmod 0755 /standby
 USER encoder
 ENV AGENT_SCRIPT_DIR=/run/encoder AGENT_CACHE_PATH=/data/scripts.json LIQUIDSOAP_BIN=/usr/local/bin/liquidsoap ENCODER_FALLBACK_DIR=/fallback
 EXPOSE 9100

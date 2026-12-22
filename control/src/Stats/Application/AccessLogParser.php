@@ -76,7 +76,8 @@ final readonly class AccessLogParser
     private function ignored(string $path): bool
     {
         $lower = mb_strtolower($path);
-        foreach ($this->settings->list('stats.ignored_paths') as $pattern) {
+        // Der Pfad der Ausweich-Mounts sendet nur Stille für die Überbrückung; ein Abruf dort ist kein Hören.
+        foreach ([...$this->settings->list('stats.ignored_paths'), $this->settings->string('encoder.standby_mount_prefix').'/'] as $pattern) {
             $pattern = mb_strtolower($pattern);
             if (str_starts_with($pattern, '*') ? str_ends_with($lower, substr($pattern, 1)) : str_starts_with($lower, $pattern)) {
                 return true;

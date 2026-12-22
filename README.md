@@ -4,7 +4,7 @@ Streaming-Plattform für lokale Radiosender. Die Sender schicken ihr Programm wi
 die Plattform kodiert es in HE-AAC, AAC-LC und MP3, liefert es über HTTPS an die Hörer aus und erfasst jede Hörsitzung für
 Statistik und Mediadaten. Grundlage ist GRoSP von peaceman.
 
-Aktuelle Version: <!--version-->0.22.6<!--/version-->
+Aktuelle Version: <!--version-->0.25.2<!--/version-->
 
 ## Aufbau
 
@@ -12,8 +12,8 @@ Aktuelle Version: <!--version-->0.22.6<!--/version-->
 |---|---|---|
 | Steuerung | `control/` | Symfony 7.4 und Vue 3: Weboberfläche, API, Konten, Sender, Streams, Statistik |
 | Kodierung | `encoder/` | Liquidsoap mit FDK-AAC, ein Prozess je Sender, geführt von `encoder-agent` |
-| Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus |
-| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, später `eas` und `nss` |
+| Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus; der `standby-feeder` hält die Hörer über einen Neustart des Encoders |
+| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), später `eas` und `nss` |
 | Betrieb | `deploy/` | Docker Compose für Entwicklung, Tests und den Server |
 
 Entwurf: [docs/superpowers/specs/2026-12-16-radio-platform-design.md](docs/superpowers/specs/2026-12-16-radio-platform-design.md)
@@ -81,7 +81,9 @@ der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 Fremde Bausteine stehen mit festem Stand im Repository: Actions auf einem Commit, die Basisabbilder der Dockerfiles mit Tag und
 Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor (`.github/dependabot.yml`), der Wächter
 `tests/guards/base-images-pinned.sh` hält lose Tags draußen. Ein Build-Argument (`RUST_IMAGE`, `DEBIAN_IMAGE`, `NODE_IMAGE`,
-`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild.
+`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild. Der Wächter
+`tests/guards/opam-switch-path.sh` meldet Pfade, die die OCaml-Version des Basisabbilds fest nennen; der Encoder nimmt
+seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
 
 ## Prüfen
 
@@ -91,8 +93,10 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 | Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
+| Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
+| Kennung für den Inhalt eines Abbilds (gleicher Inhalt behält sein Abbild) | `bash tests/content-id.sh` | Wurzel |
 | Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
-| Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer | `bash tests/e2e/streams.sh` | Wurzel |
+| Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
 
 Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.
 Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e2e`).
@@ -107,7 +111,7 @@ Fehlt eines davon, meldet der Lauf die Prüfung als übersprungen; mit `CSP_CHEC
 Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim Merge eines Pull Requests nach `main` berechnet die CI
 die nächste Version (`.github/workflows/release.yml`, Rechnung in `bin/next-version`) von der aktuellen `VERSION` auf `origin/main`,
 schreibt sie mit `bin/write-version` in `VERSION`, in die Zeile „Aktuelle Version“ dieser README und anstelle des Platzhalters
-`0.12.1` in `README.md` und `docs/`, <!--keep-->
+`@@VERSION@@` in `README.md` und `docs/`, <!--keep-->
 legt einen Commit mit `[skip ci]` und das annotierte Tag `vMAJOR.MINOR.PATCH` an (`bin/assign-version`). Werden mehrere Pull Requests kurz nacheinander gemergt, bekommt jeder
 seine eigene Nummer: Bewegt sich `main` zwischen Rechnen und Push, rechnet der Lauf neu. Zeilen, die den Platzhalter beschreiben,
 tragen die Marke `keep` (ein HTML-Kommentar) und bleiben unberührt.
@@ -122,4 +126,4 @@ Die Stufe steht als genau ein Label am Pull Request:
 
 Ohne Label gilt `patch`. Pull Requests von Dependabot heben die Version immer um `patch`: Dependabot hängt die Stufe des Pakets
 als Label an, über die Stufe der Plattform sagt sie nichts (Autoren und Stufe: Repository-Variablen `RELEASE_FIXED_LEVEL_AUTHORS`
-und `RELEASE_FIXED_LEVEL`). Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.12.1`. <!--keep-->
+und `RELEASE_FIXED_LEVEL`). Wo im Text eine Versionsnummer steht, schreibt der Pull Request `@@VERSION@@`. <!--keep-->

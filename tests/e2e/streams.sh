@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gesamtlauf: control → encoder-agent → Liquidsoap → Icecast → balancer. Legt über die API einen Betreiber und einen
 # Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank,
-# die Hörerstatistik über Traefik und Vector sowie den Neustart nach einer Änderung.
+# die Hörerstatistik über Traefik und Vector sowie den Neustart nach einer Änderung samt Überbrückung für die Hörer.
 # Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen),
 # CSP_CHECK=required (die Prüfung der Oberfläche im Browser ist Pflicht; ohne Browser oder Node gilt sie sonst als übersprungen).
 set -uo pipefail
@@ -20,7 +20,7 @@ PASSWORD='E2E-Pruefung-mit-langem-Satz'
 
 cleanup() {
   if [ "$FAILURES" -gt 0 ]; then
-    for service in control worker encoder balancer traefik vector; do
+    for service in control worker encoder icecast balancer traefik vector; do
       echo "--- Protokoll $service (Ende)"
       "${COMPOSE[@]}" logs --no-color --tail 40 "$service" 2>&1 | sed 's/^/    /'
     done
@@ -336,8 +336,63 @@ players="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=player")
 printf '%s' "$players" | json 'len(d["rows"]) == 3' | grep -qx True
 report $? "drei player erkannt" "$(printf '%s' "$players" | json '[(r.get("player"), r["sessions"]) for r in d["rows"]]')"
 
+# Überbrückung bei einem Neustart des Encoders (Issue 96): Der Agent legt je Format Stille ins Volume /standby, der
+# Speiser im Icecast-Container hält damit je Stream einen versteckten Ausweich-Mount. Startet Liquidsoap neu, zieht
+# Icecast den Hörer dorthin und danach zurück; die Verbindung bleibt bestehen.
+icecast_admin() { tools curl -s --max-time 5 -u admin:e2e-icecast-admin "http://icecast:8000/admin/$1"; }
+standby_ready() { icecast_admin listmounts | grep -q 'mount="/_standby/e2e/aac-high"'; }
+standby_gone() { local list; list="$(icecast_admin listmounts)"; printf '%s' "$list" | grep -q '<icestats>' && ! printf '%s' "$list" | grep -q 'mount="/_standby/'; }
+standby_peak() {
+  icecast_admin stats | docker run --rm -i "$TOOLS_IMAGE" python3 -c 'import sys, xml.etree.ElementTree as ET
+peaks = [s.findtext("listener_peak") or "0" for s in ET.fromstring(sys.stdin.read()).iter("source") if s.get("mount") == sys.argv[1]]
+print(peaks[0] if peaks else "fehlt")' "$1"
+}
+# hold NAME SEKUNDEN: ein Hörer am Stream aac-high direkt am Origin. Er hört bis zu seiner eigenen Frist (curl endet
+# dann mit 28) oder bis Icecast ihn trennt; Exit-Code und Bytes stehen danach in /work/NAME.txt.
+hold() {
+  docker run -d --name "$PROJECT-$1" --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" \
+    sh -c 'size="$(curl -s -o /dev/null --max-time "$2" -w "%{size_download}" http://icecast:8000/e2e/aac-high)"; echo "$? $size" > "/work/$1.txt"' sh "$1" "$2" >/dev/null
+}
+held() { docker wait "$PROJECT-$1" >/dev/null; tools cat "/work/$1.txt" | tr -d '\r\n'; }
+
+wait_for 90 standby_ready
+report $? "ausweich-mount für aac-high steht bereit" "$(icecast_admin listmounts | tr -d '\n' | cut -c1-700)"
+out="$("${COMPOSE[@]}" exec -T encoder sh -c 'ls /standby | sort | tr "\n" " "; stat -c "%U %a" /standby' | tr -d '\r')"
+printf '%s' "$out" | grep -Eq '^([0-9a-f]{64}\.bin ){3}manifest\.json encoder 755$'
+report $? "das volume gehört dem encoder: drei stille-dateien und das verzeichnis" "$out"
+"${COMPOSE[@]}" exec -T icecast sh -c 'test -r /standby/manifest.json && ! touch /standby/probe 2>/dev/null'
+report $? "icecast liest das volume und darf nicht hineinschreiben"
+out="$(tools curl -s http://icecast:8000/status-json.xsl)"
+printf '%s' "$out" | grep -q '/e2e/aac-high' && ! printf '%s' "$out" | grep -q '_standby'
+report $? "die öffentliche statusseite zeigt die ausweich-mounts nicht" "$(printf '%s' "$out" | cut -c1-300)"
+
+hold hold-on 30
+sleep 4
 api PATCH /api/stations/e2e '{"source_bitrate":96}' >/dev/null
 out="$(wait_status 's.get("e2e", {}).get("restarts", 0) >= 1 and s["e2e"]["state"] == "running"' 30)"
 report $? "änderung der quelle startet liquidsoap neu" "$out"
+out="$(held hold-on)"
+[ "${out%% *}" = 28 ] && [ "${out##* }" -ge 350000 ]
+report $? "der hörer übersteht den neustart von liquidsoap (30 s verbunden, über 350 kb)" "curl-exit und bytes: $out"
+out="$(standby_peak /_standby/e2e/aac-high)"
+[ "$out" != fehlt ] && [ "$out" -ge 1 ]
+report $? "der hörer lag während des neustarts auf dem ausweich-mount" "listener_peak: $out"
+
+# Gegenprobe: Ohne Überbrückung trennt derselbe Neustart den Hörer. Danach wieder einschalten.
+api PATCH /api/settings/encoder.standby_enabled '{"value":false}' >/dev/null
+report $? "überbrückung in den einstellungen abgeschaltet"
+wait_for 40 standby_gone
+report $? "ohne überbrückung gibt es keinen ausweich-mount" "$(icecast_admin listmounts | tr -d '\n' | cut -c1-700)"
+hold hold-off 30
+sleep 4
+api PATCH /api/stations/e2e '{"source_bitrate":128}' >/dev/null
+out="$(wait_status 's.get("e2e", {}).get("restarts", 0) >= 2 and s["e2e"]["state"] == "running"' 30)"
+report $? "zweite änderung startet liquidsoap erneut" "$out"
+out="$(held hold-off)"
+[ -n "$out" ] && [ "${out%% *}" != 28 ]
+report $? "gegenprobe: ohne überbrückung trennt der neustart den hörer" "curl-exit und bytes: $out"
+api PATCH /api/settings/encoder.standby_enabled '{"value":true}' >/dev/null
+wait_for 120 standby_ready
+report $? "wieder eingeschaltet steht der ausweich-mount erneut bereit" "$(icecast_admin listmounts | tr -d '\n' | cut -c1-700)"
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

@@ -1,17 +1,26 @@
-# Origin-Icecast der Plattform. Die Konfiguration entsteht beim Start aus Umgebungsvariablen.
+# Origin-Icecast der Plattform. Die Konfiguration entsteht beim Start aus Umgebungsvariablen. Neben Icecast läuft der
+# standby-feeder: Er speist je Stream einen Ausweich-Mount mit Stille, damit Hörer einen Neustart des Encoders überstehen.
 
 # Basisabbilder mit festem Stand (Tag und Digest). Dependabot pflegt die FROM-Zeilen der Stufen „…-pinned“; ein
 # Build-Argument ersetzt eine Vorgabe bei Bedarf durch ein anderes Abbild, etwa aus einem Spiegel.
+ARG RUST_IMAGE=rust-pinned
 ARG DEBIAN_IMAGE=debian-pinned
+
+FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS rust-pinned
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-pinned
+
+FROM ${RUST_IMAGE} AS feeder-build
+WORKDIR /src
+COPY services/ ./
+RUN cargo build --release --locked -p standby-feeder
 
 FROM ${DEBIAN_IMAGE}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends icecast2 gettext-base tini ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/log/icecast2 /etc/icecast2 \
- && chown -R icecast2:icecast /var/log/icecast2 /etc/icecast2 \
- && ln -sf /dev/stderr /var/log/icecast2/error.log.stderr
+ && chown -R icecast2:icecast /var/log/icecast2 /etc/icecast2
+COPY --from=feeder-build /src/target/release/standby-feeder /usr/local/bin/standby-feeder
 COPY icecast/icecast.xml.template /etc/icecast2/icecast.xml.template
 COPY icecast/entrypoint.sh /usr/local/bin/icecast-entrypoint
 RUN chmod 0755 /usr/local/bin/icecast-entrypoint

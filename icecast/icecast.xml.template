@@ -40,15 +40,22 @@
     </paths>
 
     <logging>
-        <!-- Das Zugriffsprotokoll ist die Rohquelle der Statistik (Phase 1b). -->
+        <!-- Das Zugriffsprotokoll dient der Fehlersuche; die Statistik liest das Protokoll von Traefik. Icecast dreht
+             die Datei ab ICECAST_LOG_SIZE_KB. Mit logarchive 0 bleibt genau eine ältere Datei (access.log.old), der
+             Platz ist damit begrenzt; mit 1 bleibt jede gedrehte Datei mit Zeitstempel liegen.
+             Das Fehlerprotokoll geht mit „-“ direkt nach stderr (docker logs) und wird nie gedreht. -->
         <accesslog>access.log</accesslog>
-        <errorlog>error.log.stderr</errorlog>
+        <errorlog>-</errorlog>
         <loglevel>2</loglevel>
         <logsize>${ICECAST_LOG_SIZE_KB}</logsize>
-        <logarchive>1</logarchive>
+        <logarchive>${ICECAST_LOG_ARCHIVE}</logarchive>
     </logging>
 
     <security>
         <chroot>0</chroot>
     </security>
+
+    <!-- Hinter dieser Marke ergänzt der standby-feeder je Stream den Mount samt Ausweich-Mount (Überbrückung bei einem
+         Neustart des Encoders). Die Marke bleibt genau einmal stehen. -->
+    <!--STANDBY_MOUNTS-->
 </icecast>

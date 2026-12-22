@@ -5,6 +5,7 @@ use encoder_agent::agent::{
     Agent, Exit, ProcessRunner, RunningProcess, ScriptList, State, StationScript,
 };
 use encoder_agent::sound::{self, SoundError};
+use encoder_agent::standby::StandbyPlan;
 use encoder_agent::sync::{Outcome, ScriptSource, Syncer};
 use serde_json::json;
 use std::io;
@@ -264,12 +265,29 @@ fn stable_process_resets_backoff() {
 
 struct FakeSource(Mutex<Result<Vec<StationScript>, ()>>);
 
+fn scripts_prefix() -> String {
+    "/_standby".to_owned()
+}
+
+fn plan(prefix: &str) -> StandbyPlan {
+    StandbyPlan {
+        prefix: prefix.to_owned(),
+        max_hold_seconds: 180,
+        formats: Vec::new(),
+        mounts: Vec::new(),
+    }
+}
+
 impl ScriptSource for FakeSource {
-    async fn fetch(&self) -> Result<Vec<StationScript>, ControlError> {
+    async fn fetch(&self) -> Result<ScriptList, ControlError> {
         self.0
             .lock()
             .unwrap()
             .clone()
+            .map(|scripts| ScriptList {
+                scripts,
+                standby: Some(plan(&scripts_prefix())),
+            })
             .map_err(|_| ControlError::Unreachable("keine Verbindung".into()))
     }
 }
@@ -313,6 +331,7 @@ async fn starts_from_cache_when_control_is_down_at_boot() {
     CachedFile::<ScriptList>::new(&cache_path)
         .store(&ScriptList {
             scripts: vec![script("luebeck", "c")],
+            standby: Some(plan("/_ablage")),
         })
         .unwrap();
     let mut syncer = Syncer::new(
@@ -326,7 +345,10 @@ async fn starts_from_cache_when_control_is_down_at_boot() {
     };
     agent.reconcile(scripts, Instant::now());
     assert_eq!(agent.runner().spawns("luebeck"), 1);
+    // Auch der Plan für die Überbrückung kommt aus der Ablage.
+    assert_eq!(syncer.standby(), Some(&plan("/_ablage")));
     assert_eq!(syncer.next().await, Outcome::Unchanged);
+    assert_eq!(syncer.standby(), Some(&plan("/_ablage")));
 }
 
 #[tokio::test]
@@ -337,9 +359,26 @@ async fn fresh_list_is_stored_for_the_next_start() {
         FakeSource(Mutex::new(Ok(vec![script("wismar", "a")]))),
         CachedFile::new(&cache_path),
     );
+    assert_eq!(syncer.standby(), None);
     assert!(matches!(syncer.next().await, Outcome::Fresh(_)));
+    assert_eq!(syncer.standby(), Some(&plan(&scripts_prefix())));
     let stored = CachedFile::<ScriptList>::new(&cache_path).load().unwrap();
     assert_eq!(stored.scripts, vec![script("wismar", "a")]);
+    assert_eq!(stored.standby, Some(plan(&scripts_prefix())));
+}
+
+/// Ein control ohne Überbrückung schickt nur die Skripte; ein abgelegter Stand aus dieser Zeit bleibt lesbar.
+#[test]
+fn a_list_without_standby_plan_is_still_read() {
+    let list: ScriptList =
+        serde_json::from_str(r#"{"scripts":[{"station":"wismar","hash":"a","script":"x"}]}"#)
+            .unwrap();
+    assert_eq!(list.scripts.len(), 1);
+    assert_eq!(list.standby, None);
+    assert_eq!(
+        serde_json::to_string(&list).unwrap(),
+        r#"{"scripts":[{"station":"wismar","hash":"a","script":"x"}]}"#
+    );
 }
 
 fn syncerless_source(syncer: &Syncer<FakeSource>) -> &FakeSource {
