@@ -28,34 +28,34 @@ COPY --from=build /etc/os-release /
 DOCKER
 printf 'FROM debian:trixie-slim@%s\n' "$digest" > "$work/tools/tools.Dockerfile"
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '2 Dockerfiles'
+[ "$rc" -eq 0 ] && grep -q '2 Dockerfiles' <<< "$out"
 report $? "feste stände, stufen, scratch und ein build-argument auf eine feste stufe laufen durch" "$out"
 
 printf 'FROM debian:trixie-slim\n' > "$work/tools/tools.Dockerfile"
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'tools/tools.Dockerfile:1' && printf '%s' "$out" | grep -q 'debian:trixie-slim' && printf '%s' "$out" | grep -q 'imagetools inspect'
+[ "$rc" -eq 1 ] && grep -q 'tools/tools.Dockerfile:1' <<< "$out" && grep -q 'debian:trixie-slim' <<< "$out" && grep -q 'imagetools inspect' <<< "$out"
 report $? "ein tag ohne digest blockiert und nennt datei, zeile und den weg zum digest" "$out"
 
 printf 'FROM debian@%s\n' "$digest" > "$work/tools/tools.Dockerfile"
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'tools/tools.Dockerfile:1'
+[ "$rc" -eq 1 ] && grep -q 'tools/tools.Dockerfile:1' <<< "$out"
 report $? "ein digest ohne tag blockiert (dependabot braucht den tag)" "$out"
 printf 'FROM debian:trixie-slim@%s\n' "$digest" > "$work/tools/tools.Dockerfile"
 
 printf 'ARG BASE_IMAGE=debian:trixie-slim\nFROM ${BASE_IMAGE} AS build\n' > "$work/app/Dockerfile"
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'app/Dockerfile:2' && printf '%s' "$out" | grep -q 'BASE_IMAGE'
+[ "$rc" -eq 1 ] && grep -q 'app/Dockerfile:2' <<< "$out" && grep -q 'BASE_IMAGE' <<< "$out"
 report $? "ein build-argument mit losem abbild als vorgabe blockiert" "$out"
 
 printf 'ARG BASE_IMAGE\nFROM ${BASE_IMAGE} AS build\n' > "$work/app/Dockerfile"
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'ohne Vorgabe'
+[ "$rc" -eq 1 ] && grep -q 'ohne Vorgabe' <<< "$out"
 report $? "ein build-argument ohne vorgabe blockiert" "$out"
 
 printf 'FROM debian:trixie-slim@%s AS build\n' "$digest" > "$work/app/Dockerfile"
 dependabot '/app'
 out="$(run app/Dockerfile tools/tools.Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '/tools' && printf '%s' "$out" | grep -q 'dependabot.yml'
+[ "$rc" -eq 1 ] && grep -q '/tools' <<< "$out" && grep -q 'dependabot.yml' <<< "$out"
 report $? "ein ordner mit dockerfile, den dependabot nicht pflegt, blockiert" "$out"
 
 [ "$failures" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$failures Prüfung(en) fehlgeschlagen."; exit 1; }

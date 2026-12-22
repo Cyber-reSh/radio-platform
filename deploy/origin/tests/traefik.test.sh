@@ -98,7 +98,7 @@ out="$(get '/visador/mp3' origin.radio.test 'Origin/1.0')"
 report $? "origin reicht streams an icecast durch" "$out"
 for path in /status-json.xsl /status.xsl /STATUS-JSON.XSL /server_version.xsl /admin/stats /admin /geheim; do
   out="$(get "$path" origin.radio.test 'Neugier/1.0')"
-  ! printf '%s' "$out" | grep -q 'port='
+  ! grep -q 'port=' <<< "$out"
   report $? "origin sperrt $path" "$out"
 done
 grep -qF 'ORIGIN_BLOCKED_PATH_REGEX: ${ORIGIN_BLOCKED_PATH_REGEX:-(?i)\.xsl$$}' "$ORIGIN/compose.yaml"
@@ -109,11 +109,11 @@ behind_proxy() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O 
   --header 'Host: app.radio.test' --header 'X-Forwarded-Proto: https' "http://$RUN-traefik$1" 2>&1; }
 out="$(behind_proxy /api/me)"
 for header in 'Strict-Transport-Security: max-age=100' 'X-Frame-Options: DENY' 'X-Content-Type-Options: nosniff' 'Referrer-Policy: same-origin' "Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'"; do
-  printf '%s' "$out" | grep -qi "$header"
+  grep -qi "$header" <<< "$out"
   report $? "oberfläche hinter dem proxy sendet $header" "$out"
 done
 out="$(behind_proxy /api/internal/traefik)"
-! printf '%s' "$out" | grep -q 'port=8080' && printf '%s' "$out" | grep -q '404'
+! grep -q 'port=8080' <<< "$out" && grep -q '404' <<< "$out"
 report $? "interne pfade sind hinter dem proxy gesperrt" "$out"
 
 # Hörer-Adresse je Sender über HTTP und HTTPS; andere Ebenen gehen nicht dorthin.
@@ -122,10 +122,10 @@ out="$(get '/mp3?src=web' wismar.out.radio.test 'Hoerer/4.0')"
 report $? "hörer-adresse je sender über http" "$out"
 out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
   "https://$RUN-traefik/;" 2>&1)"
-printf '%s' "$out" | grep -q 'port=8080 path=/;'
+grep -q 'port=8080 path=/;' <<< "$out"
 report $? "hörer-adresse je sender über https" "$out"
 out="$(get '/mp3' a.wismar.out.radio.test 'Hoerer/4.0')"
-! printf '%s' "$out" | grep -q 'port='
+! grep -q 'port=' <<< "$out"
 report $? "zweite ebene unter OUT_DOMAIN geht nicht zum verteiler" "$out"
 
 # Player auf der Hörer-Adresse: Datei, Einstellungen und Popup gehen an control, Titel und Pegel an den Verteiler
@@ -139,14 +139,14 @@ done
 router_block() { sed -n "/^    $1:\$/,/^    [a-z-]*:\$/p" "$ORIGIN/traefik/dynamic.yml" | sed '$d'; }
 for router in out-feed out-feed-http; do
   block="$(router_block "$router")"
-  printf '%s' "$block" | grep -q 'PathPrefix(`/now-playing`)' && printf '%s' "$block" | grep -q '^      service: balancer$'
+  grep -q 'PathPrefix(`/now-playing`)' <<< "$block" && grep -q '^      service: balancer$' <<< "$block"
   report $? "$router schickt titel und pegel zum verteiler" "$block"
-  printf '%s' "$block" | grep -q 'accessLogs: false'
+  grep -q 'accessLogs: false' <<< "$block"
   report $? "$router schreibt kein zugriffsprotokoll" "$block"
 done
 for router in out-player out-player-http; do
   block="$(router_block "$router")"
-  printf '%s' "$block" | grep -q '^      service: control$' && ! printf '%s' "$block" | grep -q 'now-playing'
+  grep -q '^      service: control$' <<< "$block" && ! grep -q 'now-playing' <<< "$block"
   report $? "$router führt titel und pegel nicht mehr an control" "$block"
 done
 out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
@@ -184,17 +184,17 @@ report $? "zuspielung ohne tls über INGEST_LEGACY_PORT (8010) erreicht das gate
 sleep 2
 
 log="$(docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" cat /logs/access.log 2>&1)"
-printf '%s\n' "$log" | grep -q '"RequestPath":"/visador.mp3?src=radiode"' && printf '%s\n' "$log" | grep -q '"request_User-Agent":"TestPlayer/1.0"'
+grep -q '"RequestPath":"/visador.mp3?src=radiode"' <<< "$log" && grep -q '"request_User-Agent":"TestPlayer/1.0"' <<< "$log"
 report $? "zugriffsprotokoll hat pfad samt parametern und user-agent" "$log"
-printf '%s\n' "$log" | grep -q '"RouterName":"legacy-8040@file"' && printf '%s\n' "$log" | grep -q '"RouterName":"origin@file\|"RouterName":"origin-http@file'
+grep -q '"RouterName":"legacy-8040@file"' <<< "$log" && grep -q '"RouterName":"origin@file\|"RouterName":"origin-http@file' <<< "$log"
 report $? "altport und origin stehen im protokoll" "$log"
-! printf '%s\n' "$log" | grep -q 'Spieler/1.0'
+! grep -q 'Spieler/1.0' <<< "$log"
 report $? "abrufe des players stehen nicht im protokoll" "$log"
-printf '%s\n' "$log" | grep -q '"RequestPath":"/mp3?src=web"'
+grep -q '"RequestPath":"/mp3?src=web"' <<< "$log"
 report $? "stream auf der hörer-adresse steht im protokoll" "$log"
-! printf '%s\n' "$log" | grep -q 'app.radio.test\|/api/me\|Browser/1.0'
+! grep -q 'app.radio.test\|/api/me\|Browser/1.0' <<< "$log"
 report $? "oberfläche steht nicht im protokoll" "$log"
-! printf '%s\n' "$log" | grep -q '"request_Host"\|"request_Accept'
+! grep -q '"request_Host"\|"request_Accept' <<< "$log"
 report $? "übrige kopfzeilen fehlen" "$log"
 
 # Ein Traefik ohne ORIGIN_BLOCKED_PATH_REGEX (etwa der laufende Container, während beim Aktualisieren schon die neue
@@ -213,11 +213,11 @@ out="$(bare /visador/mp3)"
 [ "$out" = "port=8000 path=/visador/mp3" ]
 report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX reicht streams weiter durch" "$out"
 out="$(bare /admin/stats)"
-! printf '%s' "$out" | grep -q 'port='
+! grep -q 'port=' <<< "$out"
 report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX sperrt /admin weiter" "$out"
 # Ohne TRAEFIK_CSP (etwa der laufende Container beim Aktualisieren) antwortet die Oberfläche weiter, nur ohne die Kopfzeile.
 out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: app.radio.test' "https://$RUN-traefik-bare/api/me" 2>&1)"
-printf '%s' "$out" | grep -q 'port=8080 path=/api/me' && ! printf '%s' "$out" | grep -qi 'Content-Security-Policy'
+grep -q 'port=8080 path=/api/me' <<< "$out" && ! grep -qi 'Content-Security-Policy' <<< "$out"
 report $? "oberfläche ohne TRAEFIK_CSP antwortet ohne die kopfzeile" "$out"
 grep -qF "TRAEFIK_CSP: \"\${TRAEFIK_CSP:-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';" "$ORIGIN/compose.yaml" \
   && grep -qF "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'}\"" "$ORIGIN/compose.yaml"
@@ -229,7 +229,7 @@ sleep 2
 get '/after/rotate' stream.radio.test 'Hoerer/3.0' > /dev/null
 sleep 2
 new="$(docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" cat /logs/access.log 2>&1)"
-printf '%s' "$new" | grep -q '/after/rotate' && ! docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" grep -q after /logs/access.log.old
+grep -q '/after/rotate' <<< "$new" && ! docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" grep -q after /logs/access.log.old
 report $? "nach usr1 schreibt traefik in die neue datei" "$new"
 [ "$(docker exec "$RUN-traefik" cat /proc/1/comm)" = traefik ]
 report $? "traefik läuft als pid 1"

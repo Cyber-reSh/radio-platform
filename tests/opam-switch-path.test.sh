@@ -20,7 +20,7 @@ FROM debian:trixie-slim
 COPY --from=build /tmp/stage/root/ /
 DOCKER
 out="$(run app/Dockerfile)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '1 Dockerfile'
+[ "$rc" -eq 0 ] && grep -q '1 Dockerfile' <<< "$out"
 report $? "ein pfad aus opam var prefix läuft durch, FROM-zeile und kommentar zählen nicht" "$out"
 
 cat > "$work/app/Dockerfile" <<'DOCKER'
@@ -30,8 +30,8 @@ COPY --from=build /home/opam/.opam/5.3/share/app /home/opam/.opam/5.3/share/app
 RUN chmod -R a+rX /home/opam/.opam/5.3/share/app
 DOCKER
 out="$(run app/Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'app/Dockerfile:3' && printf '%s' "$out" | grep -q 'app/Dockerfile:4' \
-  && printf '%s' "$out" | grep -q '„5.3“' && printf '%s' "$out" | grep -q 'opam var prefix'
+[ "$rc" -eq 1 ] && grep -q 'app/Dockerfile:3' <<< "$out" && grep -q 'app/Dockerfile:4' <<< "$out" \
+  && grep -q '„5.3“' <<< "$out" && grep -q 'opam var prefix' <<< "$out"
 report $? "ein fester switch blockiert und nennt datei, zeile, switch und den weg zur behebung" "$out"
 
 printf 'FROM debian:trixie-slim\nCOPY --from=build /home/opam/.opam/default/share/app /srv/app\n' > "$work/app/Dockerfile"
@@ -39,15 +39,15 @@ out="$(run app/Dockerfile)"; rc=$?
 [ "$rc" -eq 0 ]
 report $? "mit der vorgabe zählt nur ein switch, der mit einer ziffer beginnt" "$out"
 out="$(OPAM_SWITCH_PATH_PATTERN='/\.opam/[a-z0-9][a-z0-9.+~_-]*' run app/Dockerfile)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'app/Dockerfile:2' && printf '%s' "$out" | grep -q '„default“'
+[ "$rc" -eq 1 ] && grep -q 'app/Dockerfile:2' <<< "$out" && grep -q '„default“' <<< "$out"
 report $? "ein anderes muster aus der einstellung findet auch einen benannten switch" "$out"
 
 out="$(OPAM_SWITCH_PATH_PATTERN='' run app/Dockerfile)"; rc=$?
-[ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'OPAM_SWITCH_PATH_PATTERN'
+[ "$rc" -eq 2 ] && grep -q 'OPAM_SWITCH_PATH_PATTERN' <<< "$out"
 report $? "ein leeres muster bricht mit einer meldung ab" "$out"
 
 out="$(cd "$work" && git init -q . && bash "$script" 2>&1)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'Kein Dockerfile gefunden'
+[ "$rc" -eq 1 ] && grep -q 'Kein Dockerfile gefunden' <<< "$out"
 report $? "ohne dockerfile meldet der wächter, dass er nichts geprüft hätte" "$out"
 
 [ "$failures" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$failures Prüfung(en) fehlgeschlagen."; exit 1; }

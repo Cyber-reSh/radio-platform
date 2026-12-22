@@ -104,7 +104,7 @@ report $? "der encoder erreicht weder die datenbank noch traefik"
 ! reaches balancer postgres 5432 && ! reaches icecast postgres 5432 && reaches control postgres 5432
 report $? "die datenbank ist nur für control erreichbar"
 out="$("${COMPOSE[@]}" exec -T control sh -c 'grep -E "CapEff|NoNewPrivs" /proc/self/status' | tr -s '\t\n' '  ')"
-printf '%s' "$out" | grep -q 'CapEff: 0000000000000000' && printf '%s' "$out" | grep -q 'NoNewPrivs: 1'
+grep -q 'CapEff: 0000000000000000' <<< "$out" && grep -q 'NoNewPrivs: 1' <<< "$out"
 report $? "control läuft ohne fähigkeiten und ohne neue rechte" "$out"
 
 wait_status() { # wait_status AUSDRUCK SEKUNDEN
@@ -159,7 +159,7 @@ out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $S
 [ "$out" = '302 https://origin.radio.test/e2e/mp3?src=web' ]
 report $? "balancer leitet /e2e/mp3 mit ?src= weiter" "$out"
 out="$(tools curl -s -H "Host: $STREAM_HOST" http://balancer:8080/e2e/aac-high.m3u)"
-printf '%s' "$out" | grep -q '^https://stream.radio.test/e2e/aac-high$'
+grep -q '^https://stream.radio.test/e2e/aac-high$' <<< "$out"
 report $? "balancer liefert die wiedergabeliste" "$out"
 out="$(tools curl -s -w ' %{http_code}' -H "Host: $STREAM_HOST" http://balancer:8080/gibtsnicht/mp3)"
 case "$out" in "Diesen Stream gibt es nicht."*" 404") true ;; *) false ;; esac
@@ -185,7 +185,7 @@ out="$(tools curl -s http://control:8080/status/e2e/currentsong)"
 [ "$out" = 'Gesamtlauf - Erster Titel' ]
 report $? "statusseite currentsong" "$out"
 out="$(tools curl -s http://control:8080/status/e2e/shoutcast-7)"
-printf '%s' "$out" | grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$'
+grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$' <<< "$out"
 report $? "statusseite 7.html" "$out"
 
 # Altadressen: alter Shoutcast-Port 8040 mit Pfad / spielt den Stream, die Statusseite gibt es dort automatisch.
@@ -195,21 +195,21 @@ sleep 4
 tools sh -c "curl -s --max-time 5 'http://balancer:8040/;' -o /work/legacy.mp3; ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 /work/legacy.mp3" | grep -qx mp3
 report $? "alte shoutcast-adresse :8040/; spielt mp3"
 out="$(tools curl -s http://balancer:8040/7.html)"
-printf '%s' "$out" | grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$'
+grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$' <<< "$out"
 report $? "statusseite 7.html über den alten port" "$out"
 # Zuspielung ohne TLS über Traefik (8000): ein falscher Host wird mit deutschem Text abgewiesen, der richtige kommt
 # beim Harbor an (der Sender ist schon verbunden, Liquidsoap lehnt die zweite Quelle ab).
 out="$(tools sh -c 'printf "SOURCE /live HTTP/1.0\r\nHost: luebeck.in-legacy.radio.test\r\n\r\n" | curl -s --max-time 5 telnet://traefik:8000' 2>&1)"
-printf '%s' "$out" | grep -q 'Unter dieser Adresse nimmt die Plattform keinen Sender an'
+grep -q 'Unter dieser Adresse nimmt die Plattform keinen Sender an' <<< "$out"
 report $? "zuspielung ohne tls weist fremden host ab" "$out"
 out="$(tools sh -c "printf 'SOURCE /live HTTP/1.0\r\nHost: $legacy_host:8000\r\nAuthorization: Basic c291cmNlOmZhbHNjaA==\r\n\r\n' | curl -s --max-time 5 telnet://traefik:8000" 2>&1)"
-printf '%s' "$out" | grep -q '^HTTP/1\.[01] 40[13]' && ! printf '%s' "$out" | grep -q 'Plattform'
+grep -q '^HTTP/1\.[01] 40[13]' <<< "$out" && ! grep -q 'Plattform' <<< "$out"
 report $? "zuspielung ohne tls erreicht den harbor (falsches passwort wird abgelehnt)" "$out"
 # Nimmt der Sender die Erlaubnis zurück, weist das Gateway den Eingang ohne TLS ab, sobald es die neue Tabelle hat.
 api PATCH /api/stations/e2e '{"ingest_plain_allowed":false}' >/dev/null
 plain_refused() {
   out="$(tools sh -c "printf 'SOURCE /live HTTP/1.0\r\nHost: $legacy_host:8000\r\nAuthorization: Basic c291cmNlOmZhbHNjaA==\r\n\r\n' | curl -s --max-time 5 telnet://traefik:8000" 2>&1)"
-  printf '%s' "$out" | grep -q '^HTTP/1\.[01] 403' && printf '%s' "$out" | grep -q 'nimmt die Zuspielung nur verschlüsselt an'
+  grep -q '^HTTP/1\.[01] 403' <<< "$out" && grep -q 'nimmt die Zuspielung nur verschlüsselt an' <<< "$out"
 }
 wait_for 40 plain_refused
 report $? "zuspielung ohne tls wird ohne erlaubnis des senders abgewiesen" "$out"
@@ -229,15 +229,15 @@ out="$(tools curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: e2
 [ "$out" = '302 https://origin.radio.test/e2e/aac-high' ]
 report $? "shoutcast-adresse e2e.out/; führt zum aac-stream" "$out"
 out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/listen.pls?sid=1')"
-printf '%s' "$out" | grep -q '^File1=https://e2e.out.radio.test/aac-high$'
+grep -q '^File1=https://e2e.out.radio.test/aac-high$' <<< "$out"
 report $? "shoutcast-playlist listen.pls" "$out"
 out="$(tools curl -s -H 'Host: e2e.out.radio.test' 'http://traefik/stats?sid=1')"
-printf '%s' "$out" | grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' && printf '%s' "$out" | grep -q '<STREAMSTATUS>1</STREAMSTATUS>'
+grep -q '<SONGTITLE>Gesamtlauf - Erster Titel</SONGTITLE>' <<< "$out" && grep -q '<STREAMSTATUS>1</STREAMSTATUS>' <<< "$out"
 report $? "shoutcast-statusseite stats" "$out"
 
 # Zwischenspeicher im Abbild, nicht im Volume für var/: sonst überlebt er Updates, und neue Routen fehlen (#44).
 out="$("${COMPOSE[@]}" exec -T control php bin/console debug:container --parameter=kernel.cache_dir 2>&1 | tr -d '\r')"
-printf '%s' "$out" | grep -q '/app/cache/prod'
+grep -q '/app/cache/prod' <<< "$out"
 report $? "zwischenspeicher liegt im abbild unter /app/cache" "$out"
 # /geoip gehört control im Abbild; ein neues Volume übernimmt den Besitzer (#49).
 "${COMPOSE[@]}" exec -T control sh -c 'test -w /geoip'
@@ -248,7 +248,7 @@ player="$(api POST /api/stations/e2e/players '{"name":"Gesamtlauf","src":"e2e-pl
 report $? "player über die api angelegt" "$player"
 player_id="$(printf '%s' "$player" | json 'd["id"]')"
 out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' -H 'Origin: https://www.sender.example' http://traefik/player.js | tr -d '\r')"
-printf '%s' "$out" | grep -q '^HTTP/1.1 200' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+grep -q '^HTTP/1.1 200' <<< "$out" && grep -qi '^access-control-allow-origin: \*$' <<< "$out"
 report $? "player.js auf der hörer-adresse mit cors" "$(printf '%s' "$out" | head -n 1)"
 out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id.json")"
 printf '%s' "$out" | json 'd["id"] and d["options"]["stream"] == "aac-high" and d["streams"]["aac-high"]["url"].endswith("/aac-high?src=e2e-player")' | grep -qx True
@@ -259,22 +259,22 @@ report $? "now-playing mit sendername" "$out"
 # Titel und Pegel beantwortet der Verteiler aus dem Kurzzeitspeicher: Die Frist aus control (X-Edge-Cache) geht nicht
 # an den Hörer, direkt bei control steht sie in der Antwort.
 out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id" | tr -d '\r')"
-printf '%s' "$out" | grep -q '^HTTP/1.1 200' && ! printf '%s' "$out" | grep -qi '^x-edge-cache:' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+grep -q '^HTTP/1.1 200' <<< "$out" && ! grep -qi '^x-edge-cache:' <<< "$out" && grep -qi '^access-control-allow-origin: \*$' <<< "$out"
 report $? "titel kommt über den verteiler (ohne frist-kopfzeile, mit cors)" "$out"
 out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' "http://control:8080/now-playing.json?player=$player_id" | tr -d '\r')"
-printf '%s' "$out" | grep -qi '^x-edge-cache: ttl-ms=5000, stale-ms=60000$'
+grep -qi '^x-edge-cache: ttl-ms=5000, stale-ms=60000$' <<< "$out"
 report $? "control nennt dem verteiler die frist für titel" "$out"
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' 'http://traefik/now-playing/levels.json')"
-printf '%s' "$out" | grep -q '"peak"' && printf '%s' "$out" | grep -q ' 200$'
+grep -q '"peak"' <<< "$out" && grep -q ' 200$' <<< "$out"
 report $? "pegel kommen über den verteiler" "$out"
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: fremd.out.radio.test' 'http://traefik/now-playing.json')"
-printf '%s' "$out" | grep -q '"station_not_found"' && printf '%s' "$out" | grep -q ' 404$'
+grep -q '"station_not_found"' <<< "$out" && grep -q ' 404$' <<< "$out"
 report $? "titel unter einer adresse ohne sender: 404 mit erklärung" "$out"
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id")"
-printf '%s' "$out" | grep -q '<radio-player data-player=' && printf '%s' "$out" | grep -q ' 200$'
+grep -q '<radio-player data-player=' <<< "$out" && grep -q ' 200$' <<< "$out"
 report $? "popup-seite des players" "$(printf '%s' "$out" | tail -c 40)"
 out="$(tools curl -s -D - -o /dev/null -H "Host: $STREAM_HOST" -H 'Origin: https://www.sender.example' 'http://balancer:8080/e2e/aac-high?src=e2e-player' | tr -d '\r')"
-printf '%s' "$out" | grep -q '^HTTP/1.1 302' && printf '%s' "$out" | grep -qi '^access-control-allow-origin: \*$'
+grep -q '^HTTP/1.1 302' <<< "$out" && grep -qi '^access-control-allow-origin: \*$' <<< "$out"
 report $? "weiterleitung des streams trägt cors" "$(printf '%s' "$out" | head -n 1)"
 # Oberfläche im Browser (Issue 63): Jede Seite lädt angemeldet unter der Content-Security-Policy, die
 # deploy/origin/compose.yaml ausliefert; das Popup des Players lädt auf der Hörer-Adresse unter der Richtlinie, die es
@@ -298,7 +298,7 @@ fi
 
 api PATCH "/api/stations/e2e/players/$player_id" '{"enabled":false}' >/dev/null
 out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' "http://traefik/player/$player_id.json")"
-printf '%s' "$out" | grep -q 'player_not_found' && printf '%s' "$out" | grep -q ' 404$'
+grep -q 'player_not_found' <<< "$out" && grep -q ' 404$' <<< "$out"
 report $? "abgeschalteter player antwortet mit 404" "$out"
 
 out="$(tools curl -s -H 'Authorization: Bearer e2e-traefik-token' http://control:8080/api/internal/traefik)"
@@ -341,7 +341,7 @@ report $? "drei player erkannt" "$(printf '%s' "$players" | json '[(r.get("playe
 # Icecast den Hörer dorthin und danach zurück; die Verbindung bleibt bestehen.
 icecast_admin() { tools curl -s --max-time 5 -u admin:e2e-icecast-admin "http://icecast:8000/admin/$1"; }
 standby_ready() { icecast_admin listmounts | grep -q 'mount="/_standby/e2e/aac-high"'; }
-standby_gone() { local list; list="$(icecast_admin listmounts)"; printf '%s' "$list" | grep -q '<icestats>' && ! printf '%s' "$list" | grep -q 'mount="/_standby/'; }
+standby_gone() { local list; list="$(icecast_admin listmounts)"; grep -q '<icestats>' <<< "$list" && ! grep -q 'mount="/_standby/' <<< "$list"; }
 standby_peak() {
   icecast_admin stats | docker run --rm -i "$TOOLS_IMAGE" python3 -c 'import sys, xml.etree.ElementTree as ET
 peaks = [s.findtext("listener_peak") or "0" for s in ET.fromstring(sys.stdin.read()).iter("source") if s.get("mount") == sys.argv[1]]
@@ -358,12 +358,12 @@ held() { docker wait "$PROJECT-$1" >/dev/null; tools cat "/work/$1.txt" | tr -d 
 wait_for 90 standby_ready
 report $? "ausweich-mount für aac-high steht bereit" "$(icecast_admin listmounts | tr -d '\n' | cut -c1-700)"
 out="$("${COMPOSE[@]}" exec -T encoder sh -c 'ls /standby | sort | tr "\n" " "; stat -c "%U %a" /standby' | tr -d '\r')"
-printf '%s' "$out" | grep -Eq '^([0-9a-f]{64}\.bin ){3}manifest\.json encoder 755$'
+grep -Eq '^([0-9a-f]{64}\.bin ){3}manifest\.json encoder 755$' <<< "$out"
 report $? "das volume gehört dem encoder: drei stille-dateien und das verzeichnis" "$out"
 "${COMPOSE[@]}" exec -T icecast sh -c 'test -r /standby/manifest.json && ! touch /standby/probe 2>/dev/null'
 report $? "icecast liest das volume und darf nicht hineinschreiben"
 out="$(tools curl -s http://icecast:8000/status-json.xsl)"
-printf '%s' "$out" | grep -q '/e2e/aac-high' && ! printf '%s' "$out" | grep -q '_standby'
+grep -q '/e2e/aac-high' <<< "$out" && ! grep -q '_standby' <<< "$out"
 report $? "die öffentliche statusseite zeigt die ausweich-mounts nicht" "$(printf '%s' "$out" | cut -c1-300)"
 
 hold hold-on 30

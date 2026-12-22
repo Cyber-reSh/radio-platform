@@ -82,17 +82,17 @@ rotate() { docker run --rm --pid "container:$RUN-target" -v "$RUN-logs:/logs" \
   -e LOG_ROTATE_ONCE=1 -e LOG_ROTATE_PROCESS=python3 "$@" "$ALPINE_IMAGE" sh -c "$(cat "$ORIGIN/logrotate.sh")" 2>&1; }
 out="$(rotate)"; rc=$?
 state="$(logs 'ls /logs; cat /logs/usr1 2>/dev/null | wc -l')"
-[ $rc -eq 0 ] && printf '%s' "$state" | grep -q '^access.log.2026121[0-9]T[0-9]*Z$' && ! printf '%s' "$state" | grep -qx 'access.log' \
+[ $rc -eq 0 ] && grep -q '^access.log.2026121[0-9]T[0-9]*Z$' <<< "$state" && ! grep -qx 'access.log' <<< "$state" \
   && printf '%s' "$state" | tail -n 1 | grep -qx '1'
 report $? "logrotate dreht die datei und schickt usr1" "$out $state"
-! printf '%s' "$state" | grep -q '20261201T000000Z' && printf '%s' "$state" | grep -q '20261214T000000Z'
+! grep -q '20261201T000000Z' <<< "$state" && grep -q '20261214T000000Z' <<< "$state"
 report $? "vorgabe 7 tage entfernt die 10 tage alte datei und lässt die 3 tage alte" "$state"
 out="$(rotate -e LOG_RETENTION_DAYS=2)"
 state="$(logs 'ls /logs')"
-! printf '%s' "$state" | grep -q '20261214T000000Z'
+! grep -q '20261214T000000Z' <<< "$state"
 report $? "mit 2 tagen geht auch die 3 tage alte datei" "$out $state"
 out="$(rotate -e LOG_RETENTION_DAYS=0)"; rc=$?
-[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "LOG_RETENTION_DAYS muss zwischen 1 und 90 liegen"
+[ $rc -ne 0 ] && grep -q "LOG_RETENTION_DAYS muss zwischen 1 und 90 liegen" <<< "$out"
 report $? "aufbewahrung 0 wird erklärt" "$out"
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

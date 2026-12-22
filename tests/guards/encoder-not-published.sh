@@ -12,8 +12,8 @@ files=("$dir"/*.yml "$dir"/*.yaml)
 [ "${#files[@]}" -gt 0 ] || { echo "FEHLER: In $dir liegen keine Workflows. Gib den Ordner mit den Workflows an."; exit 2; }
 for file in "${files[@]}"; do
   code="$(grep -vE '^[[:space:]]*#' "$file")"
-  if printf '%s\n' "$code" | grep -Eq 'encoder/Dockerfile|/radio-platform-encoder|context:[[:space:]]*(\./)?encoder/?[[:space:]]*$' \
-    && printf '%s\n' "$code" | grep -Eq 'push:[[:space:]]*true|docker[[:space:]]+(image[[:space:]]+)?push'; then
+  if grep -Eq 'encoder/Dockerfile|/radio-platform-encoder|context:[[:space:]]*(\./)?encoder/?[[:space:]]*$' <<< "$code" \
+    && grep -Eq 'push:[[:space:]]*true|docker[[:space:]]+(image[[:space:]]+)?push' <<< "$code"; then
     echo "FEHLER: $file baut den Encoder und lädt Abbilder hoch. Das Encoder-Abbild enthält FDK-AAC und darf nicht in eine Registry. Baue ihn dort nur mit load: true, ausgeliefert wird er über deploy.sh auf dem Server."
     found=1
   fi

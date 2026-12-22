@@ -36,26 +36,26 @@ report $? "der erste versuch gelingt: update, dann install mit allen paketen, oh
 
 plan slow ok
 out="$(APT_INSTALL_TIMEOUT_SECONDS=2 run ffmpeg)"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(grep -c install "$work/calls")" -eq 2 ] && printf '%s' "$out" | grep -q 'Versuch 1 von 3' && printf '%s' "$out" | grep -q 'Zeitgrenze von 2 s'
+[ "$rc" -eq 0 ] && [ "$(grep -c install "$work/calls")" -eq 2 ] && grep -q 'Versuch 1 von 3' <<< "$out" && grep -q 'Zeitgrenze von 2 s' <<< "$out"
 report $? "ein versuch über der zeitgrenze wird abgebrochen und wiederholt" "$out"
 
 plan fail fail
 out="$(APT_INSTALL_ATTEMPTS=2 run ffmpeg)"; rc=$?
-[ "$rc" -eq 1 ] && [ "$(grep -c install "$work/calls")" -eq 2 ] && printf '%s' "$out" | grep -q 'FEHLER' && printf '%s' "$out" | grep -q 'ffmpeg' \
-  && printf '%s' "$out" | grep -q '2 Versuchen' && printf '%s' "$out" | grep -q 'Code 100' && printf '%s' "$out" | grep -q 'Paketspiegel' && printf '%s' "$out" | grep -q 'neu'
+[ "$rc" -eq 1 ] && [ "$(grep -c install "$work/calls")" -eq 2 ] && grep -q 'FEHLER' <<< "$out" && grep -q 'ffmpeg' <<< "$out" \
+  && grep -q '2 Versuchen' <<< "$out" && grep -q 'Code 100' <<< "$out" && grep -q 'Paketspiegel' <<< "$out" && grep -q 'neu' <<< "$out"
 report $? "nach dem letzten versuch nennt die meldung pakete, versuche, ursache und nächsten schritt" "$out"
 
 plan ok
 out="$(APT_INSTALL_ATTEMPTS=0 run ffmpeg)"; rc=$?
-[ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'APT_INSTALL_ATTEMPTS' && [ ! -s "$work/calls" ]
+[ "$rc" -eq 2 ] && grep -q 'APT_INSTALL_ATTEMPTS' <<< "$out" && [ ! -s "$work/calls" ]
 report $? "eine zahl der versuche außerhalb der grenzen bricht vor dem ersten aufruf ab" "$out"
 
 out="$(APT_INSTALL_TIMEOUT_SECONDS=abc run ffmpeg)"; rc=$?
-[ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'APT_INSTALL_TIMEOUT_SECONDS'
+[ "$rc" -eq 2 ] && grep -q 'APT_INSTALL_TIMEOUT_SECONDS' <<< "$out"
 report $? "eine zeitgrenze, die keine zahl ist, bricht mit einer meldung ab" "$out"
 
 out="$(run)"; rc=$?
-[ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'Paket'
+[ "$rc" -eq 2 ] && grep -q 'Paket' <<< "$out"
 report $? "ohne paket meldet das skript, was fehlt" "$out"
 
 [ "$failures" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$failures Prüfung(en) fehlgeschlagen."; exit 1; }

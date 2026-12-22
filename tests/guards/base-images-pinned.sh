@@ -56,7 +56,7 @@ watched="$(awk '
 ' "$config" 2>/dev/null | tr -s ' ' '\n' | sed '/^$/d')"
 for file in "${files[@]}"; do
   dir="/$(dirname "$file")"; [ "$dir" = "/." ] && dir="/"
-  if ! printf '%s\n' "$watched" | grep -qxF "$dir"; then
+  if ! grep -qxF "$dir" <<< "$watched"; then
     echo "FEHLER: Der Ordner $dir enthält ein Dockerfile ($file), steht aber in $config nicht bei „docker“. Trag ihn dort unter directories ein, sonst veraltet der feste Stand unbemerkt."
     found=1
   fi

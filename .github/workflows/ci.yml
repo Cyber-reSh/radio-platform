@@ -36,6 +36,8 @@ jobs:
         run: bash tests/opam-switch-path.test.sh
       - name: Paketinstallation mit Zeitgrenze und Wiederholung prüfen
         run: bash tests/apt-install.test.sh
+      - name: Wächter für Pipes in „grep -q“ prüfen
+        run: bash tests/no-early-exit-pipe.test.sh
       - name: Startbefehl des Icecast-Abbilds prüfen (Speiser der Überbrückung)
         run: bash icecast/tests/entrypoint.test.sh
 
@@ -74,6 +76,8 @@ jobs:
         run: bash tests/guards/base-images-pinned.sh
       - name: Kein Dockerfile nennt einen opam-Switch als festen Pfad
         run: bash tests/guards/opam-switch-path.sh
+      - name: Kein Skript prüft einen Text über eine Pipe in „grep -q“
+        run: bash tests/guards/no-early-exit-pipe.sh
 
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
