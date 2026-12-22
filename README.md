@@ -90,6 +90,11 @@ der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.
 Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e2e`).
 
+Fremde Bausteine stehen mit festem Stand im Repository: Actions auf einem Commit, die Basisabbilder der Dockerfiles mit Tag und
+Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor (`.github/dependabot.yml`), der Wächter
+`tests/guards/base-images-pinned.sh` hält lose Tags draußen. Ein Build-Argument (`RUST_IMAGE`, `DEBIAN_IMAGE`, `NODE_IMAGE`,
+`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild.
+
 ## Version und Tag
 
 Die Version steht in der Datei `VERSION`. Sie wird nie von Hand geändert. Beim Merge eines Pull Requests nach `main` berechnet die CI

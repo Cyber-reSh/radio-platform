@@ -1,6 +1,7 @@
-# Hält die festgelegten Stände aktuell: Actions (Commit-SHA), Basisabbilder und die Pakete der drei Sprachen.
-# Je Bereich entsteht ein Sammel-Pull-Request für kleine Schritte (minor und patch). Große Versionssprünge bleiben
-# außen vor: Sie brauchen eine eigene Entscheidung und kommen als geplante Arbeit, nicht als Vorschlag der Automatik.
+# Hält die festgelegten Stände aktuell: Actions (Commit-SHA), Basisabbilder (Tag und Digest) und die Pakete der drei
+# Sprachen. Je Bereich entsteht ein Sammel-Pull-Request für kleine Schritte (minor und patch). Große Versionssprünge
+# bleiben außen vor: Sie brauchen eine eigene Entscheidung und kommen als geplante Arbeit, nicht als Vorschlag der
+# Automatik. Bei den Basisabbildern sammelt die Gruppe auch neue Digests desselben Tags.
 # Hinweise zu Sicherheitslücken meldet GitHub unabhängig davon.
 version: 2
 updates:
@@ -24,7 +25,6 @@ updates:
     groups:
       images:
         patterns: ["*"]
-        update-types: [minor, patch]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
