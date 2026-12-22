@@ -38,7 +38,8 @@ report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"
 die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
 # Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
 wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
-tools() { docker run --rm --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" "$@"; }
+# Die Hilfscontainer liegen in beiden Netzen: im allgemeinen Netz und im Netz des Encoders, den sie direkt ansprechen.
+tools() { docker run --rm --label "rp-e2e=$PROJECT" --network "${PROJECT}_default" --network "${PROJECT}_encoding" -v "$PROJECT-work:/work" "$TOOLS_IMAGE" "$@"; }
 check() {
   local out rc
   out="$(tools python3 /opt/it/checks.py "$@" 2>&1)"; rc=$?
@@ -85,6 +86,18 @@ report $? "adressen der zuspielung je sender" "$ingest_host $legacy_host"
 source_password="$(printf '%s' "$connection" | json 'd["password"]')"
 [ -n "$port" ] && [ -n "$source_password" ]
 report $? "zugangsdaten der quelle (port $port)"
+
+# Netztrennung (Issue 67): Der Encoder verarbeitet fremde Audiodaten und erreicht nur, was er braucht.
+reaches() { "${COMPOSE[@]}" exec -T "$1" bash -c "exec 3<>/dev/tcp/$2/$3" >/dev/null 2>&1; }
+reaches encoder control 8080 && reaches encoder icecast 8000
+report $? "der encoder erreicht control und icecast"
+! reaches encoder postgres 5432 && ! reaches encoder traefik 80
+report $? "der encoder erreicht weder die datenbank noch traefik"
+! reaches balancer postgres 5432 && ! reaches icecast postgres 5432 && reaches control postgres 5432
+report $? "die datenbank ist nur für control erreichbar"
+out="$("${COMPOSE[@]}" exec -T control sh -c 'grep -E "CapEff|NoNewPrivs" /proc/self/status' | tr -s '\t\n' '  ')"
+printf '%s' "$out" | grep -q 'CapEff: 0000000000000000' && printf '%s' "$out" | grep -q 'NoNewPrivs: 1'
+report $? "control läuft ohne fähigkeiten und ohne neue rechte" "$out"
 
 wait_status() { # wait_status AUSDRUCK SEKUNDEN
   tools python3 - "$1" "$2" <<'PY'
