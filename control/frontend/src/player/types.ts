@@ -41,7 +41,7 @@ export interface PlayerConfig {
   station: { name: string; logo_url: string | null }
   options: PlayerOptions
   streams: Record<string, StreamInfo>
-  timing: { poll_seconds: number; retry_delays: number[]; meter_probe_ms: number; levels_poll_ms: number }
+  timing: { poll_seconds: number; retry_delays: number[]; decode_retries?: number; meter_probe_ms: number; levels_poll_ms: number }
 }
 
 export interface Track {

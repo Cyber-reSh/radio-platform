@@ -1,5 +1,8 @@
 import type { PlaybackState, StreamInfo } from './types'
 
+/** MediaError.MEDIA_ERR_DECODE */
+const MEDIA_ERR_DECODE = 3
+
 /**
  * Wiedergabe eines Live-Streams: wählt AAC oder den Ersatz, verbindet bei Abbruch nach den Wartezeiten neu und meldet
  * den Zustand. Nach dem letzten Versuch steht sie auf „failed“, bis jemand erneut startet.
@@ -9,6 +12,9 @@ export class StreamPlayer {
   private timer: ReturnType<typeof setTimeout> | null = null
   private wanted = false
   private useFallback = false
+  /** Sofortige Neuverbindungen nach einem Dekodierfehler, seit der Stream zuletzt lief. */
+  private decodeAttempts = 0
+  private decodeRetries: number
   state: PlaybackState = 'idle'
 
   audio: HTMLAudioElement
@@ -17,7 +23,8 @@ export class StreamPlayer {
   private delays: number[]
   private onState: (state: PlaybackState) => void
 
-  constructor(audio: HTMLAudioElement, primary: StreamInfo | null, fallback: StreamInfo | null, delays: number[], onState: (state: PlaybackState) => void) {
+  constructor(audio: HTMLAudioElement, primary: StreamInfo | null, fallback: StreamInfo | null, delays: number[], onState: (state: PlaybackState) => void, decodeRetries = 0) {
+    this.decodeRetries = decodeRetries
     this.audio = audio
     this.primary = primary
     this.fallback = fallback
@@ -38,7 +45,7 @@ export class StreamPlayer {
 
   private bind(audio: HTMLAudioElement): void {
     audio.preload = 'none'
-    audio.addEventListener('playing', () => { this.attempt = 0; this.set('playing') })
+    audio.addEventListener('playing', () => { this.attempt = 0; this.decodeAttempts = 0; this.set('playing') })
     audio.addEventListener('waiting', () => { if (this.wanted && this.state === 'playing') this.set('loading') })
     audio.addEventListener('error', () => this.failure())
     audio.addEventListener('ended', () => this.failure())
@@ -60,7 +67,7 @@ export class StreamPlayer {
     this.set(this.attempt > 0 ? 'retrying' : 'loading')
     // Neu laden statt fortsetzen: Ein Live-Stream soll beim Start den aktuellen Ton spielen.
     const url = new URL(source.url)
-    if (this.attempt > 0) url.searchParams.set('_r', String(Date.now()))
+    if (this.attempt > 0 || this.decodeAttempts > 0) url.searchParams.set('_r', String(Date.now()))
     this.audio.src = url.toString()
     try {
       await this.audio.play()
@@ -78,6 +85,7 @@ export class StreamPlayer {
     this.wanted = false
     this.clearTimer()
     this.attempt = 0
+    this.decodeAttempts = 0
     this.audio.pause()
     this.audio.removeAttribute('src')
     this.audio.load()
@@ -91,6 +99,13 @@ export class StreamPlayer {
 
   private failure(): void {
     if (!this.wanted) return
+    // Dekodierfehler: Der Startpuffer eines AAC-Streams beginnt manchmal mitten im Frame, und der Browser bricht ab.
+    // Eine neue Verbindung beginnt an anderer Stelle, deshalb sofort noch einmal mit demselben Stream.
+    if (this.audio.error?.code === MEDIA_ERR_DECODE && this.decodeAttempts < this.decodeRetries) {
+      this.decodeAttempts++
+      void this.start()
+      return
+    }
     // Erster Fehler mit AAC: sofort auf den Ersatz, falls vorhanden.
     if (!this.useFallback && this.fallback && this.source() === this.primary) {
       this.useFallback = true

@@ -120,7 +120,7 @@ export class RadioPlayer extends HTMLElement {
     const o = cfg.options
     const primary = (o.stream ? cfg.streams[o.stream] : null) ?? null
     const fallback = o.fallback_stream ? (cfg.streams[o.fallback_stream] ?? null) : null
-    this.stream = new StreamPlayer(this.audio, primary, fallback, cfg.timing.retry_delays, (state) => this.renderState(state))
+    this.stream = new StreamPlayer(this.audio, primary, fallback, cfg.timing.retry_delays, (state) => this.renderState(state), cfg.timing.decode_retries ?? 0)
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     this.meter = o.meter === 'off' ? null : new Meter(this.el<HTMLCanvasElement>('.meter'), o.meter, cfg.timing.meter_probe_ms, cfg.levels_url, cfg.timing.levels_poll_ms, () => this.dropAnalysis(), () => this.meterColor(), reduced)
     const stored = Number(safeStorage()?.getItem(this.volumeKey()) ?? NaN)

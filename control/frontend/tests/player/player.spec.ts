@@ -152,6 +152,58 @@ describe('Player: Wiedergabe', () => {
     expect(q<HTMLElement>(el, '.retry').textContent).toBe('Erneut versuchen')
   })
 
+  it('verbindet bei einem Dekodierfehler beim Start sofort neu und bleibt bei AAC (#79)', async () => {
+    const audio = new Audio()
+    const play = vi.spyOn(audio, 'play').mockResolvedValue()
+    const c = config()
+    const states: string[] = []
+    const player = new StreamPlayer(audio, c.streams['aac-high']!, c.streams.mp3!, [5], (s) => states.push(s), 2)
+    const decodeError = () => {
+      Object.defineProperty(audio, 'error', { configurable: true, value: { code: 3 } })
+      audio.dispatchEvent(new Event('error'))
+    }
+    await player.start()
+    decodeError()
+    await Promise.resolve()
+    expect(play).toHaveBeenCalledTimes(2)
+    expect(audio.src).toContain(c.streams['aac-high']!.url)
+    expect(audio.src).toContain('_r=')
+    decodeError()
+    await Promise.resolve()
+    expect(play).toHaveBeenCalledTimes(3)
+    expect(audio.src).toContain(c.streams['aac-high']!.url)
+    // Nach den sofortigen Versuchen gilt der bisherige Weg: Ersatz-Stream.
+    decodeError()
+    await Promise.resolve()
+    expect(audio.src).toContain(c.streams.mp3!.url)
+
+    // Läuft der Stream einmal, zählen die sofortigen Versuche wieder von vorn.
+    const fresh = new Audio()
+    // Der Spion sitzt auf der gemeinsamen Methode aller Audio-Elemente; deshalb ab hier neu zählen.
+    const freshPlay = vi.spyOn(fresh, 'play').mockResolvedValue()
+    freshPlay.mockClear()
+    const again = new StreamPlayer(fresh, c.streams['aac-high']!, c.streams.mp3!, [5], () => undefined, 1)
+    await again.start()
+    Object.defineProperty(fresh, 'error', { configurable: true, value: { code: 3 } })
+    fresh.dispatchEvent(new Event('error'))
+    await Promise.resolve()
+    fresh.dispatchEvent(new Event('playing'))
+    fresh.dispatchEvent(new Event('error'))
+    await Promise.resolve()
+    expect(freshPlay).toHaveBeenCalledTimes(3)
+    expect(fresh.src).toContain(c.streams['aac-high']!.url)
+
+    // Andere Fehler (Netz) und Player ohne sofortige Versuche: wie bisher gleich auf den Ersatz.
+    const net = new Audio()
+    vi.spyOn(net, 'play').mockResolvedValue()
+    const plain = new StreamPlayer(net, c.streams['aac-high']!, c.streams.mp3!, [5], () => undefined, 2)
+    await plain.start()
+    Object.defineProperty(net, 'error', { configurable: true, value: { code: 2 } })
+    net.dispatchEvent(new Event('error'))
+    await Promise.resolve()
+    expect(net.src).toContain(c.streams.mp3!.url)
+  })
+
   it('wechselt beim ersten Fehler von AAC sofort auf den Ersatz', async () => {
     const audio = new Audio()
     const c = config()
