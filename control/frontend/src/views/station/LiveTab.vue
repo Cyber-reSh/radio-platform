@@ -22,6 +22,15 @@ const ENCODER: Record<EncoderState, { state: State; label: string }> = {
   unknown: { state: 'off', label: 'Zustand des Encoders unbekannt' },
 }
 
+/** Eine abgeholte Quelle hat kein Sendeprogramm: Dort holt die Plattform den Stream selbst. */
+function sourceLabel(connected: boolean): string {
+  if (props.station.source_mode === 'pull') {
+    return connected ? 'Stream der Quelle wird abgeholt' : 'Stream der Quelle nicht erreichbar'
+  }
+
+  return connected ? 'Sendeprogramm verbunden' : 'Zuspielung getrennt'
+}
+
 async function load(): Promise<number> {
   try {
     data.value = await api<LiveResponse>('GET', `/api/stations/${props.station.slug}/live`)
@@ -109,7 +118,7 @@ const number = new Intl.NumberFormat('de-DE')
 
       <dl class="rp-facts">
         <dt>Zuspielung</dt>
-        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="live.source_connected ? 'Sendeprogramm verbunden' : 'Zuspielung getrennt'" show-label data-testid="live-source" /></dd>
+        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="sourceLabel(live.source_connected)" show-label data-testid="live-source" /></dd>
         <dt>Encoder</dt>
         <dd>
           <StatusIcon :state="encoder.state" :label="encoder.label" show-label data-testid="live-encoder" />

@@ -84,6 +84,22 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertStringNotContainsString('input.harbor', $script);
     }
 
+    /** Issue 144: Auch eine abgeholte Quelle meldet Verbinden und Trennen, sonst gilt der Sender nie als verbunden. */
+    public function testPullScriptReportsConnectAndDisconnect(): void
+    {
+        $script = $this->render($this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'));
+
+        self::assertStringContainsString("def source_connected(headers) =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist verbunden.\")\n  send_event(\"source_connected\", headers)\nend", $script);
+        self::assertStringContainsString("def source_disconnected() =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist getrennt.\")\n  send_event(\"source_disconnected\", [])\nend", $script);
+        self::assertStringContainsString("live.on_connect(synchronous=false, source_connected)\nlive.on_disconnect(synchronous=false, source_disconnected)\n", $script);
+        // Die Rückrufe hängen an der Quelle, bevor irgendetwas sie weiterverarbeitet.
+        self::assertLessThan(strpos($script, 'live.on_connect('), strpos($script, 'live = input.http('));
+
+        $push = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+        self::assertStringNotContainsString('live.on_connect(', $push);
+        self::assertStringContainsString('on_connect=source_connected', $push);
+    }
+
     public function testHeV2TemplateRendersFdkaacWithAot(): void
     {
         $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));

@@ -44,8 +44,21 @@ def send_event(kind, data) =
   thread.run(fast=false, {post_event(kind, data)})
 end
 
+# Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
+def source_connected(headers) =
+  log.important(label="quelle", "Die abgeholte Quelle ist verbunden.")
+  send_event("source_connected", headers)
+end
+
+def source_disconnected() =
+  log.important(label="quelle", "Die abgeholte Quelle ist getrennt.")
+  send_event("source_disconnected", [])
+end
+
 # Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
 live = input.http(id="quelle", "http://icecast:8000/test/mp3")
+live.on_connect(synchronous=false, source_connected)
+live.on_disconnect(synchronous=false, source_disconnected)
 
 # Ein kaputtes Paket der Quelle (etwa ein ID3-Kopf mitten im MP3) wirft im Decoder einen Fehler. Ohne eigenen Takt
 # endet Liquidsoap dann mit einem Absturz. Mit dem Takt fängt Liquidsoap den Fehler zwar ab, hängt den Decoder aber

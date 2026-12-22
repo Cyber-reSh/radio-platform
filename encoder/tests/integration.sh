@@ -189,6 +189,8 @@ report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem
 encoder pull pull
 wait_for 60 switched_again pull 0
 report $? "durchleitung pull steht auf der quelle"
+# Auch die abgeholte Quelle meldet das Verbinden; daran hängen Zustand und Warnungen des Senders (Issue 144).
+check event pull source_connected
 sleep 4
 check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
 check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
@@ -239,5 +241,10 @@ for name in "${ENCODERS[@]}"; do
   [ "$(docker inspect -f '{{.State.Running}}' "$RUN-$name" 2>/dev/null)" = true ] && [ "$(restarts "$name")" -eq "$expected" ]
   report $? "encoder $name läuft, Neustarts: $expected" "$(restarts "$name") Neustart(s)"
 done
+
+# Die abgeholte Quelle fällt aus: Der Encoder test endet, sein Mount verschwindet bei Icecast, und der Sender pull
+# meldet das Trennen (Issue 144). Der Schritt steht am Ende, weil er den Encoder test beendet.
+docker stop "$RUN-test" >/dev/null
+check event pull source_disconnected
 
 if [ "$FAILURES" -eq 0 ]; then echo "Alle Prüfungen bestanden."; else echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; fi

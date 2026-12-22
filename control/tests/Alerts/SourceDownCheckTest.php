@@ -114,6 +114,30 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
     }
 
+    /** Issue 144: Bei einer abgeholten Quelle nennt die Mail die Quelladresse als Ursache, ein Sendeprogramm gibt es dort nicht. */
+    public function testPullStationMailNamesTheSourceAddress(): void
+    {
+        $this->station->configureSource(Station::SOURCE_PULL, Station::PROTOCOL_ICECAST, 'https://stream.example.org/live.mp3');
+        $this->em()->flush();
+
+        $this->event('source_disconnected');
+        $this->clock->sleep(60);
+        $this->runDueChecks();
+
+        self::assertEmailCount(1);
+        $mail = $this->mailText();
+        self::assertStringContainsString('bei Visador Radio erreicht die Plattform den Stream der Quelle seit 16.12.2026 um 10:00 Uhr nicht mehr, also seit 1 Minute.', $mail);
+        self::assertStringContainsString('Läuft der Stream unter der eingetragenen Adresse?', $mail);
+        self::assertStringContainsString('Die Plattform verbindet sich von selbst wieder', $mail);
+        self::assertStringNotContainsString('Sendeprogramm', $mail);
+        self::assertStringNotContainsString('Passwort', $mail);
+        self::assertStringNotContainsString('stream.example.org', $mail);
+
+        $this->event('source_connected');
+        self::assertEmailCount(2);
+        self::assertStringContainsString('Entwarnung für Visador Radio: Die Zuspielung läuft seit 16.12.2026 um 10:01 Uhr wieder.', $this->mailText(1));
+    }
+
     public function testFlappingSourceSendsAtMostOneMailPerRepeatInterval(): void
     {
         for ($i = 0; $i < 10; ++$i) {
@@ -189,6 +213,19 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertEmailCount(0);
     }
 
+    public function testTestMailOfPullStationNamesTheStream(): void
+    {
+        $this->station->configureSource(Station::SOURCE_PULL, Station::PROTOCOL_ICECAST, 'https://stream.example.org/live.mp3');
+        $this->em()->flush();
+        $this->login($this->createUser());
+        $this->json('POST', '/api/stations/visador/alerts/test');
+        $this->assertStatus(202);
+
+        $mail = $this->mailText();
+        self::assertStringContainsString('Diese Adresse bekommt eine Mail, wenn die Plattform den Stream der Quelle länger nicht erreicht, und eine Entwarnung, sobald er zurück ist.', $mail);
+        self::assertStringNotContainsString('Sendeprogramm', $mail);
+    }
+
     public function testTestMailEndpointAnnouncesMailWithSpamHint(): void
     {
         $this->login($this->createUser());
@@ -197,6 +234,7 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertStringContainsString('alarm@example.org', $body['message']);
         self::assertStringEndsWith(SpamFolderNotice::TEXT, $body['message']);
         self::assertStringContainsString('Testalarm für Visador Radio', $this->mailText());
+        self::assertStringContainsString('wenn die Zuspielung vom Sendeprogramm länger getrennt bleibt, und eine Entwarnung, sobald sie zurück ist.', $this->mailText());
 
         $this->station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']) ?? self::fail('Sender fehlt');
         $this->station->setAlertEmails([]);
