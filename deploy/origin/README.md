@@ -92,6 +92,31 @@ unberührt). Dieser Cache gehört dem ganzen Server; die zuletzt genutzten Eintr
 kann danach mehr zeigen: Unter „Shared“ stehen Schichten, die der Cache mit vorhandenen Abbildern teilt. Sie zählen nicht
 zur Grenze und werden frei, sobald die Abbilder weg sind.
 
+## Worker-Betrieb von control
+
+Oberfläche und API laufen im Worker-Betrieb von FrankenPHP: PHP hält die Anwendung zwischen den Anfragen geladen.
+Gemessen auf einem Server mit zwei Kernen (dasselbe Abbild, je 200 Anfragen):
+
+| | klassisch (`CONTROL_WORKERS=0`) | 4 Worker (Vorgabe) |
+|---|---|---|
+| Antwortzeit `/api/meta` | 26 ms | 3 ms |
+| Rechenzeit je Anfrage | 13,7 ms | 2,4 ms |
+| Durchsatz bei 8 Verbindungen | rund 70 Anfragen je Sekunde | rund 680 Anfragen je Sekunde |
+| Arbeitsspeicher | 51 MB | 53 MB |
+
+| Einstellung in `.env` | Vorgabe | Wirkung |
+|---|---|---|
+| `CONTROL_WORKERS` | 4 | So viele Worker beantworten Anfragen gleichzeitig (0 bis 64). Ein laufendes Vorhören belegt einen Worker. |
+| `CONTROL_WORKER_MAX_REQUESTS` | 500 | Nach so vielen Anfragen startet ein Worker frisch (0 lässt ihn durchlaufen). |
+| `DATABASE_IDLE_CHECK_SECONDS` | 2 | Nach so vielen Sekunden Ruhe prüft control die Verbindung zur Datenbank vor der nächsten Anfrage. |
+
+Die Verbindung zur Datenbank bleibt im Worker-Betrieb offen. Vor jeder Anfrage rollt control eine offen gebliebene
+Transaktion zurück und ersetzt eine abgerissene Verbindung. Nach einem Neustart der Datenbank antworten die Worker
+deshalb ohne Fehler weiter (geprüft mit 40 Anfragen direkt nach dem Neustart).
+
+Rückweg: `CONTROL_WORKERS=0` in `.env` und `./deploy.sh deploy <laufende Version>` starten den klassischen Betrieb, in
+dem jede Anfrage die Anwendung neu startet.
+
 ## Geteilter Server
 
 Läuft auf dem Server schon ein anderer Proxy auf 80 und 443, gibt Traefik der Plattform diese Ports nicht selbst frei. Es hängt sich stattdessen in das Docker-Netz des anderen Proxys. Dafür gibt es drei Einstellungen in `.env`:
