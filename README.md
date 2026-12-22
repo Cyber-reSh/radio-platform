@@ -120,4 +120,6 @@ Die Stufe steht als genau ein Label am Pull Request:
 | `minor` | neue Funktion | 0.4.2 → 0.5.0 |
 | `patch` | Korrektur | 0.4.2 → 0.4.3 |
 
-Ohne Label gilt `patch`. Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.12.1`. <!--keep-->
+Ohne Label gilt `patch`. Pull Requests von Dependabot heben die Version immer um `patch`: Dependabot hängt die Stufe des Pakets
+als Label an, über die Stufe der Plattform sagt sie nichts (Autoren und Stufe: Repository-Variablen `RELEASE_FIXED_LEVEL_AUTHORS`
+und `RELEASE_FIXED_LEVEL`). Wo im Text eine Versionsnummer steht, schreibt der Pull Request `0.12.1`. <!--keep-->

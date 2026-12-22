@@ -10,6 +10,11 @@
 #   ASSIGN_VERSION_BRANCH    Hauptzweig (Vorgabe main)
 #   ASSIGN_VERSION_ATTEMPTS  Versuche, 1 bis 20 (Vorgabe 6)
 #   ASSIGN_VERSION_PAUSE     Sekunden zwischen den Versuchen, 0 bis 60 (Vorgabe 3)
+#   ASSIGN_VERSION_AUTHOR    Anmeldename des Autors des Pull Requests (setzt release.yml)
+#   ASSIGN_VERSION_FIXED_LEVEL_AUTHORS  Autoren, deren Pull Requests immer dieselbe Stufe bekommen, durch Komma getrennt
+#                            (Vorgabe dependabot[bot]; leer schaltet das ab). Dependabot hängt die Stufe des Pakets als
+#                            Label an; über die Stufe der Plattform sagt sie nichts.
+#   ASSIGN_VERSION_FIXED_LEVEL  die Stufe für diese Autoren: major, minor oder patch (Vorgabe patch)
 # Der Ablauf steht in .github/workflows/release.yml, die Beschreibung in der README (Abschnitt „Version und Tag“).
 set -euo pipefail
 
@@ -17,13 +22,28 @@ main() {
   local labels="${1:-}" number="${2:-}" title="${3:-}"
   local remote="${ASSIGN_VERSION_REMOTE:-origin}" branch="${ASSIGN_VERSION_BRANCH:-main}"
   local attempts="${ASSIGN_VERSION_ATTEMPTS:-6}" pause="${ASSIGN_VERSION_PAUSE:-3}"
-  local attempt base new hook push_error=""
+  local author="${ASSIGN_VERSION_AUTHOR:-}" fixed_authors="${ASSIGN_VERSION_FIXED_LEVEL_AUTHORS-dependabot[bot]}"
+  local fixed_level="${ASSIGN_VERSION_FIXED_LEVEL:-patch}"
+  local attempt base new hook name names push_error=""
 
   [[ "$number" =~ ^[0-9]+$ ]] || { echo "FEHLER: Die Nummer des Pull Requests fehlt oder ist keine Zahl („$number“). Aufruf: bin/assign-version <Labels> <Nummer> [<Titel>]." >&2; exit 1; }
   [[ "$attempts" =~ ^[0-9]+$ ]] && [ "$attempts" -ge 1 ] && [ "$attempts" -le 20 ] \
     || { echo "FEHLER: ASSIGN_VERSION_ATTEMPTS muss eine Zahl von 1 bis 20 sein, ist aber „$attempts“." >&2; exit 1; }
   [[ "$pause" =~ ^[0-9]+$ ]] && [ "$pause" -le 60 ] \
     || { echo "FEHLER: ASSIGN_VERSION_PAUSE muss eine Zahl von 0 bis 60 sein (Sekunden), ist aber „$pause“." >&2; exit 1; }
+  [[ "$fixed_level" =~ ^(major|minor|patch)$ ]] \
+    || { echo "FEHLER: ASSIGN_VERSION_FIXED_LEVEL muss major, minor oder patch sein, ist aber „$fixed_level“." >&2; exit 1; }
+  if [ -n "$author" ]; then
+    IFS=',' read -r -a names <<< "$fixed_authors"
+    for name in "${names[@]:-}"; do
+      name="$(printf '%s' "$name" | tr -d '[:space:]')"
+      if [ -n "$name" ] && [ "$name" = "$author" ]; then
+        echo "Pull Requests von $author bekommen die feste Stufe $fixed_level (ASSIGN_VERSION_FIXED_LEVEL_AUTHORS); die Labels „${labels:-keine}“ entscheiden hier nicht."
+        labels="$fixed_level"
+        break
+      fi
+    done
+  fi
   cd "$(git rev-parse --show-toplevel)"
 
   for attempt in $(seq 1 "$attempts"); do

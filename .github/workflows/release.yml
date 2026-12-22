@@ -41,6 +41,10 @@ jobs:
         id: version
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          # Pull Requests dieser Autoren bekommen immer die feste Stufe, siehe bin/assign-version.
+          ASSIGN_VERSION_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ASSIGN_VERSION_FIXED_LEVEL_AUTHORS: ${{ vars.RELEASE_FIXED_LEVEL_AUTHORS || 'dependabot[bot]' }}
+          ASSIGN_VERSION_FIXED_LEVEL: ${{ vars.RELEASE_FIXED_LEVEL || 'patch' }}
           NUMBER: ${{ github.event.pull_request.number }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
