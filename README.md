@@ -81,7 +81,9 @@ der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 Fremde Bausteine stehen mit festem Stand im Repository: Actions auf einem Commit, die Basisabbilder der Dockerfiles mit Tag und
 Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor (`.github/dependabot.yml`), der Wächter
 `tests/guards/base-images-pinned.sh` hält lose Tags draußen. Ein Build-Argument (`RUST_IMAGE`, `DEBIAN_IMAGE`, `NODE_IMAGE`,
-`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild.
+`COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild. Der Wächter
+`tests/guards/opam-switch-path.sh` meldet Pfade, die die OCaml-Version des Basisabbilds fest nennen; der Encoder nimmt
+seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
 
 ## Prüfen
 
