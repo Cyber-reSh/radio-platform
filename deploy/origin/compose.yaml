@@ -180,7 +180,8 @@ services:
     <<: *hardening
     # Das Programm im Abbild trägt eine Dateifähigkeit; ohne sie im erlaubten Satz ließe es sich nicht starten.
     cap_add: [NET_BIND_SERVICE]
-    networks: [db]
+    # Neben der Datenbank braucht die Migration den Weg nach außen: Sie lädt die GeoIP-Daten.
+    networks: [default, db]
     image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
     command: migrate
     environment: *control-env
