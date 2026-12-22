@@ -62,7 +62,9 @@ final class StandbyPlanTest extends ApiTestCase
 
         self::assertStringNotContainsString('%audio.copy', $stationScript);
         foreach ($plan['formats'] as $format) {
-            self::assertSame(1, preg_match('~^output\.file\(\n  (.+),\n~m', $format['script'], $match), $format['script']);
+            if (preg_match('~^output\.file\(\n  (.+),\n~m', $format['script'], $match) !== 1) {
+                self::fail('Das Skript für die Stille nennt keinen Encoder: '.$format['script']);
+            }
             self::assertStringContainsString("  ".$match[1].",\n", $stationScript, 'Die Stille nutzt denselben Encoder wie der Stream.');
         }
         self::assertStringContainsString('%mp3(bitrate=128, samplerate=44100, stereo=true)', implode("\n", array_column($plan['formats'], 'script')));

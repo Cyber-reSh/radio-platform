@@ -24,6 +24,8 @@ pub fn standby_mount(prefix: &str, mount: &str) -> String {
 
 /// Setzt hinter die Marke je Mount zwei Abschnitte: Der Mount bekommt den Ausweich samt Rückkehr der Hörer,
 /// der Ausweich-Mount bleibt auf den Statusseiten unsichtbar. Ohne Mounts kommt die Vorlage unverändert zurück.
+/// Der Ausweich-Mount trägt bewusst keine Hörergrenze: Mit `<max-listeners>0` weist Icecast 2.4.4 direkte Abrufe ab,
+/// trennt aber auch die Hörer, die es selbst dorthin umzieht (gemessen am 22.12.2026).
 pub fn render(base: &str, prefix: &str, mounts: &[&str]) -> Result<String, RenderError> {
     if base.matches(MOUNT_MARKER).count() != 1 {
         return Err(RenderError(format!(
