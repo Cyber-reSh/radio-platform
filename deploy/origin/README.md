@@ -184,7 +184,7 @@ So entsteht der Ausweich:
 | `ICECAST_MAX_SOURCES` | `.env` | 400 | Jeder Stream belegt zwei Quellen: den Sender und seinen Ausweich. 400 reichen für 200 Streams. |
 | `ICECAST_STANDBY_RESTART_DELAY` | `.env` | 5 | Pause in Sekunden, bevor ein beendeter Speiser neu startet. |
 | `AGENT_STANDBY_TIMEOUT`, `AGENT_STANDBY_RETRY` | `.env` | 120s, 60s | Zeitgrenze je Stille-Datei und Pause nach einem Fehlschlag. |
-| `STANDBY_…` | `.env` | siehe `.env.example` | Feinwerte des Speisers: Abgleich, Takt, Vorlauf, Fristen, Obergrenzen. |
+| `STANDBY_…` | `.env` | siehe `.env.example` | Feinwerte des Speisers: Abgleich, Abfrage der wartenden Hörer, Takt, Vorlauf, Fristen, Obergrenzen. |
 
 Was dabei gilt:
 
@@ -192,6 +192,9 @@ Was dabei gilt:
   fertig ist; das dauert etwa so lang wie die eingestellte Stille.
 - Bleibt der Sender länger weg als die Haltefrist, trennt der Speiser die wartenden Hörer. So zählt niemand dauerhaft
   als Hörer eines Senders, der gerade nichts sendet.
+- Der Speiser fragt Icecast alle `STANDBY_HOLD_CHECK_INTERVAL` (Vorgabe 10 Sekunden) nach wartenden Hörern. Die
+  Haltefrist beginnt deshalb höchstens um diesen Abstand verspätet. Wartet jemand, fragt er bei jedem Abgleich, und
+  die Frist endet auf den Abgleich genau.
 - Entfällt ein Stream oder wird die Überbrückung abgeschaltet, endet sein Ausweich. Hörer, die in diesem Moment dort
   warten, werden getrennt.
 - Die Hörer zählen in der Statistik durchgehend unter der Adresse ihres Streams.
@@ -295,6 +298,10 @@ Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antwortete
 - control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
   Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in
   den Einstellungen unter „Statistik“.
+- Icecast führt daneben ein eigenes Zugriffsprotokoll im Volume `icecast-logs`, das der Fehlersuche dient. Icecast
+  dreht die Datei ab `ICECAST_LOG_SIZE_KB` (Vorgabe 100 MB) und behält genau eine ältere Datei (`access.log.old`): Das
+  Protokoll belegt höchstens die doppelte Größe. Mit `ICECAST_LOG_ARCHIVE=1` bekommt jede gedrehte Datei einen
+  Zeitstempel und bleibt liegen, bis du sie entfernst.
 - Region und Netzbetreiber kommen aus DB-IP Lite im Volume `geoip`. `migrate` lädt die Datenbanken, der Worker prüft
   täglich auf neue. Von Hand: `docker compose exec control php bin/console app:geoip:update --force`. Fehlen sie,
   bleiben Region und Netzbetreiber leer, gezählt wird trotzdem.

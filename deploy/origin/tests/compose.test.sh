@@ -72,6 +72,19 @@ report $? "vorgaben der überbrückung: an, 400 quellen, 5 s pause, 120 s zeitgr
 out="$(q '.services.icecast.environment | [has("STANDBY_TICK"), (.STANDBY_TICK // "leer")] | join(",")')"
 case "$out" in false,leer|true,leer) true ;; *) false ;; esac
 report $? "feinwerte des speisers ohne angabe: die vorgabe des speisers gilt" "$out"
+# Protokoll, Fristen und Kontakt von Icecast (Issue 161) und der Takt der Hörer-Abfrage (Issue 160): Ohne Angabe gilt
+# die Vorgabe im Abbild, mit Angabe kommt der Wert aus der .env im Container an.
+out="$(q '.services.icecast.environment | [(.ICECAST_LOG_SIZE_KB // "leer"), (.ICECAST_LOG_ARCHIVE // "leer"), (.ICECAST_CLIENT_TIMEOUT // "leer"), (.ICECAST_SOURCE_TIMEOUT // "leer"), (.ICECAST_ADMIN_EMAIL // "leer"), (.STANDBY_HOLD_CHECK_INTERVAL // "leer")] | join(",")')"
+[ "$out" = "leer,leer,leer,leer,leer,leer" ]
+report $? "protokoll, fristen und kontakt von icecast ohne angabe: die vorgabe des abbilds gilt" "$out"
+{ cat "$WORK/.env"; printf '%s\n' ICECAST_LOG_SIZE_KB=2048 ICECAST_LOG_ARCHIVE=1 ICECAST_CLIENT_TIMEOUT=45 ICECAST_SOURCE_TIMEOUT=20 ICECAST_ADMIN_EMAIL=technik@example.org STANDBY_HOLD_CHECK_INTERVAL=30s; } > "$WORK/.env.icecast"
+if other="$(docker compose --env-file "$WORK/.env.icecast" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1)"; then
+  out="$(printf '%s' "$other" | jq -r '.services.icecast.environment | [.ICECAST_LOG_SIZE_KB, .ICECAST_LOG_ARCHIVE, .ICECAST_CLIENT_TIMEOUT, .ICECAST_SOURCE_TIMEOUT, .ICECAST_ADMIN_EMAIL, .STANDBY_HOLD_CHECK_INTERVAL] | join(",")')"
+  [ "$out" = "2048,1,45,20,technik@example.org,30s" ]
+  report $? "protokoll, fristen und kontakt von icecast und der takt der hörer-abfrage kommen aus der .env an" "$out"
+else
+  report 1 "protokoll, fristen und kontakt von icecast und der takt der hörer-abfrage kommen aus der .env an" "${other##*$'\n'}"
+fi
 # Andere Werte aus der .env erreichen beide Dienste.
 { cat "$WORK/.env"; printf '%s\n' ICECAST_STANDBY=0 ICECAST_MAX_SOURCES=900 ICECAST_STANDBY_RESTART_DELAY=30 STANDBY_TICK=80ms STANDBY_MAX_MOUNTS=40 AGENT_STANDBY_TIMEOUT=45s AGENT_STANDBY_RETRY=10m; } > "$WORK/.env.other"
 if other="$(docker compose --env-file "$WORK/.env.other" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1)"; then

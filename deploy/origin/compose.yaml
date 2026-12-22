@@ -249,12 +249,20 @@ services:
       # So viel Ton bekommt ein neuer Hörer sofort. Unter etwa 128 KB wartet der Browser Sekunden bis zum ersten Ton.
       ICECAST_BURST_SIZE: ${ICECAST_BURST_SIZE:-131072}
       ICECAST_QUEUE_SIZE: ${ICECAST_QUEUE_SIZE:-524288}
+      # Fristen, Kontakt und Zugriffsprotokoll haben ihre Vorgaben im Startbefehl des Abbilds und kommen nur dann aus
+      # der .env, wenn sie dort stehen.
+      ICECAST_CLIENT_TIMEOUT:
+      ICECAST_SOURCE_TIMEOUT:
+      ICECAST_ADMIN_EMAIL:
+      ICECAST_LOG_SIZE_KB:
+      ICECAST_LOG_ARCHIVE:
       # Überbrückung bei einem Neustart des Encoders: Der Speiser im Container hält je Stream einen Ausweich-Mount mit
       # Stille bereit. 0 schaltet ihn ab (Rückweg). Die Feinwerte haben ihre Vorgaben im Speiser und kommen nur dann
       # aus der .env, wenn sie dort stehen.
       ICECAST_STANDBY: ${ICECAST_STANDBY:-1}
       ICECAST_STANDBY_RESTART_DELAY: ${ICECAST_STANDBY_RESTART_DELAY:-5}
       STANDBY_SCAN_INTERVAL:
+      STANDBY_HOLD_CHECK_INTERVAL:
       STANDBY_TICK:
       STANDBY_LEAD:
       STANDBY_MAX_LAG:

@@ -19,8 +19,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends icecast2 gettext-base tini ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/log/icecast2 /etc/icecast2 \
- && chown -R icecast2:icecast /var/log/icecast2 /etc/icecast2 \
- && ln -sf /dev/stderr /var/log/icecast2/error.log.stderr
+ && chown -R icecast2:icecast /var/log/icecast2 /etc/icecast2
 COPY --from=feeder-build /src/target/release/standby-feeder /usr/local/bin/standby-feeder
 COPY icecast/icecast.xml.template /etc/icecast2/icecast.xml.template
 COPY icecast/entrypoint.sh /usr/local/bin/icecast-entrypoint

@@ -59,6 +59,16 @@ grep -q '<source-password>quelle&amp;&lt;1&gt;</source-password>' "$WORK/etc/ice
 report $? "passwörter stehen für xml maskiert in der konfiguration, kein platzhalter bleibt übrig" "$(grep -n 'password\|\${' "$WORK/etc/icecast.xml")"
 grep -q '<sources>400</sources>' "$WORK/etc/icecast.xml" && grep -q '<clients>5000</clients>' "$WORK/etc/icecast.xml"
 report $? "ohne angabe: 400 quellen (je stream sender und ausweich) und 5000 hörer" "$(grep -n '<sources>\|<clients>' "$WORK/etc/icecast.xml")"
+# Zugriffsprotokoll (Issue 161): Icecast dreht die Datei ab 100 MB und behält genau eine ältere; der Platz ist begrenzt.
+grep -q '<logsize>102400</logsize>' "$WORK/etc/icecast.xml" && grep -q '<logarchive>0</logarchive>' "$WORK/etc/icecast.xml"
+report $? "ohne angabe: das zugriffsprotokoll dreht ab 100 mb, genau eine ältere datei bleibt" "$(grep -n '<logsize>\|<logarchive>' "$WORK/etc/icecast.xml")"
+# Das Fehlerprotokoll geht direkt nach stderr (docker logs). Als Datei im Protokollordner würde Icecast es ab der
+# Drehgrenze umbenennen und danach in eine Datei im Volume schreiben; im Container-Protokoll stünde nichts mehr.
+grep -q '<errorlog>-</errorlog>' "$WORK/etc/icecast.xml" && ! grep -q 'error\.log' "$HERE/../Dockerfile" "$TEMPLATE"
+report $? "das fehlerprotokoll geht direkt nach stderr, keine datei im protokollordner" "$(grep -n 'errorlog\|error\.log' "$WORK/etc/icecast.xml" "$HERE/../Dockerfile")"
+grep -q '<client-timeout>30</client-timeout>' "$WORK/etc/icecast.xml" && grep -q '<source-timeout>10</source-timeout>' "$WORK/etc/icecast.xml" \
+  && grep -q '<admin>betrieb@localhost</admin>' "$WORK/etc/icecast.xml"
+report $? "ohne angabe: 30 s frist für hörer, 10 s für quellen, kontakt betrieb@localhost" "$(grep -n 'timeout>\|<admin>' "$WORK/etc/icecast.xml")"
 [ "$(stat -c %a "$WORK/etc/icecast.xml")" = 600 ] && [ "$(stat -c %a "$WORK/etc/icecast.base.xml")" = 600 ]
 report $? "beide dateien sind nur für den dienst lesbar" "$(stat -c '%a %n' "$WORK"/etc/*)"
 [ "$feeder_starts" -eq 1 ] && grep -qx "base=$WORK/etc/icecast.base.xml config=$WORK/etc/icecast.xml source=gesetzt admin=gesetzt" "$WORK/feeder.log"
@@ -84,7 +94,15 @@ start 3 FAKE_FEEDER_CODE=64 ICECAST_STANDBY_RESTART_DELAY=1
 [ "$rc" -eq 0 ] && [ "$feeder_starts" -eq 1 ] && printf '%s\n' "$out" | grep -q 'startet mit diesen Einstellungen nicht' && printf '%s\n' "$out" | grep -q 'Icecast läuft ohne Überbrückung weiter'
 report $? "code 64 (unbrauchbare einstellungen): kein neuer versuch, icecast läuft weiter" "rc=$rc starts=$feeder_starts $out"
 
-for case in 'ICECAST_STANDBY=2|ICECAST_STANDBY muss zwischen 0 und 1 liegen, ist aber 2.' \
+start 1 ICECAST_LOG_SIZE_KB=2048 ICECAST_LOG_ARCHIVE=1 ICECAST_CLIENT_TIMEOUT=45 ICECAST_SOURCE_TIMEOUT=20 ICECAST_ADMIN_EMAIL='technik@example.org'
+[ "$rc" -eq 0 ] && grep -q '<logsize>2048</logsize>' "$WORK/etc/icecast.xml" && grep -q '<logarchive>1</logarchive>' "$WORK/etc/icecast.xml" \
+  && grep -q '<client-timeout>45</client-timeout>' "$WORK/etc/icecast.xml" && grep -q '<source-timeout>20</source-timeout>' "$WORK/etc/icecast.xml" \
+  && grep -q '<admin>technik@example.org</admin>' "$WORK/etc/icecast.xml"
+report $? "andere werte für protokoll, fristen und kontakt gelten" "rc=$rc $out $(grep -n '<logsize>\|<logarchive>\|timeout>\|<admin>' "$WORK/etc/icecast.xml" 2>/dev/null)"
+
+for case in 'ICECAST_LOG_ARCHIVE=2|ICECAST_LOG_ARCHIVE muss zwischen 0 und 1 liegen, ist aber 2.' \
+            'ICECAST_LOG_SIZE_KB=100|ICECAST_LOG_SIZE_KB muss zwischen 1024 und 104857600 liegen, ist aber 100.' \
+            'ICECAST_STANDBY=2|ICECAST_STANDBY muss zwischen 0 und 1 liegen, ist aber 2.' \
             'ICECAST_STANDBY=an|ICECAST_STANDBY muss eine ganze Zahl sein, ist aber „an“.' \
             'ICECAST_STANDBY_RESTART_DELAY=0|ICECAST_STANDBY_RESTART_DELAY muss zwischen 1 und 300 liegen, ist aber 0.' \
             'ICECAST_STANDBY_RESTART_DELAY=301|ICECAST_STANDBY_RESTART_DELAY muss zwischen 1 und 300 liegen, ist aber 301.' \
