@@ -1,0 +1,23 @@
+# Hält die festgelegten Stände aktuell: Actions (Commit-SHA), Basisabbilder und die Pakete der drei Sprachen.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    labels: [patch]
+  - package-ecosystem: docker
+    directories: [/control/docker, /encoder, /encoder/tests, /icecast, /balancer]
+    schedule: { interval: weekly }
+    labels: [patch]
+  - package-ecosystem: cargo
+    directory: /services
+    schedule: { interval: weekly }
+    labels: [patch]
+  - package-ecosystem: npm
+    directory: /control/frontend
+    schedule: { interval: weekly }
+    labels: [patch]
+  - package-ecosystem: composer
+    directory: /control
+    schedule: { interval: weekly }
+    labels: [patch]
