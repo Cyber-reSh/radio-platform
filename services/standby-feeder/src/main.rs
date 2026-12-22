@@ -25,10 +25,11 @@ fn main() -> ExitCode {
         }
     };
     info!(
-        "standby-feeder läuft: Verzeichnis {}, Icecast {}, Abgleich alle {} s.",
+        "standby-feeder läuft: Verzeichnis {}, Icecast {}, Abgleich alle {} s, Abfrage der wartenden Hörer alle {} s.",
         config.manifest.display(),
         config.icecast_addr,
-        config.scan_interval.as_secs_f32()
+        config.scan_interval.as_secs_f32(),
+        config.hold_check.as_secs_f32()
     );
     let reloader = SignalReloader {
         pidfile: config.pidfile.clone(),

@@ -347,6 +347,20 @@ for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECO
   grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
   report $? "compose.yaml gibt $name an control weiter"
 done
+# Icecast (Issue 161): Jede Einstellung, die der Startbefehl des Abbilds liest, kommt über compose.yaml im Container an
+# und steht in .env.example. ICECAST_TEMPLATE ist der Pfad der Vorlage im Abbild; den Rechnernamen setzt ORIGIN_HOST.
+ICECAST_ENTRYPOINT="$(dirname "$SCRIPT")/../../icecast/entrypoint.sh"
+icecast_settings="$({ grep -oE '^number ICECAST_[A-Z_]+' "$ICECAST_ENTRYPOINT" | cut -d' ' -f2; grep -oE '\$\{ICECAST_[A-Z_]+:-' "$ICECAST_ENTRYPOINT" | tr -d '${:-'; } | sort -u | grep -vx ICECAST_TEMPLATE)"
+[ "$(printf '%s\n' "$icecast_settings" | grep -c .)" -ge 14 ]
+report $? "der startbefehl von icecast nennt seine einstellungen (mindestens 14 gefunden)" "$icecast_settings"
+for name in $icecast_settings STANDBY_SCAN_INTERVAL STANDBY_HOLD_CHECK_INTERVAL; do
+  grep -qE "^      $name:" "$(dirname "$SCRIPT")/compose.yaml"
+  report $? "compose.yaml gibt $name an icecast weiter"
+  env_name="$name"; [ "$name" = ICECAST_HOSTNAME ] && env_name=ORIGIN_HOST
+  grep -qE "^(# )?$env_name=" "$(dirname "$SCRIPT")/.env.example"
+  report $? ".env.example beschreibt $env_name"
+done
+
 # Kurzzeitspeicher des Verteilers für Titel und Pegel (Issue 137): compose.yaml reicht jede Einstellung weiter.
 for name in EDGE_CACHE_PATHS EDGE_CACHE_QUERY_PARAMS EDGE_CACHE_QUERY_VALUE_MAX EDGE_CACHE_MAX_ENTRIES EDGE_CACHE_MAX_TTL \
   EDGE_CACHE_MAX_STALE EDGE_CACHE_ERROR_TTL EDGE_CACHE_MAX_BODY_BYTES BALANCER_CONTROL_TIMEOUT; do

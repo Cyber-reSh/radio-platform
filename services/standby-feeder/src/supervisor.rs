@@ -43,6 +43,8 @@ pub struct Supervisor<R: Reloader> {
     /// Icecast hat schon einmal geantwortet; erst dann ist ein Signal zum Neuladen sicher.
     icecast_seen: bool,
     reload_pending: bool,
+    /// Frühester Zeitpunkt der nächsten Abfrage nach wartenden Hörern; `None` fragt beim nächsten Abgleich.
+    next_hold_check: Option<Instant>,
     warned: BTreeSet<String>,
     buffer: Vec<u8>,
 }
@@ -57,6 +59,7 @@ impl<R: Reloader> Supervisor<R> {
             feeds: BTreeMap::new(),
             icecast_seen: false,
             reload_pending: false,
+            next_hold_check: None,
             warned: BTreeSet::new(),
             buffer: Vec::new(),
         }
@@ -72,7 +75,13 @@ impl<R: Reloader> Supervisor<R> {
         let mut warnings = BTreeSet::new();
         self.read_plan(&mut warnings);
         self.sync_feeds(now, &mut warnings);
-        self.enforce_hold(now, &mut warnings);
+        let hold_check_due = match self.next_hold_check {
+            Some(at) => now >= at,
+            None => true,
+        };
+        if hold_check_due {
+            self.enforce_hold(now, &mut warnings);
+        }
         self.sync_config(&mut warnings);
         // Jede Meldung steht einmal im Protokoll, solange ihr Anlass besteht.
         for warning in warnings.difference(&self.warned) {
@@ -162,6 +171,9 @@ impl<R: Reloader> Supervisor<R> {
 
     /// Wartet ein Hörer länger als die Haltefrist auf dem Ausweich, endet dessen Quelle kurz: Icecast trennt die
     /// Hörer, und niemand hört dauerhaft Stille oder zählt als Hörer eines Senders, der nicht sendet.
+    /// Icecast schreibt jede Abfrage in sein Zugriffsprotokoll. Solange niemand wartet, liegt deshalb der eigene
+    /// Abstand `STANDBY_HOLD_CHECK_INTERVAL` zwischen zwei Abfragen. Wartet jemand, oder ist die Antwort
+    /// ausgeblieben, fragt der nächste Abgleich wieder: Die Frist endet so auf den Abgleich genau.
     fn enforce_hold(&mut self, now: Instant, warnings: &mut BTreeSet<String>) {
         if self.feeds.is_empty() && self.icecast_seen {
             return;
@@ -180,16 +192,19 @@ impl<R: Reloader> Supervisor<R> {
                 warnings.insert(format!(
                     "Die Hörer je Mount sind nicht lesbar ({e}). Bis dahin gilt die Haltefrist nicht."
                 ));
+                // Der Zeitpunkt der nächsten Abfrage bleibt stehen: Der nächste Abgleich fragt wieder.
                 return;
             }
         };
         self.icecast_seen = true;
+        let mut waiting = false;
         for (mount, feed) in &mut self.feeds {
             let parked = listeners.get(&feed.standby_mount).copied().unwrap_or(0);
             if parked == 0 {
                 feed.parked_since = None;
                 continue;
             }
+            waiting = true;
             let since = *feed.parked_since.get_or_insert(now);
             if now.duration_since(since) >= self.plan.max_hold {
                 info!(
@@ -201,6 +216,11 @@ impl<R: Reloader> Supervisor<R> {
                 feed.retry_at = now + self.config.retry;
             }
         }
+        self.next_hold_check = if waiting {
+            None
+        } else {
+            Some(now + self.config.hold_check)
+        };
     }
 
     fn sync_config(&mut self, warnings: &mut BTreeSet<String>) {
@@ -463,6 +483,8 @@ mod tests {
             ("STANDBY_CONFIG_BASE", path("icecast.base.xml")),
             ("STANDBY_CONFIG", path("icecast.xml")),
             ("STANDBY_ICECAST_ADDR", icecast.addr.to_string()),
+            // Die Tests gleichen in eigenen Abständen ab; der Takt der Hörer-Abfrage hat eigene Tests.
+            ("STANDBY_HOLD_CHECK_INTERVAL", "500ms".to_owned()),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
@@ -525,6 +547,11 @@ mod tests {
             for tick in 0..=(seconds * 20) {
                 self.supervisor.pump(self.at(from_millis + tick * 50));
             }
+        }
+
+        /// Zahl der Abfragen, die Icecast bisher bekommen hat.
+        fn queries(&self) -> usize {
+            self.icecast.state.lock().unwrap().admin_heads.len()
         }
 
         fn open_sources(&self) -> Vec<String> {
@@ -693,6 +720,93 @@ mod tests {
         assert_eq!(bench.open_sources(), ["/_standby/a/mp3"]);
         bench.supervisor.scan(bench.at(55_000));
         assert!(bench.icecast.wait(|state| !state.sources[0].open));
+    }
+
+    #[test]
+    fn the_listener_query_keeps_its_own_interval_while_nobody_waits() {
+        let mut bench = bench(&[("STANDBY_HOLD_CHECK_INTERVAL", "10s")]);
+        bench.manifest(180, &[("/a/mp3", MP3_KEY, "audio/mpeg")]);
+        for millis in [0, 2_000, 4_000, 6_000, 8_000] {
+            bench.supervisor.scan(bench.at(millis));
+        }
+        assert_eq!(bench.queries(), 1);
+        bench.supervisor.scan(bench.at(10_000));
+        assert_eq!(bench.queries(), 2);
+        bench.supervisor.scan(bench.at(19_000));
+        assert_eq!(bench.queries(), 2);
+        bench.supervisor.scan(bench.at(20_000));
+        assert_eq!(bench.queries(), 3);
+    }
+
+    #[test]
+    fn another_interval_for_the_listener_query_is_used() {
+        let mut bench = bench(&[("STANDBY_HOLD_CHECK_INTERVAL", "4s")]);
+        bench.manifest(180, &[("/a/mp3", MP3_KEY, "audio/mpeg")]);
+        for millis in [0, 2_000, 4_000, 6_000, 8_000] {
+            bench.supervisor.scan(bench.at(millis));
+        }
+        assert_eq!(bench.queries(), 3);
+    }
+
+    #[test]
+    fn waiting_listeners_are_watched_at_every_scan() {
+        let mut bench = bench(&[("STANDBY_HOLD_CHECK_INTERVAL", "10s")]);
+        bench.manifest(30, &[("/a/mp3", MP3_KEY, "audio/mpeg")]);
+        bench.supervisor.scan(bench.at(0));
+        bench.run(0, 1);
+        let parked = "<icestats><source mount=\"/_standby/a/mp3\"><listeners>2</listeners></source></icestats>";
+        let empty = "<icestats><source mount=\"/_standby/a/mp3\"><listeners>0</listeners></source></icestats>";
+        bench.icecast.state.lock().unwrap().listmounts = parked.into();
+        bench.supervisor.scan(bench.at(2_000));
+        assert_eq!(bench.queries(), 1);
+
+        // Die Abfrage nach 10 s sieht die Hörer; ab jetzt fragt jeder Abgleich, und die Frist endet auf den Abgleich genau.
+        bench.supervisor.scan(bench.at(10_000));
+        bench.supervisor.scan(bench.at(12_000));
+        bench.supervisor.scan(bench.at(14_000));
+        assert_eq!(bench.queries(), 4);
+        bench.supervisor.scan(bench.at(39_000));
+        bench.supervisor.pump(bench.at(39_000));
+        assert_eq!(bench.open_sources(), ["/_standby/a/mp3"]);
+        bench.supervisor.scan(bench.at(40_000));
+        assert!(bench.icecast.wait(|state| !state.sources[0].open));
+
+        // Wartet niemand mehr, gilt wieder der eigene Abstand.
+        bench.icecast.state.lock().unwrap().listmounts = empty.into();
+        let before = bench.queries();
+        bench.supervisor.scan(bench.at(42_000));
+        bench.supervisor.scan(bench.at(44_000));
+        bench.supervisor.scan(bench.at(50_000));
+        assert_eq!(bench.queries(), before + 1);
+        bench.supervisor.scan(bench.at(52_000));
+        assert_eq!(bench.queries(), before + 2);
+    }
+
+    #[test]
+    fn a_failed_listener_query_is_repeated_at_the_next_scan() {
+        let mut bench = bench(&[("STANDBY_HOLD_CHECK_INTERVAL", "10s")]);
+        bench.manifest(180, &[("/a/mp3", MP3_KEY, "audio/mpeg")]);
+        bench.icecast.state.lock().unwrap().admin_status =
+            "HTTP/1.0 401 Authentication Required".into();
+        bench.supervisor.scan(bench.at(0));
+        bench.supervisor.scan(bench.at(2_000));
+        assert_eq!(bench.queries(), 2);
+
+        bench.icecast.state.lock().unwrap().admin_status = String::new();
+        bench.supervisor.scan(bench.at(4_000));
+        assert_eq!(bench.queries(), 3);
+        bench.supervisor.scan(bench.at(6_000));
+        bench.supervisor.scan(bench.at(13_000));
+        assert_eq!(bench.queries(), 3);
+        bench.supervisor.scan(bench.at(14_000));
+        assert_eq!(bench.queries(), 4);
+
+        // Bleibt die Antwort später aus, fragt ebenfalls der nächste Abgleich wieder.
+        bench.icecast.state.lock().unwrap().admin_status =
+            "HTTP/1.0 401 Authentication Required".into();
+        bench.supervisor.scan(bench.at(24_000));
+        bench.supervisor.scan(bench.at(26_000));
+        assert_eq!(bench.queries(), 6);
     }
 
     #[test]

@@ -23,6 +23,8 @@ pub struct Config {
     pub pidfile: PathBuf,
     pub process_name: String,
     pub scan_interval: Duration,
+    /// Abstand der Abfrage nach wartenden Hörern, solange niemand auf einem Ausweich wartet.
+    pub hold_check: Duration,
     pub tick: Duration,
     pub lead: Duration,
     pub max_lag: Duration,
@@ -97,6 +99,7 @@ impl Config {
                 .into(),
             process_name: get("STANDBY_ICECAST_PROCESS").unwrap_or_else(|| "icecast2".into()),
             scan_interval: duration(&get, "STANDBY_SCAN_INTERVAL", "2s", 500, 60_000)?,
+            hold_check: duration(&get, "STANDBY_HOLD_CHECK_INTERVAL", "10s", 500, 600_000)?,
             tick: duration(&get, "STANDBY_TICK", "50ms", 10, 500)?,
             lead: duration(&get, "STANDBY_LEAD", "300ms", 0, 5_000)?,
             max_lag: duration(&get, "STANDBY_MAX_LAG", "2s", 100, 60_000)?,
@@ -204,6 +207,7 @@ mod tests {
         assert_eq!(c.pidfile, PathBuf::from("/tmp/icecast.pid"));
         assert_eq!(c.process_name, "icecast2");
         assert_eq!(c.scan_interval, Duration::from_secs(2));
+        assert_eq!(c.hold_check, Duration::from_secs(10));
         assert_eq!(c.tick, Duration::from_millis(50));
         assert_eq!(c.lead, Duration::from_millis(300));
         assert_eq!(c.max_lag, Duration::from_secs(2));
@@ -226,6 +230,7 @@ mod tests {
             ("STANDBY_ICECAST_PIDFILE", "/run/ice.pid"),
             ("STANDBY_ICECAST_PROCESS", "icecast"),
             ("STANDBY_SCAN_INTERVAL", "5s"),
+            ("STANDBY_HOLD_CHECK_INTERVAL", "45s"),
             ("STANDBY_TICK", "20ms"),
             ("STANDBY_LEAD", "0ms"),
             ("STANDBY_MAX_LAG", "500ms"),
@@ -244,6 +249,7 @@ mod tests {
         assert_eq!(c.pidfile, PathBuf::from("/run/ice.pid"));
         assert_eq!(c.process_name, "icecast");
         assert_eq!(c.scan_interval, Duration::from_secs(5));
+        assert_eq!(c.hold_check, Duration::from_secs(45));
         assert_eq!(c.tick, Duration::from_millis(20));
         assert_eq!(c.lead, Duration::ZERO);
         assert_eq!(c.max_lag, Duration::from_millis(500));
@@ -281,6 +287,16 @@ mod tests {
                 "STANDBY_SCAN_INTERVAL",
                 "2h",
                 "STANDBY_SCAN_INTERVAL muss eine Dauer",
+            ),
+            (
+                "STANDBY_HOLD_CHECK_INTERVAL",
+                "100ms",
+                "STANDBY_HOLD_CHECK_INTERVAL muss eine Dauer zwischen 500ms und 600000ms sein",
+            ),
+            (
+                "STANDBY_HOLD_CHECK_INTERVAL",
+                "11m",
+                "STANDBY_HOLD_CHECK_INTERVAL muss eine Dauer zwischen 500ms und 600000ms sein",
             ),
             (
                 "STANDBY_LEAD",

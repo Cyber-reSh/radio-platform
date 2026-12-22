@@ -21,7 +21,11 @@ number ICECAST_QUEUE_SIZE 524288 65536 16777216
 number ICECAST_BURST_SIZE 131072 0 1048576
 number ICECAST_CLIENT_TIMEOUT 30 5 600
 number ICECAST_SOURCE_TIMEOUT 10 2 600
-number ICECAST_LOG_SIZE_KB 1048576 1024 104857600
+# Zugriffsprotokoll: Ab dieser Größe in KB dreht Icecast die Datei. Mit ICECAST_LOG_ARCHIVE=0 bleibt genau eine ältere
+# Datei liegen (access.log.old), das Protokoll belegt also höchstens die doppelte Größe. Mit 1 bekommt jede gedrehte
+# Datei einen Zeitstempel und bleibt, bis sie jemand entfernt.
+number ICECAST_LOG_SIZE_KB 102400 1024 104857600
+number ICECAST_LOG_ARCHIVE 0 0 1
 # Überbrückung bei einem Neustart des Encoders: 1 startet den Speiser, 0 lässt ihn aus (Rückweg).
 number ICECAST_STANDBY 1 0 1
 # Pause in Sekunden, bevor ein beendeter Speiser neu startet.
@@ -46,7 +50,7 @@ export ICECAST_ADMIN_PASSWORD_XML="$(xml "$ICECAST_ADMIN_PASSWORD")"
 # Beide Dateien enthalten die Passwörter und sind nur für den Dienst lesbar.
 (
   umask 077
-  envsubst '${ICECAST_HOSTNAME_XML} ${ICECAST_LOCATION_XML} ${ICECAST_ADMIN_EMAIL_XML} ${ICECAST_SOURCE_PASSWORD_XML} ${ICECAST_ADMIN_PASSWORD_XML} ${ICECAST_MAX_CLIENTS} ${ICECAST_MAX_SOURCES} ${ICECAST_QUEUE_SIZE} ${ICECAST_BURST_SIZE} ${ICECAST_CLIENT_TIMEOUT} ${ICECAST_SOURCE_TIMEOUT} ${ICECAST_LOG_SIZE_KB}' \
+  envsubst '${ICECAST_HOSTNAME_XML} ${ICECAST_LOCATION_XML} ${ICECAST_ADMIN_EMAIL_XML} ${ICECAST_SOURCE_PASSWORD_XML} ${ICECAST_ADMIN_PASSWORD_XML} ${ICECAST_MAX_CLIENTS} ${ICECAST_MAX_SOURCES} ${ICECAST_QUEUE_SIZE} ${ICECAST_BURST_SIZE} ${ICECAST_CLIENT_TIMEOUT} ${ICECAST_SOURCE_TIMEOUT} ${ICECAST_LOG_SIZE_KB} ${ICECAST_LOG_ARCHIVE}' \
     < "$template" > "$STANDBY_CONFIG_BASE"
   cp "$STANDBY_CONFIG_BASE" "$STANDBY_CONFIG"
   chmod 600 "$STANDBY_CONFIG_BASE" "$STANDBY_CONFIG"
