@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["balancer", "control-client", "encoder-agent"]
+members = ["balancer", "control-client", "encoder-agent", "standby-feeder"]
 
 [workspace.package]
 edition = "2021"

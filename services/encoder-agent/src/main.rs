@@ -4,6 +4,7 @@ use control_client::{CachedFile, ControlClient};
 use encoder_agent::agent::Agent;
 use encoder_agent::config::{Config, DEFAULT_LISTEN};
 use encoder_agent::runner::LiquidsoapRunner;
+use encoder_agent::standby::{Keeper, LiquidsoapSilence};
 use encoder_agent::status::{router, SharedStatus, SoundControl};
 use encoder_agent::sync::{Outcome, Syncer};
 use std::io::{Read, Write};
@@ -76,6 +77,14 @@ async fn run(config: Config) -> ExitCode {
         config.restart_backoff_max,
     )));
     let status: SharedStatus = Arc::new(RwLock::new(Vec::new()));
+    let standby = Arc::new(Mutex::new(Keeper::new(
+        LiquidsoapSilence {
+            bin: config.liquidsoap_bin.clone(),
+            timeout: config.standby_timeout,
+        },
+        config.standby_dir.clone(),
+        config.standby_retry,
+    )));
 
     let listener = match tokio::net::TcpListener::bind(config.listen).await {
         Ok(listener) => listener,
@@ -117,6 +126,16 @@ async fn run(config: Config) -> ExitCode {
                 if let Some(scripts) = scripts {
                     let agent = agent.clone();
                     let _ = tokio::task::spawn_blocking(move || lock(&agent).reconcile(scripts, Instant::now())).await;
+                    if let Some(plan) = syncer.standby().cloned() {
+                        let standby = standby.clone();
+                        // Ohne zu warten: Liquidsoap schreibt die Stille in Echtzeit, die Aufsicht der Sender läuft
+                        // weiter. Ist ein Durchgang noch unterwegs, übernimmt der nächste Abgleich.
+                        tokio::task::spawn_blocking(move || {
+                            if let Ok(mut keeper) = standby.try_lock() {
+                                keeper.apply(&plan, Instant::now());
+                            }
+                        });
+                    }
                 }
             }
             _ = supervise_tick.tick() => {
