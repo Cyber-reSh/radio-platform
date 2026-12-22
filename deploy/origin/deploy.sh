@@ -72,9 +72,13 @@ number_setting() {
 
 # Worker-Betrieb von control und Prüfung der Datenbankverbindung; dieselben Grenzen prüft das Abbild beim Start.
 check_control_settings() {
+  local persistent
   number_setting CONTROL_WORKERS 4 0 64 "Worker, die Anfragen an control gleichzeitig beantworten; 0 startet den klassischen Betrieb"
   number_setting CONTROL_WORKER_MAX_REQUESTS 500 0 1000000 "Anfragen, nach denen ein Worker frisch startet; 0 lässt ihn durchlaufen"
   number_setting DATABASE_IDLE_CHECK_SECONDS 2 0 3600 "Sekunden Ruhe, nach denen control die Verbindung zur Datenbank vorab prüft; 0 schaltet die Prüfung ab"
+  persistent="$(setting SESSION_DB_PERSISTENT 1)"
+  [[ "$persistent" =~ ^[01]$ ]] \
+    || fail "SESSION_DB_PERSISTENT muss 1 (Verbindung der Sitzungen bleibt bestehen) oder 0 (neue Verbindung je Anfrage) sein, ist aber „$persistent“."
 }
 
 # Einstellungen der Statistik: Zugriffsprotokoll, Rotation und Lieferung an control.

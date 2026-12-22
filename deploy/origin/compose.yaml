@@ -13,6 +13,8 @@ x-control-env: &control-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-radio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt in .env}@postgres:5432/${POSTGRES_DB:-radio}?serverVersion=17&charset=utf8
   # Die Verbindung zur Datenbank bleibt zwischen den Anfragen offen; nach dieser Ruhezeit wird sie vorab geprüft.
   DATABASE_IDLE_CHECK_SECONDS: ${DATABASE_IDLE_CHECK_SECONDS:-2}
+  # Die Verbindung der Sitzungen bleibt je PHP-Thread bestehen (0 baut sie bei jeder Anfrage neu auf).
+  SESSION_DB_PERSISTENT: ${SESSION_DB_PERSISTENT:-1}
   # Worker-Betrieb von control: PHP hält die Anwendung zwischen den Anfragen geladen (0 Worker = klassischer Betrieb).
   CONTROL_WORKERS: ${CONTROL_WORKERS:-4}
   CONTROL_WORKER_MAX_REQUESTS: ${CONTROL_WORKER_MAX_REQUESTS:-500}
