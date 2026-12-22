@@ -140,6 +140,7 @@ services:
       ORIGIN_HOST: ${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}
       ORIGIN_BLOCKED_PATH_REGEX: ${ORIGIN_BLOCKED_PATH_REGEX:-(?i)\.xsl$$}
       TRAEFIK_HSTS_SECONDS: ${TRAEFIK_HSTS_SECONDS:-31536000}
+      TRAEFIK_CSP: "${TRAEFIK_CSP:-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; font-src 'self' data:; frame-src 'self' https:; worker-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'}"
       LEGACY_LISTENER_PORTS: ${LEGACY_LISTENER_PORTS:-}
       OUT_DOMAIN: ${OUT_DOMAIN:-out.${PLATFORM_DOMAIN}}
       INGEST_DOMAIN: ${INGEST_DOMAIN:-in.${PLATFORM_DOMAIN}}
