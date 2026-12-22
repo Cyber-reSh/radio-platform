@@ -12,20 +12,20 @@
     "size:player": "node scripts/size-player.mjs"
   },
   "dependencies": {
-    "@lucide/vue": "^1.92.0",
-    "vue": "^3.5.39",
+    "@lucide/vue": "^1.94.0",
+    "vue": "^3.5.48",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",
-    "@vitejs/plugin-vue": "^6.0.7",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.4.11",
     "@vue/tsconfig": "^0.9.1",
     "jsdom": "^30.0.1",
     "typescript": "~6.0.2",
     "vite": "^8.1.6",
     "vitest": "^4.1.11",
-    "vue-tsc": "^3.3.5"
+    "vue-tsc": "^3.4.3"
   },
   "overrides": {
     "glob": "^14.0.3",
