@@ -44,7 +44,9 @@ second="$(id linux/amd64 icecast services .dockerignore)"
 [[ "$second" =~ ^[0-9a-f]{20}$ ]] && [ "$second" != "$first" ]
 report $? "eine änderung in einem pfad ändert die kennung" "$first $second"
 
-git update-index --chmod=+x icecast/Dockerfile; commit "Dateirecht geändert"
+# Beides: Unter Linux zählt das Recht der Datei, unter Windows führt Git es nur im Index.
+chmod +x icecast/Dockerfile; git add icecast/Dockerfile; git update-index --chmod=+x icecast/Dockerfile
+git -c user.name=test -c user.email=test@example.invalid commit -q -m "Dateirecht geändert"
 third="$(id linux/amd64 icecast services .dockerignore)"
 [ "$third" != "$second" ]
 report $? "ein geändertes dateirecht ändert die kennung" "$second $third"
