@@ -156,6 +156,7 @@ final readonly class SourceDownCheck
 
         return array_map($format, $extra) + [
             'station' => $station->name(),
+            'pull' => $station->sourceMode() === Station::SOURCE_PULL,
             'fallback' => $station->fallbackOriginalName(),
             'repeat_minutes' => max(1, intdiv($this->settings->int('alerts.repeat_interval_seconds'), 60)),
         ];

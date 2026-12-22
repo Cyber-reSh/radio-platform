@@ -106,6 +106,29 @@ describe('LiveTab', () => {
     wrapper.unmount()
   })
 
+  it('benennt den Zustand einer abgeholten Quelle als Stream, den die Plattform abholt (#144)', async () => {
+    const pull = { ...station, source_mode: 'pull' } as unknown as StationDetail
+    respond(live({ source_connected: true }))
+    const connected = mount(LiveTab, { props: { station: pull, manage: true } })
+    await flushPromises()
+    expect(connected.get('[data-testid="live-source"]').text()).toBe('Stream der Quelle wird abgeholt')
+    expect(connected.get('[data-testid="live-source"]').classes()).toContain('rp-status--ok')
+    connected.unmount()
+
+    respond(live({ source_connected: false }))
+    const lost = mount(LiveTab, { props: { station: pull, manage: true } })
+    await flushPromises()
+    expect(lost.get('[data-testid="live-source"]').text()).toBe('Stream der Quelle nicht erreichbar')
+    expect(lost.get('[data-testid="live-source"]').classes()).toContain('rp-status--error')
+    lost.unmount()
+
+    respond(live({ source_connected: true }))
+    const push = mount(LiveTab, { props: { station: { ...station, source_mode: 'push' } as unknown as StationDetail, manage: true } })
+    await flushPromises()
+    expect(push.get('[data-testid="live-source"]').text()).toBe('Sendeprogramm verbunden')
+    push.unmount()
+  })
+
   it('nimmt die Schwelle für veraltete Daten aus der Einstellung', async () => {
     respond({ ...live({ updated_at: new Date(Date.now() - 60_000).toISOString() }), stale_after_seconds: 120 })
     const relaxed = mount(LiveTab, { props: { station, manage: true } })

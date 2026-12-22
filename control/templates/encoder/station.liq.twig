@@ -46,8 +46,21 @@ def send_event(kind, data) =
 end
 
 {% if mode == 'pull' %}
+# Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
+def source_connected(headers) =
+  log.important(label="quelle", "Die abgeholte Quelle ist verbunden.")
+  send_event("source_connected", headers)
+end
+
+def source_disconnected() =
+  log.important(label="quelle", "Die abgeholte Quelle ist getrennt.")
+  send_event("source_disconnected", [])
+end
+
 # Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
 live = input.http(id="quelle", {{ pull_url|liq }})
+live.on_connect(synchronous=false, source_connected)
+live.on_disconnect(synchronous=false, source_disconnected)
 {% else %}
 # Quelle: Das Sendeprogramm verbindet sich auf Port {{ harbor_port }}{% if icy %} (Shoutcast v1 auf Port {{ harbor_port + 1 }}){% endif %}, Mount /live.
 def source_auth(login) =

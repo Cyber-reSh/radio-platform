@@ -1,6 +1,6 @@
 Hallo,
 
-das ist ein Testalarm für {{ station }}. Diese Adresse bekommt eine Mail, wenn die Zuspielung vom Sendeprogramm länger getrennt bleibt, und eine Entwarnung, sobald sie zurück ist.
+das ist ein Testalarm für {{ station }}. Diese Adresse bekommt eine Mail, {% if pull %}wenn die Plattform den Stream der Quelle länger nicht erreicht, und eine Entwarnung, sobald er zurück ist{% else %}wenn die Zuspielung vom Sendeprogramm länger getrennt bleibt, und eine Entwarnung, sobald sie zurück ist{% endif %}.
 
 Du musst nichts tun.
 
