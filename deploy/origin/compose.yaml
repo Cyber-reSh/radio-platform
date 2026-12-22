@@ -11,6 +11,11 @@ x-control-env: &control-env
   TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}
   DEFAULT_URI: https://${APP_HOST:-app.${PLATFORM_DOMAIN}}
   DATABASE_URL: postgresql://${POSTGRES_USER:-radio}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt in .env}@postgres:5432/${POSTGRES_DB:-radio}?serverVersion=17&charset=utf8
+  # Die Verbindung zur Datenbank bleibt zwischen den Anfragen offen; nach dieser Ruhezeit wird sie vorab geprüft.
+  DATABASE_IDLE_CHECK_SECONDS: ${DATABASE_IDLE_CHECK_SECONDS:-2}
+  # Worker-Betrieb von control: PHP hält die Anwendung zwischen den Anfragen geladen (0 Worker = klassischer Betrieb).
+  CONTROL_WORKERS: ${CONTROL_WORKERS:-4}
+  CONTROL_WORKER_MAX_REQUESTS: ${CONTROL_WORKER_MAX_REQUESTS:-500}
   MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
   MAILER_DSN: ${MAILER_DSN:?MAILER_DSN fehlt in .env}
   MAILER_FROM: ${MAILER_FROM:?MAILER_FROM fehlt in .env}

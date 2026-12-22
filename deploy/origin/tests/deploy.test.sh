@@ -207,6 +207,30 @@ echo 'ENCODER_SOURCE=ssh://git.example/radio.git' >> "$WORK/.env"
 run render > /dev/null 2>&1
 report $? "eigene encoder-quelle per ssh wird angenommen"
 
+# Worker-Betrieb von control (Issue 136): Vorgabe und andere Werte gelten, Werte außerhalb der Grenzen werden erklärt.
+printf '%s\n' CONTROL_WORKERS=12 CONTROL_WORKER_MAX_REQUESTS=2000 DATABASE_IDLE_CHECK_SECONDS=30 >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "eigene werte für worker, neustart und verbindungsprüfung werden angenommen"
+printf '%s\n' CONTROL_WORKERS=0 CONTROL_WORKER_MAX_REQUESTS=0 DATABASE_IDLE_CHECK_SECONDS=0 >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "0 schaltet worker-betrieb, neustart und verbindungsprüfung ab"
+echo 'CONTROL_WORKERS=65' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "CONTROL_WORKERS muss eine ganze Zahl von 0 bis 64 sein"
+report $? "zu viele worker werden erklärt" "$out"
+echo 'CONTROL_WORKERS=4' >> "$WORK/.env"
+echo 'CONTROL_WORKER_MAX_REQUESTS=oft' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "CONTROL_WORKER_MAX_REQUESTS muss eine ganze Zahl von 0 bis 1000000 sein"
+report $? "neustart ohne zahl wird erklärt" "$out"
+echo 'CONTROL_WORKER_MAX_REQUESTS=500' >> "$WORK/.env"
+echo 'DATABASE_IDLE_CHECK_SECONDS=3601' >> "$WORK/.env"
+out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "DATABASE_IDLE_CHECK_SECONDS muss eine ganze Zahl von 0 bis 3600 sein"
+report $? "zu lange ruhezeit wird erklärt" "$out"
+echo 'DATABASE_IDLE_CHECK_SECONDS=2' >> "$WORK/.env"
+for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECONDS; do
+  grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
+  report $? "compose.yaml gibt $name an control weiter"
+done
+
 # Einstellungen der Statistik: andere Werte als die Vorgabe werden angenommen, Werte außerhalb der Grenzen erklärt.
 printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYTES=536870912 VECTOR_BATCH_MAX_EVENTS=200 >> "$WORK/.env"
 run render > /dev/null 2>&1

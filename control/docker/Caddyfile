@@ -1,6 +1,10 @@
 # Caddy in FrankenPHP: nur HTTP auf 8080. TLS und Wildcard-Zertifikat übernimmt Traefik davor.
 {
-	frankenphp
+	# Den Inhalt setzt docker/entrypoint.sh aus CONTROL_WORKERS: im Worker-Betrieb „worker <Datei> <Anzahl>“,
+	# im klassischen Betrieb nichts.
+	frankenphp {
+		{$FRANKENPHP_CONFIG}
+	}
 	auto_https off
 	admin off
 	servers {

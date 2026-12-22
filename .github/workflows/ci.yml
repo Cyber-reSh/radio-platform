@@ -99,6 +99,8 @@ jobs:
         run: php bin/console lint:container --env=prod
         env:
           APP_SECRET: ci-only-secret
+      - name: Startbefehl des Abbilds prüfen (Worker-Betrieb)
+        run: bash docker/tests/entrypoint.test.sh
       - name: Schema gegen Migrationen prüfen
         run: |
           php bin/console doctrine:database:create --if-not-exists

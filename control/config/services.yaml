@@ -26,6 +26,10 @@ services:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
 
+    App\Shared\Infrastructure\ConnectionGuard:
+        arguments:
+            $idleCheckSeconds: '%env(DATABASE_IDLE_CHECK_SECONDS)%'
+
     App\Shared\Infrastructure\Crypto:
         arguments:
             $base64Key: '%env(APP_ENCRYPTION_KEY)%'

@@ -8,6 +8,10 @@ x-control-env: &control-env
   APP_SECRET: e2e-only-secret
   DEFAULT_URI: http://control:8080
   DATABASE_URL: postgresql://radio:radio-e2e@postgres:5432/radio?serverVersion=17&charset=utf8
+  # Wie in der Vorgabe des Betriebs: control läuft im Worker-Betrieb.
+  CONTROL_WORKERS: ${CONTROL_WORKERS:-4}
+  CONTROL_WORKER_MAX_REQUESTS: ${CONTROL_WORKER_MAX_REQUESTS:-500}
+  DATABASE_IDLE_CHECK_SECONDS: ${DATABASE_IDLE_CHECK_SECONDS:-2}
   MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
   MAILER_DSN: null://null
   MAILER_FROM: Radio-Plattform <noreply@radio.test>
