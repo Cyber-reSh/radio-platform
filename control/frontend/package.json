@@ -12,7 +12,7 @@
     "size:player": "node scripts/size-player.mjs"
   },
   "dependencies": {
-    "@lucide/vue": "^1.92.0",
+    "@lucide/vue": "^1.94.0",
     "vue": "^3.5.39",
     "vue-router": "^4.6.4"
   },
