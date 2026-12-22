@@ -26,6 +26,8 @@ jobs:
         run: bash tests/write-version.sh
       - name: Vergabe der Version bei gleichzeitigen Merges prüfen
         run: bash tests/assign-version.sh
+      - name: Kennung für den Inhalt eines Abbilds prüfen
+        run: bash tests/content-id.sh
       - name: Auswertung von cargo audit prüfen
         run: bash tests/cargo-audit.test.sh
       - name: Wächter für feste Basisabbilder prüfen

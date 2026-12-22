@@ -235,7 +235,9 @@ services:
   icecast:
     <<: [*restart, *hardening]
     networks: [default, encoding]
-    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}
+    # RADIO_ICECAST_IMAGE setzt deploy.sh: das Abbild der Version mit seinem Digest. Bleibt der Digest von einer
+    # Version zur nächsten gleich, lässt Compose den Container stehen und die Hörer bleiben verbunden.
+    image: ${RADIO_ICECAST_IMAGE:-${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}}
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt in .env}
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt in .env}

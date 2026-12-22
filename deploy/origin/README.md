@@ -68,6 +68,29 @@ Beim ersten Start gibt es noch kein Admin-Konto. Jede Adresse der Oberfläche f�
 
 Mit dem Code legst du das erste Admin-Konto an. Danach ist die Einrichtung geschlossen und antwortet mit 404.
 
+### Icecast läuft über ein Ausrollen weiter
+
+Die Hörer hängen an Icecast. Solange sich an Icecast nichts ändert, läuft sein Container deshalb über ein Ausrollen
+weiter und die Hörer bleiben verbunden. Die Encoder starten mit der neuen Version neu; diese Sekunden füllt die
+Überbrückung (Abschnitt „Überbrückung bei einem Neustart des Encoders“).
+
+So greifen die Teile ineinander:
+
+1. Beim Bau einer Version bildet `.github/workflows/images.yml` eine Kennung aus allem, woraus das Icecast-Abbild
+   entsteht (`bin/content-id` über `icecast/`, `services/`, `.dockerignore` und den Workflow selbst). Gibt es für
+   diese Kennung schon ein Abbild, bekommt es die Tags der neuen Version. Sein Digest bleibt gleich.
+2. `deploy.sh` holt das Abbild über das Tag der Version und nennt es Compose mit seinem Digest. Ist der Digest
+   derselbe wie beim laufenden Container und sind dessen Einstellungen gleich, lässt Compose ihn stehen.
+3. Vor dem Start sagt `deploy.sh`, was passiert: „Das Abbild von Icecast ist in Version … unverändert: Icecast läuft
+   weiter …“ oder „… hat sich mit Version … geändert: Icecast startet neu …“.
+
+Icecast startet beim Ausrollen neu, wenn sich sein Abbild geändert hat (Icecast selbst, der Speiser der Überbrückung,
+das Basisabbild) oder eine seiner Einstellungen in `.env` oder `compose.yaml`. Beim ersten Ausrollen einer Version mit
+diesem Verfahren startet er einmal neu, weil der laufende Container noch mit dem Tag angelegt wurde. Ein Abbild, das
+unverändert weiterläuft, trägt im Label `org.opencontainers.image.version` die Version, mit der es gebaut wurde.
+
+Rückweg: `DEPLOY_KEEP_ICECAST=0` in `.env` startet Icecast wieder bei jedem Ausrollen mit dem Tag der Version neu.
+
 ## Rückweg
 
 | Lage | Befehl | Wirkung |
@@ -169,7 +192,8 @@ Was dabei gilt:
 - Entfällt ein Stream oder wird die Überbrückung abgeschaltet, endet sein Ausweich. Hörer, die in diesem Moment dort
   warten, werden getrennt.
 - Die Hörer zählen in der Statistik durchgehend unter der Adresse ihres Streams.
-- Ein Neustart des Icecast-Containers selbst, etwa beim Ausrollen, trennt die Hörer weiterhin.
+- Ein Neustart des Icecast-Containers selbst trennt die Hörer. Beim Ausrollen läuft er weiter, solange sein Abbild
+  und seine Einstellungen gleich bleiben (Abschnitt „Icecast läuft über ein Ausrollen weiter“).
 
 Nachsehen, ob die Überbrückung steht: `docker compose logs icecast` zeigt je Stream die Zeile „Ausweich für
 /sender/stream steht“ und nach jeder Änderung „Icecast hat die Konfiguration neu gelesen: N Mounts mit Ausweich.“;

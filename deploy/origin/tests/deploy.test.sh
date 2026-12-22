@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prüft deploy.sh mit einer Attrappe für docker: Reihenfolge Encoder bauen → Sicherung → Pull → Migration → Start →
 # Gesundheit, Abbruch ohne Änderung bei fehlgeschlagenem Bau oder fehlgeschlagener Sicherung, Rückweg bei ungesunder
-# Version, Altports, Quelle des Encoders, Bestätigung bei restore.
+# Version, Altports, Quelle des Encoders, Bestätigung bei restore, Icecast mit dem Digest seines Abbilds.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../deploy.sh"
@@ -13,15 +13,29 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/state"
 
 # Attrappe: schreibt jeden Aufruf in calls.log; Verhalten über MOCK_FAIL (Teilstring eines Aufrufs) und MOCK_UNHEALTHY.
+# calls.log.pins hält je Aufruf fest, welches Icecast-Abbild Compose genannt bekam („tag“: das Tag der Version).
+# MOCK_ICECAST_DIGEST: Digest, unter dem das Icecast-Abbild auf dem Server liegt; MOCK_RUNNING_ICECAST: Abbild des
+# laufenden Icecast-Containers; MOCK_WITH_ICECAST=1 nennt Icecast auch in der Liste aller Abbilder.
 cat > "$WORK/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 args="$*"
 version="${RADIO_VERSION:-}"
 echo "v=$version ${args#*-f * -f * }" >> "$MOCK_LOG"
+echo "${RADIO_ICECAST_IMAGE:-tag} v=$version ${args#*-f * -f * }" >> "$MOCK_LOG.pins"
 if [ -n "${MOCK_FAIL:-}" ] && [[ "$args" == *"$MOCK_FAIL"* ]]; then exit 1; fi
 case "$args" in
   *" pg_dump "*) printf 'PGDMP-attrappe' ;;
-  *" config --images"*) for r in ghcr.io/x/radio-platform-control radio-platform-encoder; do echo "$r:$version"; done; echo "traefik:v3.6" ;;
+  *" config --images icecast"*) echo "ghcr.io/x/radio-platform-icecast:$version" ;;
+  *" config --images"*) for r in ghcr.io/x/radio-platform-control radio-platform-encoder; do echo "$r:$version"; done; echo "traefik:v3.6"
+    [ -z "${MOCK_WITH_ICECAST:-}" ] || echo "${RADIO_ICECAST_IMAGE:-ghcr.io/x/radio-platform-icecast:$version}" ;;
+  "image inspect "*)
+    [[ "$args" == *" ghcr.io/x/radio-platform-icecast:"* ]] || exit 1
+    [ -n "${MOCK_ICECAST_DIGEST:-}" ] || exit 0
+    # Dasselbe Abbild liegt auch unter einem fremden Namen vor; gefragt ist der Digest des eigenen.
+    echo "ghcr.io/mirror/radio-platform-icecast@sha256:$(printf '0%.0s' $(seq 64))"
+    echo "ghcr.io/x/radio-platform-icecast@sha256:$MOCK_ICECAST_DIGEST" ;;
+  *" ps -q icecast"*) [ -z "${MOCK_RUNNING_ICECAST:-}" ] || echo c0ffee ;;
+  "inspect --format "*) echo "${MOCK_RUNNING_ICECAST:-}" ;;
   "image ls "*) for t in ${MOCK_IMAGE_TAGS:-}; do echo "$t"; done ;;
   *" pg_restore --list"*) cat > /dev/null ;;
   *" pg_restore "*) cat > /dev/null ;;
@@ -168,6 +182,62 @@ out="$(MOCK_IMAGE_TAGS="0.1.0 0.2.0 0.3.0" MOCK_FAIL="image rm" run deploy 0.3.0
 [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "ließ sich nicht entfernen"
 report $? "fehlgeschlagenes entfernen hält das ausrollen nicht an" "$out"
 rm -rf "$WORK/state" && mv "$WORK/state.saved" "$WORK/state"
+
+# Icecast läuft über ein Ausrollen weiter (Issue 158): Liegt das Abbild der Version mit Digest auf dem Server, nennt
+# deploy.sh es Compose mit diesem Digest. Bleibt er gleich, lässt Compose den Container stehen.
+cp -a "$WORK/state" "$WORK/state.saved"
+ICE=ghcr.io/x/radio-platform-icecast
+D1="$(printf 'a%.0s' $(seq 64))"; D2="$(printf 'b%.0s' $(seq 64))"
+fresh() { rm -rf "$WORK/state"; cp -a "$WORK/state.saved" "$WORK/state"; : > "$WORK/calls.log"; : > "$WORK/calls.log.pins"; }
+# Abbild, das Compose beim letzten Aufruf mit diesem Befehl genannt bekam.
+pinned() { grep -E "^[^ ]+ v=[0-9.]* $1" "$WORK/calls.log.pins" | tail -n 1 | cut -d' ' -f1; }
+fresh; out="$(MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D1" ]
+report $? "icecast startet mit dem digest seines abbilds" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
+[ "$(pinned 'pull')" = tag ] && [ "$(pinned 'build encoder')" = tag ]
+report $? "geholt wird das abbild über das tag der version" "$(grep -E ' pull| build' "$WORK/calls.log.pins")"
+printf '%s' "$out" | grep -q "Das Abbild von Icecast ist in Version 0.3.0 unverändert: Icecast läuft weiter und die Hörer bleiben verbunden"
+report $? "gleicher digest: meldung, dass icecast weiterläuft" "$out"
+[ "$(pinned 'ps --format')" = "$ICE@sha256:$D1" ]
+report $? "die gesundheitsprüfung sieht dieselbe angabe wie der start" "$(grep 'ps --format' "$WORK/calls.log.pins" | tail -2)"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ] \
+  && printf '%s' "$out" | grep -q "Das Abbild von Icecast hat sich mit Version 0.3.0 geändert: Icecast startet neu"
+report $? "anderer digest: neues abbild und meldung zum neustart" "$out"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE:0.2.0" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -q "hat sich mit Version 0.3.0 geändert"
+report $? "erster lauf mit digest: der container lief noch mit dem tag und startet einmal neu" "$out"
+# Ein selbst gebautes Abbild hat keinen Digest: Es gilt das Tag der Version, wie bisher.
+fresh; out="$(run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! printf '%s' "$out" | grep -q "Abbild von Icecast"
+report $? "ohne digest gilt das tag der version" "$out"
+# Rückweg: DEPLOY_KEEP_ICECAST=0 nennt immer das Tag und fragt den Digest gar nicht erst ab.
+fresh; out="$(DEPLOY_KEEP_ICECAST=0 MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q 'image inspect' "$WORK/calls.log" && ! printf '%s' "$out" | grep -q "Abbild von Icecast"
+report $? "DEPLOY_KEEP_ICECAST=0 startet icecast mit dem tag der version" "$out"
+out="$(DEPLOY_KEEP_ICECAST=ja run status 2>&1)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 .* sein, ist aber „ja“"
+report $? "DEPLOY_KEEP_ICECAST=ja wird mit meldung abgelehnt" "$out"
+# Auch der Rückweg nennt den Digest: Die vorige Version startet Icecast sonst wegen der anderen Angabe neu.
+fresh; out="$(MOCK_UNHEALTHY=0.3.0 MOCK_ICECAST_DIGEST=$D1 run deploy 0.3.0 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep 'up -d' "$WORK/calls.log.pins" | tail -n 1 | grep -q "^$ICE@sha256:$D1 v=0.2.0 "
+report $? "automatischer rückweg startet die vorige version mit digest" "$(grep 'up -d' "$WORK/calls.log.pins")"
+fresh; out="$(MOCK_ICECAST_DIGEST=$D1 run rollback 2>&1)"; rc=$?
+[ $rc -eq 0 ] && grep 'up -d' "$WORK/calls.log.pins" | tail -n 1 | grep -q "^$ICE@sha256:$D1 v=0.1.0 "
+report $? "rollback von hand startet mit digest" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
+fresh; dump="$(ls -1 "$WORK/state/backup/"radio-*.dump | head -n 1)"
+out="$(MOCK_ICECAST_DIGEST=$D1 run restore "$dump" --yes 2>&1)"; rc=$?
+[ $rc -eq 0 ] && grep 'up -d' "$WORK/calls.log.pins" | tail -n 1 | grep -q "^$ICE@sha256:$D1 v=0.2.0 "
+report $? "restore startet die dienste mit digest" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
+# Aufräumen: Die alten Tags von Icecast fallen weiter weg, obwohl Compose das Abbild mit Digest kennt.
+fresh
+MOCK_WITH_ICECAST=1 MOCK_ICECAST_DIGEST=$D1 MOCK_IMAGE_TAGS="0.1.0 0.2.0 0.2.1 0.3.0 latest" run deploy 0.3.0 >/dev/null 2>&1
+removed="$(grep -oE '^v= image rm [^ ]+' "$WORK/calls.log" | sed 's/^v= image rm //' | grep icecast | sort | tr '\n' ',')"
+[ "$removed" = "$ICE:0.1.0,$ICE:0.2.1," ]
+report $? "aufräumen entfernt alte tags von icecast" "$removed"
+rm -rf "$WORK/state" && mv "$WORK/state.saved" "$WORK/state"
+grep -qF 'image: ${RADIO_ICECAST_IMAGE:-${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-icecast:${RADIO_VERSION}}' "$(dirname "$0")/../compose.yaml"
+report $? "compose.yaml nimmt das icecast-abbild von deploy.sh, sonst das tag der version" "$(grep -n 'radio-platform-icecast' "$(dirname "$0")/../compose.yaml")"
 
 # Rollback von Hand: vorige Version starten, Stände tauschen.
 : > "$WORK/calls.log"

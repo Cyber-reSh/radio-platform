@@ -92,6 +92,7 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
 | Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
+| Kennung für den Inhalt eines Abbilds (gleicher Inhalt behält sein Abbild) | `bash tests/content-id.sh` | Wurzel |
 | Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
 
