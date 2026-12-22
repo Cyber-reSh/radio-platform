@@ -367,6 +367,30 @@ cpu_weight_line() { [ -z "${CPU_WEIGHTS[$1]:-}" ] || say "    cpu_shares: ${CPU_
 has_resources() { [ -n "${MEMORY_LIMITS[$1]:-}" ] || [ -n "${CPU_WEIGHTS[$1]:-}" ]; }
 resource_lines() { memory_limit_line "$1"; cpu_weight_line "$1"; }
 
+# Gewicht der Bauschritte des Encoders. Ohne Angabe laufen sie mit dem Standardgewicht 1024, also gleichauf mit control
+# und der Datenbank. Ein neues Basisabbild übersetzt Liquidsoap samt Abhängigkeiten neu und lastet einen kleinen Server
+# dabei lange aus; mit niedrigem Gewicht nimmt der Bau, was die Dienste übrig lassen. „off“ baut ohne Gewicht.
+BUILD_CPU_WEIGHT="$(setting DEPLOY_BUILD_CPU_WEIGHT 128)"
+[ "$BUILD_CPU_WEIGHT" = off ] \
+  || { [[ "$BUILD_CPU_WEIGHT" =~ ^[1-9][0-9]{0,6}$ ]] && [ "$BUILD_CPU_WEIGHT" -ge "$CPU_WEIGHT_MIN" ] && [ "$BUILD_CPU_WEIGHT" -le "$CPU_WEIGHT_MAX" ]; } \
+  || fail "DEPLOY_BUILD_CPU_WEIGHT muss eine ganze Zahl von $CPU_WEIGHT_MIN bis $CPU_WEIGHT_MAX sein (ein Dienst ohne Angabe hat 1024) oder off (ohne Gewicht bauen), ist aber „$BUILD_CPU_WEIGHT“."
+
+# Baut den Encoder einer Version. Compose kennt keine Grenzen für Bauschritte, deshalb läuft der Bau mit Gewicht direkt
+# über „docker build“. Quelle, Dockerfile und Name sind dieselben wie im Abschnitt „build“ von compose.yaml.
+build_encoder() {
+  local version="$1" help
+  if [ "$BUILD_CPU_WEIGHT" != off ]; then
+    help="$(docker build --help 2>/dev/null || true)"
+    if [[ "$help" == *"--resource "* ]]; then
+      docker build --resource "cpu-shares=$BUILD_CPU_WEIGHT" -f encoder/Dockerfile \
+        -t "$(setting ENCODER_IMAGE radio-platform-encoder):$version" "$ENCODER_SOURCE#v$version"
+      return
+    fi
+    say "Hinweis: Dieses Docker kennt „docker build --resource“ nicht. Der Encoder entsteht ohne CPU-Gewicht und teilt sich die Rechenzeit mit den Diensten. Aktualisiere Docker (Paket docker-buildx-plugin), oder setz DEPLOY_BUILD_CPU_WEIGHT=off, dann entfällt dieser Hinweis."
+  fi
+  compose "$version" build encoder
+}
+
 backup() {
   local version="$1" prune="${2:-prune}" stamp file
   stamp="$(date +%Y%m%d-%H%M%S)"
@@ -456,7 +480,7 @@ deploy() {
   # Der Encoder enthält FDK-AAC und wird nicht verteilt, deshalb entsteht er hier aus dem Quelltext der Version. Das
   # Bauen kommt vor allem anderen: Bis es fertig ist, sendet die laufende Version unverändert weiter.
   say "Baue den Encoder für Version $version aus $ENCODER_SOURCE (Tag v$version)."
-  compose "$version" build encoder \
+  build_encoder "$version" \
     || fail "Der Encoder für Version $version ließ sich nicht bauen. Prüfe, ob es das Tag v$version in $ENCODER_SOURCE gibt und ob der Server es erreicht. Es läuft weiter ${previous:-nichts}, nichts wurde geändert."
   LAST_BACKUP=""
   if [ -n "$previous" ]; then
