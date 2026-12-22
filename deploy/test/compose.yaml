@@ -102,6 +102,8 @@ services:
       ICECAST_SOURCE_PASSWORD: e2e-icecast-source
       ICECAST_ADMIN_PASSWORD: e2e-icecast-admin
       ICECAST_HOSTNAME: icecast
+    volumes:
+      - standby:/standby:ro
 
   encoder:
     <<: *hardening
@@ -118,6 +120,7 @@ services:
     volumes:
       - fallback:/fallback:ro
       - encoder-data:/data
+      - standby:/standby
     depends_on:
       - control
       - icecast
@@ -208,4 +211,5 @@ volumes:
   fallback:
   control-var:
   encoder-data:
+  standby:
   balancer-data:

@@ -149,10 +149,14 @@ impl<G: SilenceGenerator> Keeper<G> {
             let _ = fs::remove_file(&output);
             self.generator.generate(&script, &output)?;
             let bytes = fs::metadata(&output)
-                .map_err(|e| io::Error::other(format!("das Skript hat keine Datei geschrieben: {e}")))?
+                .map_err(|e| {
+                    io::Error::other(format!("das Skript hat keine Datei geschrieben: {e}"))
+                })?
                 .len();
             if bytes == 0 {
-                return Err(io::Error::other("das Skript hat eine leere Datei geschrieben"));
+                return Err(io::Error::other(
+                    "das Skript hat eine leere Datei geschrieben",
+                ));
             }
             // Der Speiser läuft unter einem anderen Nutzer und liest nur.
             set_mode(&output, 0o644)?;
@@ -280,9 +284,7 @@ impl SilenceGenerator for LiquidsoapSilence {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| {
-                io::Error::other(format!("{} startet nicht: {e}", self.bin.display()))
-            })?;
+            .map_err(|e| io::Error::other(format!("{} startet nicht: {e}", self.bin.display())))?;
         if let Some(out) = child.stdout.take() {
             forward(out);
         }
@@ -410,7 +412,11 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut keeper = keeper(&dir);
         let now = Instant::now();
-        let plan = plan(&[("/wismar/mp3", MP3), ("/luebeck/aac", AAC), ("/luebeck/mp3", MP3)]);
+        let plan = plan(&[
+            ("/wismar/mp3", MP3),
+            ("/luebeck/aac", AAC),
+            ("/luebeck/mp3", MP3),
+        ]);
         keeper.apply(&plan, now);
 
         assert_eq!(
@@ -419,7 +425,11 @@ mod tests {
         );
         assert_eq!(
             names(&dir),
-            [format!("{MP3}.bin"), format!("{AAC}.bin"), "manifest.json".to_owned()]
+            [
+                format!("{MP3}.bin"),
+                format!("{AAC}.bin"),
+                "manifest.json".to_owned()
+            ]
         );
         assert_eq!(
             fs::read_to_string(dir.path().join(format!("standby/{AAC}.bin"))).unwrap(),
@@ -466,7 +476,10 @@ mod tests {
 
         assert!(manifest(&dir).contains("/a/mp3"));
         assert!(!manifest(&dir).contains("/a/aac"));
-        assert_eq!(names(&dir), [format!("{MP3}.bin"), "manifest.json".to_owned()]);
+        assert_eq!(
+            names(&dir),
+            [format!("{MP3}.bin"), "manifest.json".to_owned()]
+        );
 
         // Vor Ablauf der Pause kein neuer Versuch, danach schon.
         keeper.apply(&plan, now + Duration::from_secs(59));
@@ -502,8 +515,15 @@ mod tests {
         let mut keeper = keeper(&dir);
         *keeper.generator().empty.lock().unwrap() = Some("skript mp3".into());
         keeper.apply(&plan(&[("/a/mp3", MP3)]), Instant::now());
-        assert_eq!(names(&dir), [format!("{AAC}.bin"), "manifest.json".to_owned()]);
-        assert!(manifest(&dir).ends_with(r#""mounts":[]}"#), "{}", manifest(&dir));
+        assert_eq!(
+            names(&dir),
+            [format!("{AAC}.bin"), "manifest.json".to_owned()]
+        );
+        assert!(
+            manifest(&dir).ends_with(r#""mounts":[]}"#),
+            "{}",
+            manifest(&dir)
+        );
     }
 
     #[test]
@@ -556,19 +576,30 @@ mod tests {
 
     #[test]
     fn keys_that_are_no_hash_never_become_paths() {
-        let dir = TempDir::new().unwrap();
-        let mut keeper = keeper(&dir);
-        let mut plan = plan(&[("/a/x", "../../ausbruch")]);
-        plan.formats = vec![Format {
-            key: "../../ausbruch".into(),
-            script: "skript".into(),
-            content_type: "audio/mpeg".into(),
-        }];
-        keeper.apply(&plan, Instant::now());
-        assert!(keeper.generator().calls.lock().unwrap().is_empty());
-        assert_eq!(names(&dir), ["manifest.json"]);
-        assert!(!dir.path().join("ausbruch.bin").exists());
-        assert!(manifest(&dir).ends_with(r#""mounts":[]}"#));
+        // Der Schlüssel wird zum Dateinamen: Nur 64 Hex-Zeichen in Kleinbuchstaben sind einer.
+        let upper = "A".repeat(64);
+        let no_hex = "g".repeat(64);
+        for key in [
+            "../../ausbruch",
+            "kurz",
+            "",
+            upper.as_str(),
+            no_hex.as_str(),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let mut keeper = keeper(&dir);
+            let mut plan = plan(&[("/a/x", key)]);
+            plan.formats = vec![Format {
+                key: key.into(),
+                script: "skript".into(),
+                content_type: "audio/mpeg".into(),
+            }];
+            keeper.apply(&plan, Instant::now());
+            assert!(keeper.generator().calls.lock().unwrap().is_empty(), "{key}");
+            assert_eq!(names(&dir), ["manifest.json"], "{key}");
+            assert!(!dir.path().join("ausbruch.bin").exists());
+            assert!(manifest(&dir).ends_with(r#""mounts":[]}"#), "{key}");
+        }
     }
 
     #[test]
@@ -599,7 +630,12 @@ mod tests {
         #[test]
         fn the_script_and_the_target_reach_liquidsoap() {
             let dir = TempDir::new().unwrap();
-            run(&dir, r#"printf inhalt > "$STANDBY_OUTPUT""#, Duration::from_secs(10)).unwrap();
+            run(
+                &dir,
+                r#"printf inhalt > "$STANDBY_OUTPUT""#,
+                Duration::from_secs(10),
+            )
+            .unwrap();
             assert_eq!(
                 fs::read_to_string(dir.path().join("out.bin")).unwrap(),
                 "inhalt"

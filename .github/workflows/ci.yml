@@ -30,6 +30,8 @@ jobs:
         run: bash tests/cargo-audit.test.sh
       - name: Wächter für feste Basisabbilder prüfen
         run: bash tests/base-images-pinned.test.sh
+      - name: Startbefehl des Icecast-Abbilds prüfen (Speiser der Überbrückung)
+        run: bash icecast/tests/entrypoint.test.sh
 
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
