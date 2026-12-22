@@ -66,7 +66,7 @@ for a in "${args[@]}"; do
 done
 docker run -d --name "$RUN-traefik" --network "$RUN" --network-alias traefik -v "$RUN-logs:/logs" \
   -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
-  -e TRAEFIK_HSTS_SECONDS=100 -e "LEGACY_LISTENER_PORTS=8040, 8000" -e 'ORIGIN_BLOCKED_PATH_REGEX=(?i)(\.xsl|/geheim)$' \
+  -e TRAEFIK_HSTS_SECONDS=100 -e "TRAEFIK_CSP=default-src 'self'; script-src 'self'; frame-ancestors 'none'" -e "LEGACY_LISTENER_PORTS=8040, 8000" -e 'ORIGIN_BLOCKED_PATH_REGEX=(?i)(\.xsl|/geheim)$' \
   -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_LEGACY_PORT=8010 -e INGEST_GATEWAY_PORT=9000 \
   --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
 $(cat "$ORIGIN/traefik/dynamic.yml")
@@ -108,7 +108,7 @@ report $? "compose.yaml sperrt in der vorgabe die xsl-seiten von icecast"
 behind_proxy() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - -U 'Browser/1.0' \
   --header 'Host: app.radio.test' --header 'X-Forwarded-Proto: https' "http://$RUN-traefik$1" 2>&1; }
 out="$(behind_proxy /api/me)"
-for header in 'Strict-Transport-Security: max-age=100' 'X-Frame-Options: DENY' 'X-Content-Type-Options: nosniff' 'Referrer-Policy: same-origin'; do
+for header in 'Strict-Transport-Security: max-age=100' 'X-Frame-Options: DENY' 'X-Content-Type-Options: nosniff' 'Referrer-Policy: same-origin' "Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'"; do
   printf '%s' "$out" | grep -qi "$header"
   report $? "oberfläche hinter dem proxy sendet $header" "$out"
 done
@@ -201,6 +201,13 @@ report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX reicht streams weiter durch" "$
 out="$(bare /admin/stats)"
 ! printf '%s' "$out" | grep -q 'port='
 report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX sperrt /admin weiter" "$out"
+# Ohne TRAEFIK_CSP (etwa der laufende Container beim Aktualisieren) antwortet die Oberfläche weiter, nur ohne die Kopfzeile.
+out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: app.radio.test' "https://$RUN-traefik-bare/api/me" 2>&1)"
+printf '%s' "$out" | grep -q 'port=8080 path=/api/me' && ! printf '%s' "$out" | grep -qi 'Content-Security-Policy'
+report $? "oberfläche ohne TRAEFIK_CSP antwortet ohne die kopfzeile" "$out"
+grep -qF "TRAEFIK_CSP: \"\${TRAEFIK_CSP:-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';" "$ORIGIN/compose.yaml" \
+  && grep -qF "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'}\"" "$ORIGIN/compose.yaml"
+report $? "compose.yaml bringt eine strenge richtlinie als vorgabe mit"
 
 # USR1: Traefik ist PID 1 und schreibt danach in eine neue Datei.
 docker exec "$RUN-traefik" sh -c 'mv /logs/access.log /logs/access.log.old && kill -USR1 1'

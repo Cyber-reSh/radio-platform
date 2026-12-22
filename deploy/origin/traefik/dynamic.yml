@@ -127,6 +127,10 @@ http:
         contentTypeNosniff: true
         referrerPolicy: same-origin
         frameDeny: true
+        # Richtlinie für die Oberfläche (TRAEFIK_CSP): Skripte nur von der eigenen Adresse. „off“ lässt die Kopfzeile weg.
+{{- $csp := env "TRAEFIK_CSP" }}{{ if and $csp (ne $csp "off") }}
+        contentSecurityPolicy: "{{ $csp }}"
+{{- end }}
 
   services:
     control:
