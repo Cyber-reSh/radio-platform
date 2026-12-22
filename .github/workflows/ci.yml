@@ -270,7 +270,14 @@ jobs:
           tags: radio-platform-encoder-tools:test
           load: true
           cache-from: type=gha,scope=encoder-tools
+      # Der Gesamtlauf prüft die Oberfläche in einem Browser (tests/e2e/csp-check.mjs, braucht Node 22 oder neuer und Chrome).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Hilfen des Browser-Prüfers testen
+        run: node --test tests/e2e/csp-check.test.mjs
       - name: Gesamtlauf
         run: bash tests/e2e/streams.sh
         env:
+          CSP_CHECK: required
           BUILD: '0'
