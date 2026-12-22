@@ -32,6 +32,8 @@ jobs:
         run: bash tests/cargo-audit.test.sh
       - name: Wächter für feste Basisabbilder prüfen
         run: bash tests/base-images-pinned.test.sh
+      - name: Wächter für fest eingetragene opam-Pfade prüfen
+        run: bash tests/opam-switch-path.test.sh
       - name: Startbefehl des Icecast-Abbilds prüfen (Speiser der Überbrückung)
         run: bash icecast/tests/entrypoint.test.sh
 
@@ -68,6 +70,8 @@ jobs:
         run: bash tests/guards/scripts-executable.sh
       - name: Basisabbilder stehen mit Tag und Digest fest
         run: bash tests/guards/base-images-pinned.sh
+      - name: Kein Dockerfile nennt einen opam-Switch als festen Pfad
+        run: bash tests/guards/opam-switch-path.sh
 
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
