@@ -19,17 +19,19 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Versionsrechnung prüfen
         run: bash tests/next-version.sh
       - name: Eintragen der Version prüfen
         run: bash tests/write-version.sh
+      - name: Auswertung von cargo audit prüfen
+        run: bash tests/cargo-audit.test.sh
 
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: deploy.sh mit Attrappe prüfen
         run: bash deploy/origin/tests/deploy.test.sh
       - name: Traefik mit Altports und Zugriffsprotokoll prüfen
@@ -77,10 +79,10 @@ jobs:
       run:
         working-directory: control
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: ffmpeg für die Ersatzdateien installieren
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
           extensions: pdo_pgsql, intl, mbstring, ctype, iconv
@@ -114,14 +116,16 @@ jobs:
       run:
         working-directory: control/frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: control/frontend/package-lock.json
       - name: Abhängigkeiten installieren
         run: npm ci
+      - name: Sicherheitshinweise der ausgelieferten Pakete
+        run: node scripts/check-audit.mjs
       - name: Typen prüfen
         run: npm run typecheck
       - name: Tests
@@ -138,11 +142,12 @@ jobs:
       run:
         working-directory: services
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: services
       - name: Formatierung
@@ -151,16 +156,20 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Sicherheitshinweise der Rust-Pakete
+        run: |
+          cargo install cargo-audit --locked
+          bash "$GITHUB_WORKSPACE/tests/guards/cargo-audit.sh"
 
   encoder:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       # Das Abbild mit FDK-AAC bleibt in dieser CI; es wird hier weder veröffentlicht noch hochgeladen.
       - name: Encoder-Abbild bauen (Liquidsoap mit FDK-AAC)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: encoder/Dockerfile
@@ -170,7 +179,7 @@ jobs:
           cache-from: type=gha,scope=encoder-liquidsoap
           cache-to: type=gha,scope=encoder-liquidsoap,mode=max
       - name: Icecast-Abbild bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: icecast/Dockerfile
@@ -179,7 +188,7 @@ jobs:
           cache-from: type=gha,scope=icecast
           cache-to: type=gha,scope=icecast,mode=max
       - name: Hilfsabbild für die Prüfung bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: encoder/tests/tools.Dockerfile
@@ -195,7 +204,7 @@ jobs:
       # Scheitert eine Prüfung, liegen die vollständigen Protokolle der Encoder als Anhang am Lauf.
       - name: Protokolle der Encoder sichern
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: encoder-logs
           path: ${{ runner.temp }}/encoder-logs
@@ -208,10 +217,10 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: control-Abbild bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: control/docker/Dockerfile
@@ -220,7 +229,7 @@ jobs:
           cache-from: type=gha,scope=control
           cache-to: type=gha,scope=control,mode=max
       - name: Encoder-Abbild mit Agent bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: encoder/Dockerfile
@@ -231,7 +240,7 @@ jobs:
             type=gha,scope=encoder-runtime
           cache-to: type=gha,scope=encoder-runtime,mode=max
       - name: Icecast-Abbild bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: icecast/Dockerfile
@@ -239,7 +248,7 @@ jobs:
           load: true
           cache-from: type=gha,scope=icecast
       - name: balancer-Abbild bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: balancer/Dockerfile
@@ -248,7 +257,7 @@ jobs:
           cache-from: type=gha,scope=balancer
           cache-to: type=gha,scope=balancer,mode=max
       - name: Hilfsabbild bauen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: encoder/tests/tools.Dockerfile
