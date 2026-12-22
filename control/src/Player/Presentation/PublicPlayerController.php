@@ -134,8 +134,9 @@ final readonly class PublicPlayerController
         // Viele Hörer fragen gleichzeitig: dieselbe Antwort je Sender und Zuschnitt kurz zwischenspeichern.
         $ttl = $this->settings->int('player.json_cache_seconds');
         $item = $this->cache->getItem(\sprintf('player_now_%s_%d_%d', $station->slug(), $length, (int) $listeners));
+        $staleMs = $this->settings->int('player.json_stale_seconds') * 1000;
         if ($ttl > 0 && $item->isHit() && \is_array($data = $item->get())) {
-            return $this->json($data);
+            return self::edgeCached($this->json($data), $ttl * 1000, $staleMs);
         }
         $data = $this->nowPlaying->for($station, $length, $listeners);
         $base = $this->hosts->baseUrl($station, \is_string($options['host'] ?? null) ? $options['host'] : null);
@@ -145,7 +146,7 @@ final readonly class PublicPlayerController
             $this->cache->save($item->set($data)->expiresAfter($ttl));
         }
 
-        return $this->json($data);
+        return self::edgeCached($this->json($data), $ttl * 1000, $staleMs);
     }
 
     #[Route('/now-playing/levels.json', name: 'player_levels', methods: ['GET'])]
@@ -154,7 +155,8 @@ final readonly class PublicPlayerController
         $response = self::cors(new JsonResponse($this->nowPlaying->levels($this->station($request))));
         $response->headers->set('Cache-Control', 'no-store');
 
-        return $response;
+        // Eingefrorene Pegel wären falsch: Bei einem Ausfall gilt für sie kein letzter Stand.
+        return self::edgeCached($response, $this->settings->int('player.levels_cache_ms'));
     }
 
     private function station(Request $request): Station
@@ -180,6 +182,20 @@ final readonly class PublicPlayerController
         $response->setEncodingOptions(\JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
 
         return self::cors($response);
+    }
+
+    /**
+     * Nennt dem Verteiler, wie lange er diese Antwort für alle Hörer bereithält und wie lange sie bei einem Ausfall
+     * von control weiter gilt (Kopfzeile X-Edge-Cache). Der Verteiler fragt dann je Sender einmal je Frist, gleich
+     * wie viele Player laufen. Ohne Frist fragt er jedes Mal.
+     */
+    private static function edgeCached(JsonResponse $response, int $ttlMs, ?int $staleMs = null): JsonResponse
+    {
+        if ($ttlMs > 0) {
+            $response->headers->set('X-Edge-Cache', 'ttl-ms='.$ttlMs.($staleMs !== null ? ', stale-ms='.$staleMs : ''));
+        }
+
+        return $response;
     }
 
     private function scriptResponse(string $cacheControl): Response

@@ -223,6 +223,8 @@ final class Definitions
                 'Enthält der laufende Titel einen dieser Texte (Groß- und Kleinschreibung egal), zeigt der Player nur den Sender, etwa bei „Jingle“ oder „Werbung“.', 0, 50, 'Einträge'),
             new SettingDefinition('player.json_cache_seconds', 'Zwischenspeicher der Player-Daten', SettingDefinition::TYPE_INT, 5,
                 'So lange gelten Titel und Einstellungen eines Players für alle, die gleichzeitig fragen. 0 schaltet den Zwischenspeicher ab.', 0, 300, 'Sekunden'),
+            new SettingDefinition('player.json_stale_seconds', 'Letzter Titel bei einem Ausfall', SettingDefinition::TYPE_INT, 60,
+                'So lange zeigt der Player den letzten Titel weiter, wenn die Plattform gerade nicht antwortet, etwa während eines Updates. 0 schaltet das ab.', 0, 3600, 'Sekunden'),
             new SettingDefinition('player.script_cache_seconds', 'Zwischenspeicher der Player-Datei', SettingDefinition::TYPE_INT, 300,
                 'So lange halten Browser die immer aktuelle Player-Datei (/player.js), bevor sie nach einer neuen Version fragen.', 0, 86400, 'Sekunden'),
             new SettingDefinition('player.poll_seconds', 'Abstand der Titelabfrage', SettingDefinition::TYPE_INT, 10,

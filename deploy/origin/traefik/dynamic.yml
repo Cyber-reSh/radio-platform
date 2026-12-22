@@ -60,10 +60,10 @@ http:
       entryPoints: [web]
       service: balancer
 
-    # Player zum Einbetten auf der Hörer-Adresse: Player-Datei, Einstellungen, Popup, Titel und Pegel kommen von control,
+    # Player zum Einbetten auf der Hörer-Adresse: Player-Datei, Einstellungen und Popup kommen von control,
     # alles andere (Streams, Playlists, Status) weiter vom Verteiler.
     out-player:
-      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`) || PathPrefix(`/now-playing`))
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`))
       priority: 100
       entryPoints: [websecure]
       service: control
@@ -77,10 +77,34 @@ http:
           - main: '{{ env "OUT_DOMAIN" }}'
             sans: ['*.{{ env "OUT_DOMAIN" }}']
     out-player-http:
-      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`) || PathPrefix(`/now-playing`))
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`))
       priority: 100
       entryPoints: [web]
       service: control
+      observability:
+        accessLogs: false
+
+    # Titel und Pegel des Players: Jeder laufende Player fragt sie in kurzen Abständen ab. Der Verteiler beantwortet
+    # sie aus seinem Kurzzeitspeicher und fragt control je Sender höchstens einmal je Frist (EDGE_CACHE_*).
+    out-feed:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && PathPrefix(`/now-playing`)
+      priority: 110
+      entryPoints: [websecure]
+      service: balancer
+      middlewares: [hsts]
+      # Abrufe des Players sind kein Hören und gehören nicht ins Zugriffsprotokoll der Statistik.
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "OUT_DOMAIN" }}'
+            sans: ['*.{{ env "OUT_DOMAIN" }}']
+    out-feed-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "OUT_DOMAIN" | replace "." "\\." }}$`) && PathPrefix(`/now-playing`)
+      priority: 110
+      entryPoints: [web]
+      service: balancer
       observability:
         accessLogs: false
 

@@ -24,11 +24,17 @@ pub struct Config {
     pub cors_expose: String,
     /// Netze, deren `X-Forwarded-For` der Verteiler beim Durchleiten als Hörer-Adresse übernimmt (BALANCER_TRUSTED_PROXIES).
     pub trusted_proxies: Vec<crate::proxy_protocol::Cidr>,
+    /// Kurzzeitspeicher für Titel und Pegel aus control (EDGE_CACHE_*).
+    pub edge: crate::edge::EdgeSettings,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 /// Vorgabe für vertraute Proxys: die privaten Netze, in denen Traefik und der Verteiler miteinander sprechen.
 pub const DEFAULT_TRUSTED_PROXIES: &str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
+/// Vorgabe für die Pfade im Kurzzeitspeicher: Titel und Pegel des Players.
+pub const DEFAULT_EDGE_CACHE_PATHS: &str = "/now-playing.json,/now-playing/levels.json";
+/// Vorgabe für die Parameter, die zu control mitgehen: die Kennung des Players.
+pub const DEFAULT_EDGE_CACHE_QUERY_PARAMS: &str = "player";
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
@@ -112,7 +118,42 @@ impl Config {
         )
         .map_err(|problem| format!("BALANCER_TRUSTED_PROXIES: {problem}"))?;
 
+        let edge = crate::edge::EdgeSettings {
+            paths: names(
+                &get,
+                "EDGE_CACHE_PATHS",
+                DEFAULT_EDGE_CACHE_PATHS,
+                |entry| {
+                    entry.starts_with('/')
+                        && entry.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_')
+                        })
+                },
+                "Pfade, die mit / beginnen",
+                false,
+            )?,
+            query_params: names(
+                &get,
+                "EDGE_CACHE_QUERY_PARAMS",
+                DEFAULT_EDGE_CACHE_QUERY_PARAMS,
+                |entry| {
+                    entry
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                },
+                "Namen aus Buchstaben, Ziffern, - und _",
+                true,
+            )?,
+            query_value_max: count(&get, "EDGE_CACHE_QUERY_VALUE_MAX", 64, 1, 256)?,
+            max_entries: count(&get, "EDGE_CACHE_MAX_ENTRIES", 2048, 0, 100_000)?,
+            max_ttl: duration(&get, "EDGE_CACHE_MAX_TTL", "5m", 1, 3600)?,
+            max_stale: duration(&get, "EDGE_CACHE_MAX_STALE", "10m", 0, 86_400)?,
+            error_ttl: duration(&get, "EDGE_CACHE_ERROR_TTL", "2s", 0, 300)?,
+            max_body_bytes: count(&get, "EDGE_CACHE_MAX_BODY_BYTES", 65_536, 1024, 1_048_576)?,
+        };
+
         Ok(Self {
+            edge,
             cors_expose: cors_expose.trim().to_owned(),
             trusted_proxies,
             ingest_listen,
@@ -177,6 +218,37 @@ fn ports(value: &str) -> Result<Vec<u16>, String> {
             })
         })
         .collect()
+}
+
+/// Liste von Namen, durch Komma getrennt. Wo eine leere Liste erlaubt ist, steht `off` dafür.
+fn names(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: &str,
+    valid: impl Fn(&str) -> bool,
+    expected: &str,
+    off_allowed: bool,
+) -> Result<Vec<String>, String> {
+    let raw = get(name).unwrap_or_else(|| default.into());
+    if off_allowed && raw.eq_ignore_ascii_case("off") {
+        return Ok(Vec::new());
+    }
+    let off_hint = if off_allowed {
+        " Mit off bleibt die Liste leer."
+    } else {
+        ""
+    };
+    let entries: Vec<String> = raw.split(',').map(|e| e.trim().to_owned()).collect();
+    if entries.len() > 32
+        || entries
+            .iter()
+            .any(|e| e.is_empty() || e.len() > 128 || !valid(e))
+    {
+        return Err(format!(
+            "{name} erwartet {expected}, durch Komma getrennt (höchstens 32 Einträge), etwa {default}, ist aber „{raw}“.{off_hint}"
+        ));
+    }
+    Ok(entries)
 }
 
 fn count(
@@ -280,6 +352,83 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.starts_with("BALANCER_TRUSTED_PROXIES: "), "{err}");
+    }
+
+    #[test]
+    fn edge_cache_has_defaults_limits_and_a_switch() {
+        let with = |vars: &'static [(&'static str, &'static str)]| {
+            Config::from_lookup(move |name: &str| match name {
+                "PLATFORM_HOST" => Some("s".to_owned()),
+                "CONTROL_URL" => Some("http://c".to_owned()),
+                "CONTROL_TOKEN" => Some("t".to_owned()),
+                other => vars
+                    .iter()
+                    .find(|(k, _)| *k == other)
+                    .map(|(_, v)| v.to_string()),
+            })
+        };
+        let edge = with(&[]).unwrap().edge;
+        assert_eq!(
+            edge.paths,
+            vec!["/now-playing.json", "/now-playing/levels.json"]
+        );
+        assert_eq!(edge.query_params, vec!["player"]);
+        assert_eq!(edge.query_value_max, 64);
+        assert_eq!(edge.max_entries, 2048);
+        assert_eq!(edge.max_ttl, Duration::from_secs(300));
+        assert_eq!(edge.max_stale, Duration::from_secs(600));
+        assert_eq!(edge.error_ttl, Duration::from_secs(2));
+        assert_eq!(edge.max_body_bytes, 65_536);
+
+        let edge = with(&[
+            ("EDGE_CACHE_PATHS", "/titel.json, /pegel/jetzt.json"),
+            ("EDGE_CACHE_QUERY_PARAMS", "player,format"),
+            ("EDGE_CACHE_QUERY_VALUE_MAX", "36"),
+            ("EDGE_CACHE_MAX_ENTRIES", "0"),
+            ("EDGE_CACHE_MAX_TTL", "30s"),
+            ("EDGE_CACHE_MAX_STALE", "0s"),
+            ("EDGE_CACHE_ERROR_TTL", "500ms"),
+            ("EDGE_CACHE_MAX_BODY_BYTES", "4096"),
+        ])
+        .unwrap()
+        .edge;
+        assert_eq!(edge.paths, vec!["/titel.json", "/pegel/jetzt.json"]);
+        assert_eq!(edge.query_params, vec!["player", "format"]);
+        assert_eq!(edge.query_value_max, 36);
+        assert_eq!(edge.max_entries, 0);
+        assert_eq!(edge.max_ttl, Duration::from_secs(30));
+        assert_eq!(edge.max_stale, Duration::ZERO);
+        assert_eq!(edge.error_ttl, Duration::from_millis(500));
+        assert_eq!(edge.max_body_bytes, 4096);
+
+        let off = with(&[("EDGE_CACHE_QUERY_PARAMS", "OFF")]).unwrap().edge;
+        assert!(off.query_params.is_empty());
+        // Ohne Pfade blieben Titel und Pegel beim Verteiler unbeantwortet: Für sie gibt es kein off.
+        let err = with(&[("EDGE_CACHE_PATHS", "off")]).unwrap_err();
+        assert!(err.ends_with("ist aber „off“."), "{err}");
+
+        let err = with(&[("EDGE_CACHE_PATHS", "now-playing.json")]).unwrap_err();
+        assert_eq!(err, "EDGE_CACHE_PATHS erwartet Pfade, die mit / beginnen, durch Komma getrennt (höchstens 32 Einträge), etwa /now-playing.json,/now-playing/levels.json, ist aber „now-playing.json“.");
+        let err = with(&[("EDGE_CACHE_QUERY_PARAMS", "player,a=b")]).unwrap_err();
+        assert!(err.starts_with("EDGE_CACHE_QUERY_PARAMS erwartet Namen aus Buchstaben, Ziffern, - und _, durch Komma getrennt"), "{err}");
+        assert!(
+            err.ends_with("ist aber „player,a=b“. Mit off bleibt die Liste leer."),
+            "{err}"
+        );
+        let err = with(&[("EDGE_CACHE_MAX_ENTRIES", "viele")]).unwrap_err();
+        assert_eq!(err, "EDGE_CACHE_MAX_ENTRIES muss eine Zahl zwischen 0 und 100000 sein, etwa 2048, ist aber „viele“.");
+        let err = with(&[("EDGE_CACHE_MAX_TTL", "2h")]).unwrap_err();
+        assert!(
+            err.starts_with("EDGE_CACHE_MAX_TTL muss eine Dauer zwischen 1s und 3600s sein"),
+            "{err}"
+        );
+        let err = with(&[("EDGE_CACHE_MAX_BODY_BYTES", "12")]).unwrap_err();
+        assert!(
+            err.starts_with(
+                "EDGE_CACHE_MAX_BODY_BYTES muss eine Zahl zwischen 1024 und 1048576 sein"
+            ),
+            "{err}"
+        );
     }
 
     #[test]

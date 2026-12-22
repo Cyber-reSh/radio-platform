@@ -3,6 +3,7 @@ use axum::http::header;
 use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
+use balancer::edge::EdgeCache;
 use balancer::http::{listener_ip, router, upstream_client, AppState, NOT_FOUND};
 use balancer::proxy_protocol::Cidr;
 use balancer::refresh::{current, Refresher, SharedTable, TableSource};
@@ -57,8 +58,22 @@ async fn balancer(table: Option<RoutingTable>) -> (SocketAddr, SharedTable) {
         proxy_origin: None,
         cors_expose: "icy-name, icy-genre, icy-br".into(),
         trusted_proxies: trusted("127.0.0.0/8"),
+        edge: edge_cache(),
+        control_timeout: Duration::from_secs(2),
     };
     (serve(router(state)).await, shared)
+}
+
+/// Kurzzeitspeicher mit den Vorgaben; diese Tests fragen keine seiner Adressen ab.
+fn edge_cache() -> Arc<EdgeCache> {
+    let config = balancer::config::Config::from_lookup(|name| match name {
+        "PLATFORM_HOST" => Some("stream.radio.example".into()),
+        "CONTROL_URL" => Some("http://127.0.0.1:9".into()),
+        "CONTROL_TOKEN" => Some("test".into()),
+        _ => None,
+    })
+    .unwrap();
+    Arc::new(EdgeCache::new(config.edge))
 }
 
 fn trusted(list: &str) -> Arc<Vec<Cidr>> {
@@ -93,6 +108,8 @@ async fn forwarded_for(trusted_list: &str, header_value: Option<&str>) -> String
         proxy_origin: None,
         cors_expose: "icy-name".into(),
         trusted_proxies: trusted(trusted_list),
+        edge: edge_cache(),
+        control_timeout: Duration::from_secs(2),
     }))
     .await;
     let mut request = client()
@@ -346,6 +363,8 @@ async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
         proxy_origin: None,
         cors_expose: "icy-name".into(),
         trusted_proxies: trusted("127.0.0.0/8"),
+        edge: edge_cache(),
+        control_timeout: Duration::from_secs(2),
     }))
     .await;
     let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;

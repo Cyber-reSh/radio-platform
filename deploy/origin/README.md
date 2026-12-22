@@ -180,15 +180,35 @@ control-Abbild (Dateifähigkeit des Programms) einzelne Fähigkeiten zurück. Ge
 
 ## Player zum Einbetten
 
-- Traefik leitet auf jeder Hörer-Adresse `<kürzel>.OUT_DOMAIN` die Pfade `/player.js`, `/player-<version>.js`,
-  `/player/…` und `/now-playing…` an control (Router `out-player` und `out-player-http`, Priorität 100). Diese Aufrufe
-  stehen nicht im Zugriffsprotokoll und zählen nicht als Hörer.
+- Traefik leitet auf jeder Hörer-Adresse `<kürzel>.OUT_DOMAIN` die Pfade `/player.js`, `/player-<version>.js` und
+  `/player/…` an control (Router `out-player` und `out-player-http`, Priorität 100) und `/now-playing…` an den
+  Verteiler (Router `out-feed` und `out-feed-http`, Priorität 110). Diese Aufrufe stehen nicht im Zugriffsprotokoll
+  und zählen nicht als Hörer.
+- Titel und Pegel fragt jeder laufende Player in kurzen Abständen ab. Der Verteiler beantwortet sie aus einem
+  Kurzzeitspeicher und fragt control je Sender höchstens einmal je Frist, gleich wie viele Player laufen. Die Fristen
+  nennt control in seiner Antwort (Kopfzeile `X-Edge-Cache`, sie geht nicht an den Hörer); sie stehen unter
+  Einstellungen → „Player zum Einbetten“: Zwischenspeicher der Player-Daten, Zwischenspeicher der Pegel und „Letzter
+  Titel bei einem Ausfall“. Antwortet control nicht, etwa während eines Updates, zeigt der Player den letzten Titel
+  so lange weiter. Ein langsames control hält die Hörer nicht auf: Je Sender wartet höchstens eine Abfrage darauf,
+  und nach einem Fehlschlag fragt der Verteiler für `EDGE_CACHE_ERROR_TTL` nicht erneut. Die Grenzen des Verteilers stehen als `EDGE_CACHE_*` in `.env`; `EDGE_CACHE_MAX_ENTRIES=0` ist
+  der Rückweg, bei dem der Verteiler control bei jeder Abfrage fragt.
 - Die Player-Datei baut das control-Abbild mit; die CI bricht ab, wenn sie gepackt größer als `PLAYER_MAX_GZIP_BYTES`
   (Vorgabe 30 KB) wird.
 - Der Verteiler sendet auf jeder Antwort `Access-Control-Allow-Origin: *` und die Kopfzeilen aus `CORS_EXPOSE_HEADERS`,
   damit der Player auf fremden Seiten Titel und Ton lesen kann.
 - Abfragetakt, Zwischenspeicher, Wartezeiten bei Abbruch und Cover-Quelle stehen unter Einstellungen → „Player zum
   Einbetten“ (`player.*`).
+
+Titel und Pegel, gemessen auf einem Server mit zwei Kernen (je 3000 Abfragen, 16 gleichzeitig):
+
+| | direkt bei control | über den Verteiler |
+|---|---|---|
+| Titel: Antwortzeit einer Abfrage | 5,5 ms | 0,3 ms |
+| Titel: Abfragen je Sekunde | 437 | 4167 |
+| Pegel: Abfragen je Sekunde | 441 | 4762 |
+| Rechenzeit von control für 3000 Titelabfragen | 6,4 s | 0,03 s |
+
+Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antworteten mit 503 und einer Erklärung.
 
 ## Zugriffsprotokoll für die Statistik
 

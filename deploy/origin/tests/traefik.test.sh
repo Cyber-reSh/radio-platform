@@ -128,12 +128,26 @@ out="$(get '/mp3' a.wismar.out.radio.test 'Hoerer/4.0')"
 ! printf '%s' "$out" | grep -q 'port='
 report $? "zweite ebene unter OUT_DOMAIN geht nicht zum verteiler" "$out"
 
-# Player auf der Hörer-Adresse: Datei, Einstellungen, Popup und Titel gehen an control (ohne Zugriffsprotokoll),
-# der Stream daneben weiter an den Verteiler.
+# Player auf der Hörer-Adresse: Datei, Einstellungen und Popup gehen an control, Titel und Pegel an den Verteiler
+# (Kurzzeitspeicher), alles ohne Zugriffsprotokoll. Der Stream daneben geht weiter an den Verteiler.
 for path in /player.js /player-0.9.0.js /player/0190a0b0-0000-7000-8000-000000000000.json /now-playing.json?player=x /now-playing/levels.json; do
   out="$(get "$path" wismar.out.radio.test 'Spieler/1.0')"
   [ "$out" = "port=8080 path=$path" ]
-  report $? "player-pfad $path erreicht control" "$out"
+  report $? "player-pfad $path erreicht seinen dienst" "$out"
+done
+# Die Attrappe antwortet für control und Verteiler gleich; welcher Dienst Titel und Pegel bekommt, zeigt die Regel.
+router_block() { sed -n "/^    $1:\$/,/^    [a-z-]*:\$/p" "$ORIGIN/traefik/dynamic.yml" | sed '$d'; }
+for router in out-feed out-feed-http; do
+  block="$(router_block "$router")"
+  printf '%s' "$block" | grep -q 'PathPrefix(`/now-playing`)' && printf '%s' "$block" | grep -q '^      service: balancer$'
+  report $? "$router schickt titel und pegel zum verteiler" "$block"
+  printf '%s' "$block" | grep -q 'accessLogs: false'
+  report $? "$router schreibt kein zugriffsprotokoll" "$block"
+done
+for router in out-player out-player-http; do
+  block="$(router_block "$router")"
+  printf '%s' "$block" | grep -q '^      service: control$' && ! printf '%s' "$block" | grep -q 'now-playing'
+  report $? "$router führt titel und pegel nicht mehr an control" "$block"
 done
 out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
   -U 'Spieler/1.0' "https://$RUN-traefik/player.js" 2>&1)"

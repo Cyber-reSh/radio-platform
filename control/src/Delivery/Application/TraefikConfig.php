@@ -58,8 +58,12 @@ final readonly class TraefikConfig
             // Player-Pfade gehen an control und stehen nicht im Zugriffsprotokoll der Statistik.
             $playerRule = $rule.' && '.PlayerRoutes::TRAEFIK_PATHS;
             $quiet = ['accessLogs' => false];
-            $routers[$name.'-player-http'] = ['rule' => $playerRule, 'priority' => 100, 'entryPoints' => $this->httpEntryPoints, 'service' => $this->controlService, 'observability' => $quiet];
-            $routers[$name.'-player-https'] = ['rule' => $playerRule, 'priority' => 100, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->controlService, 'tls' => $tls, 'observability' => $quiet];
+            $routers[$name.'-player-http'] = ['rule' => $playerRule, 'priority' => PlayerRoutes::TRAEFIK_PRIORITY, 'entryPoints' => $this->httpEntryPoints, 'service' => $this->controlService, 'observability' => $quiet];
+            $routers[$name.'-player-https'] = ['rule' => $playerRule, 'priority' => PlayerRoutes::TRAEFIK_PRIORITY, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->controlService, 'tls' => $tls, 'observability' => $quiet];
+            // Titel und Pegel beantwortet der Verteiler aus seinem Kurzzeitspeicher; auch sie sind kein Hören.
+            $feedRule = $rule.' && '.PlayerRoutes::TRAEFIK_FEED_PATHS;
+            $routers[$name.'-feed-http'] = ['rule' => $feedRule, 'priority' => PlayerRoutes::TRAEFIK_FEED_PRIORITY, 'entryPoints' => $this->httpEntryPoints, 'service' => $this->balancerService, 'observability' => $quiet];
+            $routers[$name.'-feed-https'] = ['rule' => $feedRule, 'priority' => PlayerRoutes::TRAEFIK_FEED_PRIORITY, 'entryPoints' => $this->httpsEntryPoints, 'service' => $this->balancerService, 'tls' => $tls, 'observability' => $quiet];
         }
 
         // Ohne Router eine leere Konfiguration: Traefik lehnt einen leeren Block „routers“ ab.

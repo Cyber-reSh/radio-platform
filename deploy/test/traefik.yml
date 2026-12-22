@@ -15,10 +15,17 @@ http:
       entryPoints: [web]
       service: balancer
     out-player-http:
-      rule: HostRegexp(`^[a-z0-9-]+\.out\.radio\.test$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`) || PathPrefix(`/now-playing`))
+      rule: HostRegexp(`^[a-z0-9-]+\.out\.radio\.test$`) && (Path(`/player.js`) || PathRegexp(`^/player-[0-9a-z.]+\.js$`) || PathPrefix(`/player/`))
       priority: 100
       entryPoints: [web]
       service: control
+      observability:
+        accessLogs: false
+    out-feed-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.out\.radio\.test$`) && PathPrefix(`/now-playing`)
+      priority: 110
+      entryPoints: [web]
+      service: balancer
       observability:
         accessLogs: false
   services:
