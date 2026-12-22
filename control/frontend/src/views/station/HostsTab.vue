@@ -9,7 +9,7 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
-import { aliasAddress, dnsLabel, dnsState, statusFormatLabels, tlsMethodLabels } from '@/lib/hosts'
+import { aliasAddress, dnsLabel, dnsState, nextHostMessage, statusFormatLabels, tlsMethodLabels } from '@/lib/hosts'
 import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream, TlsMethod } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -55,7 +55,7 @@ async function addHost(): Promise<void> {
   messageTone.value = result.ready ? 'ok' : 'warn'
   message.value = result.ready
     ? `${result.host} ist eingetragen und zeigt auf die Plattform. Das Zertifikat kommt automatisch.`
-    : `${result.host} ist eingetragen und wartet auf DNS. ${result.dns_ok ? result.tls_message ?? '' : result.dns_message ?? ''} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
+    : `${result.host} ist eingetragen und wartet auf DNS. ${nextHostMessage(result)} Die Plattform prüft regelmäßig neu; sofort geht es mit dem Knopf zum Neuprüfen neben der Domain.`
   hostForm.value = { host: '', tls_method: 'http' }
   await load()
 }

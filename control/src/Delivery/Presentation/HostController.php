@@ -239,6 +239,14 @@ final readonly class HostController
             throw ApiException::invalid(\sprintf('%s liegt unter der Domain der Plattform. Dafür ist kein Eintrag nötig: Der Sender ist schon unter https://%s/ erreichbar.', $host, $this->platform->platformHost), ['host' => 'Name der Plattform.']);
         }
 
+        // Auch Namen der Plattform außerhalb von PLATFORM_DOMAIN (etwa OUT_DOMAIN oder INGEST_DOMAIN) sind gesperrt:
+        // Sonst ließe sich die Adresse eines anderen Senders als eigene Domain eintragen.
+        foreach ($this->platform->ownNames() as $name) {
+            if ($host === $name || str_ends_with($host, '.'.$name)) {
+                throw ApiException::invalid(\sprintf('%s gehört zu den Adressen der Plattform (%s) und lässt sich nicht als eigene Domain eintragen. Trag eine Domain ein, die dem Sender gehört.', $host, $name), ['host' => 'Adresse der Plattform.']);
+            }
+        }
+
         return $host;
     }
 

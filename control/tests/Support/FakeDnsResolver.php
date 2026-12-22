@@ -17,10 +17,24 @@ final class FakeDnsResolver implements DnsResolver
     /** @var array<string, list<string>> */
     private static array $addresses = [];
 
+    /** @var array<string, list<string>> */
+    private static array $txt = [];
+
     public static function reset(): void
     {
         self::$cnames = [];
         self::$addresses = [];
+        self::$txt = [];
+    }
+
+    public static function txtRecord(string $host, string $value): void
+    {
+        self::$txt[$host][] = $value;
+    }
+
+    public function txt(string $host): array
+    {
+        return self::$txt[$host] ?? [];
     }
 
     public static function cname(string $host, string $target): void

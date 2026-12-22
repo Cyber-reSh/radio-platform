@@ -45,6 +45,16 @@ class CustomHost
     #[ORM\Column(length: 500, nullable: true)]
     private ?string $tlsMessage = null;
 
+    /** Zufälliger Wert für den TXT-Eintrag, mit dem der Sender den Besitz der Domain belegt. */
+    #[ORM\Column(length: 64, options: ['default' => ''])]
+    private string $verificationToken;
+
+    #[ORM\Column(nullable: true)]
+    private ?bool $ownershipOk = null;
+
+    #[ORM\Column(length: 500, nullable: true)]
+    private ?string $ownershipMessage = null;
+
     public function __construct(
         #[ORM\ManyToOne(targetEntity: Station::class)]
         #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
@@ -54,6 +64,7 @@ class CustomHost
     ) {
         $this->id = Uuid::v7();
         $this->host = mb_strtolower(rtrim($host, '.'));
+        $this->verificationToken = bin2hex(random_bytes(16));
     }
 
     public function id(): Uuid
@@ -104,10 +115,27 @@ class CustomHost
         return $this->tlsOk;
     }
 
-    /** Bereit für Traefik: zeigt auf die Plattform, und der gewählte Weg zum Zertifikat ist eingerichtet. */
+    public function verificationToken(): string
+    {
+        return $this->verificationToken;
+    }
+
+    public function recordOwnershipCheck(bool $ok, string $message): void
+    {
+        $this->ownershipOk = $ok;
+        $this->ownershipMessage = mb_substr($message, 0, 500);
+    }
+
+    /** Hat der Sender den Besitz der Domain mit dem TXT-Eintrag belegt? Vorher wird sie nicht geroutet. */
+    public function ownershipOk(): ?bool
+    {
+        return $this->ownershipOk;
+    }
+
+    /** Bereit für Traefik: Besitz belegt, zeigt auf die Plattform, und der gewählte Weg zum Zertifikat ist eingerichtet. */
     public function isReady(): bool
     {
-        return $this->dnsOk === true && $this->tlsOk === true;
+        return $this->ownershipOk === true && $this->dnsOk === true && $this->tlsOk === true;
     }
 
     public function dnsOk(): ?bool
@@ -132,6 +160,8 @@ class CustomHost
             'tls_method' => $this->tlsMethod,
             'tls_ok' => $this->tlsOk,
             'tls_message' => $this->tlsMessage,
+            'ownership_ok' => $this->ownershipOk,
+            'ownership_message' => $this->ownershipMessage,
             'ready' => $this->isReady(),
         ];
     }

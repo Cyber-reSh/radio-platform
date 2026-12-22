@@ -10,6 +10,17 @@ use PHPUnit\Framework\TestCase;
 
 final class PlatformConfigTest extends TestCase
 {
+    /** Alle eigenen Namen der Plattform sind für eigene Domains der Sender gesperrt, auch außerhalb von PLATFORM_DOMAIN (Issue 68). */
+    public function testOwnNamesCoverEveryAddressOfThePlatform(): void
+    {
+        $names = $this->config(['ingestDomain' => 'Zuspielung.Example.ORG.', 'ingestLegacyDomain' => 'alt.example.org', 'outDomain' => 'hoeren.example.net'])->ownNames();
+        foreach (['zuspielung.example.org', 'alt.example.org', 'hoeren.example.net'] as $name) {
+            self::assertContains($name, $names);
+        }
+        self::assertSame($names, array_values(array_unique($names)));
+        self::assertNotContains('', $names);
+    }
+
     /** @param array<string, string> $over */
     private function config(array $over = []): PlatformConfig
     {

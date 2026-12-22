@@ -128,6 +128,20 @@ final readonly class PlatformConfig
     }
 
     /** Adresse der Zuspielung mit TLS. */
+    /**
+     * Alle eigenen Namen der Plattform. Sie und ihre Unterdomains lassen sich nicht als eigene Domain eines Senders
+     * eintragen, auch wenn sie außerhalb von PLATFORM_DOMAIN liegen.
+     *
+     * @return list<string>
+     */
+    public function ownNames(): array
+    {
+        $names = [$this->platformDomain, $this->platformHost, $this->appHost, $this->ingestHost, $this->ingestDomain, $this->ingestLegacyDomain, $this->outDomain,
+            (string) parse_url($this->originPublicUrl, \PHP_URL_HOST), (string) $this->acmeAliasDomain];
+
+        return array_values(array_unique(array_filter(array_map(static fn (string $name): string => mb_strtolower(rtrim($name, '.')), $names), static fn (string $name): bool => $name !== '')));
+    }
+
     public function ingestHostFor(string $station): string
     {
         return $station.'.'.$this->ingestDomain;
