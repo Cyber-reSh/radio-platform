@@ -4,7 +4,7 @@ Streaming-Plattform für lokale Radiosender. Die Sender schicken ihr Programm wi
 die Plattform kodiert es in HE-AAC, AAC-LC und MP3, liefert es über HTTPS an die Hörer aus und erfasst jede Hörsitzung für
 Statistik und Mediadaten. Grundlage ist GRoSP von peaceman.
 
-Aktuelle Version: <!--version-->0.25.5<!--/version-->
+Aktuelle Version: <!--version-->0.26.0<!--/version-->
 
 ## Aufbau
 
