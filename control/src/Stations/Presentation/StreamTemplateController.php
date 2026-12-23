@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Stations\Presentation;
 
 use App\Accounts\Domain\User;
+use App\Encoder\Domain\Mp3Bitrates;
 use App\Encoder\Domain\RelayOutput;
 use App\Live\Application\LivePoller;
 use App\Shared\Application\ApiException;
@@ -40,7 +41,12 @@ final readonly class StreamTemplateController
         /** @var list<StreamTemplate> $templates */
         $templates = $this->em->getRepository(StreamTemplate::class)->findBy([], ['sort' => 'ASC']);
 
-        return new JsonResponse(['templates' => array_map(static fn (StreamTemplate $t) => $t->toArray(), $templates)]);
+        $bitrates = [];
+        foreach (self::SAMPLERATES as $samplerate) {
+            $bitrates[$samplerate] = Mp3Bitrates::forSamplerate($samplerate);
+        }
+
+        return new JsonResponse(['templates' => array_map(static fn (StreamTemplate $t) => $t->toArray(), $templates), 'mp3_bitrates' => $bitrates]);
     }
 
     #[Route('/api/stream-templates', name: 'api_templates_create', methods: ['POST'])]
@@ -143,6 +149,11 @@ final readonly class StreamTemplateController
         }
         if ($profile === 'he_v2' && $bitrate > 64) {
             throw ApiException::invalid('HE-AAC v2 ist für niedrige Bitraten gedacht, höchstens 64 kbps. Für mehr nimm HE-AAC oder AAC-LC.', ['bitrate' => 'Höchstens 64 kbps.']);
+        }
+        $mp3Bitrates = Mp3Bitrates::forSamplerate($samplerate);
+        if ($codec === 'mp3' && !\in_array($bitrate, $mp3Bitrates, true)) {
+            $last = array_pop($mp3Bitrates);
+            throw ApiException::invalid(sprintf('MP3 mit %d Hz gibt es mit %s und %d kbps. Wähle einen dieser Werte.', $samplerate, implode(', ', $mp3Bitrates), $last), ['bitrate' => sprintf('%d kbps gibt es bei MP3 mit %d Hz nicht.', $bitrate, $samplerate)]);
         }
         $passthrough = $input->bool('passthrough_when_source_matches', 'Durchleitung', $template->passthroughWhenSourceMatches());
         if ($passthrough && $codec !== 'mp3') {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FieldError from '@/components/FieldError.vue'
 import { describedBy } from '@/lib/fieldError'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Pencil } from '@lucide/vue'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -27,12 +27,22 @@ interface Draft {
 }
 
 const templates = ref<StreamTemplate[] | null>(null)
+/** MP3 kennt nur feste Bitraten, und welche, hängt an der Abtastrate; die Liste kommt vom Server. */
+const mp3Bitrates = ref<Record<number, number[]>>({})
 const loadError = ref<string | null>(null)
 const editing = ref<string | null>(null)
 const draft = ref<Draft | null>(null)
 const saved = ref<string | null>(null)
 const { busy, error, fields, run } = useForm()
 const original = ref<StreamTemplate | null>(null)
+const bitrateChoices = computed(() => (draft.value?.codec === 'mp3' ? (mp3Bitrates.value[draft.value.samplerate] ?? []) : []))
+
+// Wechselt der Codec oder die Abtastrate, rückt die Bitrate auf die nächstliegende, die es dort gibt.
+watch(bitrateChoices, (choices) => {
+  if (!draft.value || choices.length === 0 || choices.includes(draft.value.bitrate)) return
+  const wanted = draft.value.bitrate
+  draft.value.bitrate = choices.reduce((best, rate) => (Math.abs(rate - wanted) < Math.abs(best - wanted) ? rate : best))
+}, { flush: 'sync' })
 
 interface TemplateImpact { stations: { slug: string; name: string; listeners: number | null }[]; listeners: number; listeners_unknown: number }
 
@@ -55,7 +65,9 @@ function edit(template: StreamTemplate | null): void {
 async function load(): Promise<void> {
   loadError.value = null
   try {
-    templates.value = (await api<{ templates: StreamTemplate[] }>('GET', '/api/stream-templates')).templates
+    const result = await api<{ templates: StreamTemplate[]; mp3_bitrates: Record<number, number[]> }>('GET', '/api/stream-templates')
+    templates.value = result.templates
+    mp3Bitrates.value = result.mp3_bitrates
   } catch (e) {
     loadError.value = errorMessage(e)
   }
@@ -158,7 +170,10 @@ onMounted(load)
             </div>
           </template>
           <label for="tpl-bitrate">Bitrate</label>
-          <div class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" :aria-describedby="describedBy(fields.bitrate, 'tpl-bitrate')" /><span>kbps</span></div>
+          <select v-if="draft.codec === 'mp3'" id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-select" :aria-invalid="!!fields.bitrate" :aria-describedby="describedBy(fields.bitrate, 'tpl-bitrate')">
+            <option v-for="rate in bitrateChoices" :key="rate" :value="rate">{{ rate }} kbps</option>
+          </select>
+          <div v-else class="bc-addon"><input id="tpl-bitrate" v-model.number="draft.bitrate" class="bc-input" type="number" min="16" max="320" required :aria-invalid="!!fields.bitrate" :aria-describedby="describedBy(fields.bitrate, 'tpl-bitrate')" /><span>kbps</span></div>
           <FieldError for-id="tpl-bitrate" :message="fields.bitrate" />
           <label for="tpl-samplerate">Abtastrate</label>
           <select id="tpl-samplerate" v-model.number="draft.samplerate" class="bc-select" :aria-invalid="!!fields.samplerate" :aria-describedby="describedBy(fields.samplerate, 'tpl-samplerate')">
