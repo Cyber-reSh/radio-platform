@@ -191,6 +191,7 @@ services:
       CONTROL_INGEST_URL: http://control:8080/api/ingest/access-log
       VECTOR_BUFFER_MAX_BYTES: '268435488'
       VECTOR_BATCH_MAX_EVENTS: '1000'
+      VECTOR_MAX_FIELD_LENGTH: '1000'
       VECTOR_LOG: warn
     volumes:
       - ../origin/vector/vector.yaml:/etc/vector/vector.yaml:ro
