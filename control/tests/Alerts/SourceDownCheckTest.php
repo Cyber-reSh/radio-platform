@@ -222,7 +222,7 @@ final class SourceDownCheckTest extends ApiTestCase
         $this->assertStatus(202);
 
         $mail = $this->mailText();
-        self::assertStringContainsString('Diese Adresse bekommt eine Mail, wenn die Plattform den Stream der Quelle länger nicht erreicht, und eine Entwarnung, sobald er zurück ist.', $mail);
+        self::assertStringContainsString('Diese Adresse bekommt eine Mail, wenn die Plattform den Stream der Quelle länger nicht erreicht oder dort nur Stille kommt, und eine Entwarnung, sobald er zurück ist.', $mail);
         self::assertStringNotContainsString('Sendeprogramm', $mail);
     }
 
@@ -234,7 +234,7 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertStringContainsString('alarm@example.org', $body['message']);
         self::assertStringEndsWith(SpamFolderNotice::TEXT, $body['message']);
         self::assertStringContainsString('Testalarm für Visador Radio', $this->mailText());
-        self::assertStringContainsString('wenn die Zuspielung vom Sendeprogramm länger getrennt bleibt, und eine Entwarnung, sobald sie zurück ist.', $this->mailText());
+        self::assertStringContainsString('wenn die Zuspielung vom Sendeprogramm länger getrennt bleibt oder nur Stille sendet, und eine Entwarnung, sobald sie zurück ist.', $this->mailText());
 
         $this->station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']) ?? self::fail('Sender fehlt');
         $this->station->setAlertEmails([]);

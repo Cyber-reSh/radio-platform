@@ -44,14 +44,25 @@ def send_event(kind, data) =
   thread.run(fast=false, {post_event(kind, data)})
 end
 
+# Beobachtung der Stille, siehe check_silence weiter unten. Nach dem Start und nach jedem Verbinden oder Trennen ist der
+# Zustand „unknown“, damit die Steuerung ihn neu erfährt.
+silence_state = ref("unknown")
+silence_ready_at = ref(-1.)
+def reset_silence() =
+  silence_state := "unknown"
+  silence_ready_at := -1.
+end
+
 # Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
 def source_connected(headers) =
   log.important(label="quelle", "Die abgeholte Quelle ist verbunden.")
+  reset_silence()
   send_event("source_connected", headers)
 end
 
 def source_disconnected() =
   log.important(label="quelle", "Die abgeholte Quelle ist getrennt.")
+  reset_silence()
   send_event("source_disconnected", [])
 end
 
@@ -78,8 +89,57 @@ live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
 # Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
 decoded = ffmpeg.decode.audio(live)
 
-# Sendet die Quelle nur Stille, gilt sie nach 30 Sekunden als ausgefallen.
-program = blank.strip(id="programm", max_blank=30., decoded)
+# Sendet die Quelle nur Stille, gilt sie nach 5 Sekunden als ausgefallen (blank.strip liest sie dabei weiter).
+# Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton auf Sendung; bis dahin läuft das
+# Ersatzprogramm. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder 5 Sekunden Stille.
+# blank.strip fragt die Schwelle je Frame ab, direkt nachdem es den Pegel dieses Frames gemessen hat. So endet das Warten
+# genau mit dem ersten Frame, der lauter ist. Von vorn beginnt es, sobald die Quelle keine Daten mehr hat: Nach einer
+# Trennung läuft erst ihr Puffer leer, und bei einem schnellen neuen Verbinden geht die Sendung ohne Unterbrechung weiter.
+awaiting_sound = ref(true)
+silence_threshold = -40.
+frame_levels = ref(fun () -> (null : [float]?))
+def current_threshold() =
+  if awaiting_sound() then
+    levels = frame_levels()
+    levels = levels() ?? []
+    if list.exists(fun (level) -> level > silence_threshold, levels) then
+      awaiting_sound := false
+    end
+  end
+  silence_threshold
+end
+audible = blank.strip(id="programm", max_blank=5., threshold=current_threshold, track_sensitive=false, decoded)
+frame_levels := audible.dB_levels
+def on_air() =
+  if not live.is_ready() then
+    awaiting_sound := true
+  end
+  audible.is_ready() and not awaiting_sound()
+end
+# override: on_air fragt die Verfügbarkeit selbst ab. Ohne die Angabe liefe es nur, solange die Quelle Daten hat.
+program = source.available(id="programm_ab_ton", override=true, audible, on_air)
+
+# Stille und ihr Ende gehen an die Steuerung; daran hängen Alarm und Leitstand. Direkt nach dem Verbinden gilt die Quelle
+# noch als stumm, bis der erste Ton da ist. Deshalb zählt Stille erst, wenn die Quelle 5 Sekunden lang Daten liefert.
+def check_silence() =
+  if live.is_ready() then
+    if silence_ready_at() < 0. then
+      silence_ready_at := time()
+    end
+    if awaiting_sound() or audible.is_blank() then
+      if silence_state() != "silent" and time() - silence_ready_at() >= 5. then
+        silence_state := "silent"
+        log.important(label="quelle", "Von der Quelle kommt seit 5 Sekunden nur Stille. Bis wieder Ton kommt, läuft das Ersatzprogramm.")
+        send_event("silence_started", [("seconds", "5")])
+      end
+    elsif silence_state() != "sound" then
+      silence_state := "sound"
+      log.important(label="quelle", "Von der Quelle kommt Ton.")
+      send_event("silence_ended", [])
+    end
+  end
+end
+thread.run(every=1., check_silence)
 
 # Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/pull, sonst Stille. Neue Dateien zählen ohne Neustart.
 def make_fallback(suffix) =

@@ -6,6 +6,7 @@ namespace App\Alerts\Application;
 
 use App\Accounts\Domain\Membership;
 use App\Alerts\Domain\AlertSent;
+use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Mail\Mailer;
@@ -14,8 +15,9 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 
 /**
- * Alarm, wenn die Quelle eines Senders länger getrennt bleibt, und Entwarnung, sobald sie nach einem Alarm zurück ist.
- * Je Sender geht innerhalb von `alerts.repeat_interval_seconds` höchstens ein Alarm raus, auch wenn die Quelle flackert.
+ * Alarm, wenn die Quelle eines Senders länger getrennt bleibt oder nur Stille sendet, und Entwarnung, sobald sie danach
+ * zurück ist. Je Sender und Art geht innerhalb von `alerts.repeat_interval_seconds` höchstens ein Alarm raus, auch wenn
+ * die Quelle flackert.
  */
 final readonly class SourceDownCheck
 {
@@ -24,40 +26,58 @@ final readonly class SourceDownCheck
         private Mailer $mailer,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
+        private SourceState $source,
     ) {
     }
 
     /** Prüft nach der Wartezeit, ob die Quelle seit `$disconnectedAt` getrennt blieb, und schickt dann den Alarm. */
     public function check(Station $station, \DateTimeImmutable $disconnectedAt): bool
     {
-        $last = $this->lastConnectionEvent($station);
+        $last = $this->source->lastConnection($station);
         if ($last === null || $last->type() !== SourceEvent::DISCONNECTED || $last->occurredAt() > $disconnectedAt) {
             return false;
         }
-        $now = $this->clock->now();
-        $lastAlarm = $this->lastAlert($station, AlertSent::SOURCE_DOWN);
-        if ($lastAlarm !== null && $now->getTimestamp() - $lastAlarm->sentAt()->getTimestamp() < $this->settings->int('alerts.repeat_interval_seconds')) {
+        if ($this->sentRecently($station, AlertSent::SOURCE_DOWN)) {
             return false;
         }
 
         return $this->send($station, AlertSent::SOURCE_DOWN, \sprintf('%s: Die Zuspielung ist getrennt', $station->name()), 'source_down', [
             'since' => $disconnectedAt,
-            'minutes' => max(1, intdiv($now->getTimestamp() - $disconnectedAt->getTimestamp(), 60)),
+            'minutes' => $this->minutesSince($disconnectedAt),
         ]);
     }
 
     /** Entwarnung, wenn zuletzt ein Alarm rausging und seitdem keine Entwarnung. */
     public function recovered(Station $station, \DateTimeImmutable $connectedAt): bool
     {
-        $last = $this->em->getRepository(AlertSent::class)->findOneBy(['station' => $station], ['sentAt' => 'DESC']);
-        if (!$last instanceof AlertSent || $last->kind() !== AlertSent::SOURCE_DOWN) {
+        return $this->allClear($station, AlertSent::SOURCE_DOWN, AlertSent::SOURCE_BACK, \sprintf('%s: Die Zuspielung läuft wieder', $station->name()), $connectedAt);
+    }
+
+    /**
+     * Prüft nach der Wartezeit, ob es seit der Meldung vom `$reportedAt` still blieb, und schickt dann den Alarm. Eine
+     * getrennte Quelle meldet der Alarm für die Zuspielung; eine neuere Meldung über Stille hat ihre eigene Prüfung.
+     */
+    public function checkSilence(Station $station, \DateTimeImmutable $reportedAt): bool
+    {
+        $silence = $this->source->silence($station);
+        if ($silence === null || $silence->occurredAt() > $reportedAt || $this->settings->int('alerts.silence_after_seconds') === 0) {
             return false;
         }
+        if ($this->sentRecently($station, AlertSent::SOURCE_SILENT)) {
+            return false;
+        }
+        $since = $reportedAt->modify(\sprintf('-%d seconds', $silence->measuredSeconds()));
 
-        return $this->send($station, AlertSent::SOURCE_BACK, \sprintf('%s: Die Zuspielung läuft wieder', $station->name()), 'source_back', [
-            'since' => $connectedAt,
-            'down_since' => $last->sentAt(),
+        return $this->send($station, AlertSent::SOURCE_SILENT, \sprintf('%s: Die Zuspielung sendet nur Stille', $station->name()), 'source_silent', [
+            'since' => $since,
+            'minutes' => $this->minutesSince($since),
         ]);
+    }
+
+    /** Entwarnung, wenn zuletzt ein Alarm wegen Stille rausging und seitdem keine Entwarnung. */
+    public function soundReturned(Station $station, \DateTimeImmutable $at): bool
+    {
+        return $this->allClear($station, AlertSent::SOURCE_SILENT, AlertSent::SOUND_BACK, \sprintf('%s: Es kommt wieder Ton', $station->name()), $at);
     }
 
     /**
@@ -83,8 +103,7 @@ final readonly class SourceDownCheck
         if (\count($events) < $threshold) {
             return false;
         }
-        $lastAlarm = $this->lastAlert($station, AlertSent::SOURCE_REJECTED);
-        if ($lastAlarm !== null && $this->clock->now()->getTimestamp() - $lastAlarm->sentAt()->getTimestamp() < $this->settings->int('alerts.repeat_interval_seconds')) {
+        if ($this->sentRecently($station, AlertSent::SOURCE_REJECTED)) {
             return false;
         }
         $count = (int) $this->em->createQueryBuilder()
@@ -158,26 +177,37 @@ final readonly class SourceDownCheck
             'station' => $station->name(),
             'pull' => $station->sourceMode() === Station::SOURCE_PULL,
             'fallback' => $station->fallbackOriginalName(),
+            'silence_alarm' => $this->settings->int('alerts.silence_after_seconds') > 0,
             'repeat_minutes' => max(1, intdiv($this->settings->int('alerts.repeat_interval_seconds'), 60)),
         ];
     }
 
-    private function lastConnectionEvent(Station $station): ?SourceEvent
+    /** Entwarnung mit der Vorlage `$clear`; nur die Alarme dieses Paars zählen, andere Warnungen verdecken sie nicht. */
+    private function allClear(Station $station, string $alarm, string $clear, string $subject, \DateTimeImmutable $at): bool
     {
-        $event = $this->em->createQueryBuilder()
-            ->select('e')->from(SourceEvent::class, 'e')
-            ->where('e.station = :station')->andWhere('e.type IN (:types)')
-            ->setParameter('station', $station->id(), 'uuid')
-            ->setParameter('types', [SourceEvent::CONNECTED, SourceEvent::DISCONNECTED])
-            ->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults(1)
-            ->getQuery()->getOneOrNullResult();
+        $last = $this->lastAlert($station, $alarm, $clear);
+        if ($last?->kind() !== $alarm) {
+            return false;
+        }
 
-        return $event instanceof SourceEvent ? $event : null;
+        return $this->send($station, $clear, $subject, $clear, ['since' => $at, 'down_since' => $last->sentAt()]);
     }
 
-    private function lastAlert(Station $station, string $kind): ?AlertSent
+    private function minutesSince(\DateTimeImmutable $since): int
     {
-        $alert = $this->em->getRepository(AlertSent::class)->findOneBy(['station' => $station, 'kind' => $kind], ['sentAt' => 'DESC']);
+        return max(1, intdiv($this->clock->now()->getTimestamp() - $since->getTimestamp(), 60));
+    }
+
+    private function sentRecently(Station $station, string $kind): bool
+    {
+        $last = $this->lastAlert($station, $kind);
+
+        return $last !== null && $this->clock->now()->getTimestamp() - $last->sentAt()->getTimestamp() < $this->settings->int('alerts.repeat_interval_seconds');
+    }
+
+    private function lastAlert(Station $station, string ...$kinds): ?AlertSent
+    {
+        $alert = $this->em->getRepository(AlertSent::class)->findOneBy(['station' => $station, 'kind' => $kinds], ['sentAt' => 'DESC', 'id' => 'DESC']);
 
         return $alert instanceof AlertSent ? $alert : null;
     }

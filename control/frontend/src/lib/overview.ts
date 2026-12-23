@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted, reactive } from 'vue'
 import { api, errorMessage } from '@/api'
 import { RETRY_SECONDS, startPolling } from '@/lib/polling'
-import type { OverviewResponse, OverviewStation, State } from '@/types'
+import type { AlertKind, OverviewResponse, OverviewStation, State } from '@/types'
 
 interface OverviewState {
   data: OverviewResponse | null
@@ -92,8 +92,16 @@ export function summaryLine(stations: OverviewStation[]): string {
 
 const alertTime = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
+const ALERTS: Record<AlertKind, string> = {
+  source_down: 'Alarm',
+  source_back: 'Entwarnung',
+  source_silent: 'Alarm, nur Stille',
+  sound_back: 'Entwarnung',
+  source_rejected: 'Warnung, Anmeldungen abgelehnt',
+}
+
 export function alertText(alert: OverviewStation['last_alert']): string {
   if (!alert) return '–'
 
-  return `${alert.kind === 'source_down' ? 'Alarm' : 'Entwarnung'} · ${alertTime.format(new Date(alert.sent_at))}`
+  return `${ALERTS[alert.kind]} · ${alertTime.format(new Date(alert.sent_at))}`
 }

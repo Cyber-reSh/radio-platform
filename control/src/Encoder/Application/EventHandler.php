@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Encoder\Application;
 
 use App\Alerts\Application\SourceDownCheck;
+use App\Alerts\Infrastructure\CheckSilenceMessage;
 use App\Alerts\Infrastructure\CheckSourceDownMessage;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
@@ -18,7 +19,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 /**
- * Verarbeitet Meldungen des Encoders: Verbindungen der Quelle, abgelehnte Anmeldungen und Titelwechsel.
+ * Verarbeitet Meldungen des Encoders: Verbindungen der Quelle, Stille, abgelehnte Anmeldungen und Titelwechsel.
  */
 final readonly class EventHandler
 {
@@ -47,12 +48,14 @@ final readonly class EventHandler
             throw ApiException::notFound(sprintf('Den Sender „%s“ gibt es nicht mehr. Der Encoder holt beim nächsten Abgleich die aktuellen Skripte.', $stationSlug));
         }
         $fields = self::fields($data);
-        $this->em->persist(new SourceEvent($station, $type, $at, $type === SourceEvent::CONNECTED ? ['headers' => $fields] : $fields));
+        $event = new SourceEvent($station, $type, $at, $type === SourceEvent::CONNECTED ? ['headers' => $fields] : $fields);
+        $this->em->persist($event);
 
         match ($type) {
             SourceEvent::METADATA => $this->trackChanged($station, $at, $fields),
             SourceEvent::DISCONNECTED => $this->sourceDisconnected($station, $at),
             SourceEvent::CONNECTED => $this->sourceConnected($station, $fields),
+            SourceEvent::SILENCE_STARTED => $this->silenceStarted($station, $event),
             default => null,
         };
         $this->em->flush();
@@ -62,6 +65,9 @@ final readonly class EventHandler
         if ($type === SourceEvent::REJECTED) {
             $this->alerts->rejectedLogins($station, $at);
         }
+        if ($type === SourceEvent::SILENCE_ENDED) {
+            $this->alerts->soundReturned($station, $at);
+        }
     }
 
     /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
@@ -70,6 +76,17 @@ final readonly class EventHandler
         $this->openPlay($station)?->end($at);
         $delay = $this->settings->int('alerts.source_down_after_seconds') * 1000;
         $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
+    }
+
+    /** Prüft nach `alerts.silence_after_seconds`, ob es still blieb. Die Zeit, die der Encoder schon gemessen hat, zählt mit. */
+    private function silenceStarted(Station $station, SourceEvent $event): void
+    {
+        $after = $this->settings->int('alerts.silence_after_seconds');
+        if ($after === 0) {
+            return;
+        }
+        $delay = max(0, $after - $event->measuredSeconds()) * 1000;
+        $this->bus->dispatch(new CheckSilenceMessage($station->id()->toRfc4122(), $event->occurredAt()->format(\DATE_ATOM)), [new DelayStamp($delay)]);
     }
 
     /** @param array<string, string> $fields */

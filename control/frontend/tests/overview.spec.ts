@@ -90,6 +90,9 @@ describe('Leitstand', () => {
     expect(alertText(null)).toBe('–')
     expect(alertText({ kind: 'source_down', sent_at: '2026-12-16T07:12:00+01:00' })).toMatch(/^Alarm · 16\.12\., \d{2}:\d{2}$/)
     expect(alertText({ kind: 'source_back', sent_at: '2026-12-16T07:20:00+01:00' })).toMatch(/^Entwarnung · /)
+    expect(alertText({ kind: 'source_silent', sent_at: '2026-12-16T07:20:00+01:00' })).toMatch(/^Alarm, nur Stille · /)
+    expect(alertText({ kind: 'sound_back', sent_at: '2026-12-16T07:20:00+01:00' })).toMatch(/^Entwarnung · /)
+    expect(alertText({ kind: 'source_rejected', sent_at: '2026-12-16T07:20:00+01:00' })).toMatch(/^Warnung, Anmeldungen abgelehnt · /)
   })
 
   it('zeigt Hörer, Störungen und Sender mit Zustand, Störungen oben und getönt', async () => {
