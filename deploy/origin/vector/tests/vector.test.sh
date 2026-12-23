@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prüft den Weg des Zugriffsprotokolls: Vector liefert jede Zeile genau einmal an control, auch wenn control zuerst mit
-# 503 antwortet und die Datei zwischendurch gedreht wird; logrotate.sh dreht, erreicht den Prozess mit USR1 und entfernt
+# 503, 401, 403 oder 413 antwortet und die Datei zwischendurch gedreht wird; überlange Angaben kürzt er vorher; logrotate.sh dreht, erreicht den Prozess mit USR1 und entfernt
 # alte Dateien nach LOG_RETENTION_DAYS (Vorgabe und anderer Wert).
 # Braucht Docker. Abbilder über VECTOR_IMAGE, PYTHON_IMAGE, ALPINE_IMAGE.
 set -uo pipefail
@@ -32,14 +32,15 @@ line() { printf '{"ClientHost":"203.0.113.%d","RequestPath":"/visador/mp3?src=te
 
 # Konfiguration prüfen, wie compose.yaml Vector startet.
 vector_env=(-e NODE_NAME=origin-test -e "INGEST_TOKEN=$TOKEN" -e "CONTROL_INGEST_URL=http://$RUN-mock:8080/api/ingest/access-log"
-  -e VECTOR_BUFFER_MAX_BYTES=268435488 -e VECTOR_BATCH_MAX_EVENTS=4 -e VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true)
+  -e VECTOR_BUFFER_MAX_BYTES=268435488 -e VECTOR_BATCH_MAX_EVENTS=4 -e VECTOR_MAX_FIELD_LENGTH=1000 -e VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true)
 config="$(cat "$ORIGIN/vector/vector.yaml")"
 out="$(docker run --rm "${vector_env[@]}" -v "$RUN-logs:/logs" --entrypoint sh "$VECTOR_IMAGE" \
-  -c 'printf "%s" "$0" > /tmp/vector.yaml && vector validate --skip-healthchecks /tmp/vector.yaml' "$config" 2>&1)"
+  -c 'printf "%s" "$0" > /tmp/vector.yaml && vector validate --deny-warnings --skip-healthchecks /tmp/vector.yaml' "$config" 2>&1)"
 report $? "vector validate mit der konfiguration aus deploy/origin" "$out"
 
-# Attrappe: zwei Mal 503, danach 202.
-docker run -d --name "$RUN-mock" --network "$RUN" -v "$RUN-out:/out" -e MOCK_FAILURES=2 -e "MOCK_TOKEN=$TOKEN" \
+# Attrappe: 503 beim Neustart von control, 401 und 403 bei falschem Token oder Knoten, 413 bei zu kleiner Grenze; danach
+# 202. Alle vier lassen sich beheben, die Zeilen dürfen bis dahin nicht verloren gehen.
+docker run -d --name "$RUN-mock" --network "$RUN" -v "$RUN-out:/out" -e MOCK_FAILURES=503,401,403,413 -e "MOCK_TOKEN=$TOKEN" \
   "$PYTHON_IMAGE" python -c "$(cat "$HERE/mock_ingest.py")" > /dev/null
 
 # Zehn Zeilen, bevor Vector startet; dann Vector.
@@ -57,8 +58,8 @@ got="$(accepted)"
 [ "$(printf '%s\n' "$got" | grep -c '"node": "origin-test"')" = 10 ]
 report $? "zehn zeilen kommen mit knoten an" "$got"
 rejected="$(docker run --rm -v "$RUN-out:/out" "$ALPINE_IMAGE" sh -c 'wc -l < /out/rejected 2>/dev/null || echo 0' | tr -d ' ')"
-[ "$rejected" = 2 ]
-report $? "zwei lieferungen mit 503 abgelehnt und wiederholt" "abgelehnt: $rejected"
+[ "$rejected" = 4 ]
+report $? "vier lieferungen mit 503, 401, 403 und 413 abgelehnt und wiederholt" "abgelehnt: $rejected"
 
 # Drehen wie logrotate.sh: umbenennen, Traefik schreibt bis zum USR1 in die alte Datei, danach in die neue.
 logs "mv /logs/access.log /logs/access.log.20261217T000000Z && printf '%s\n' '$(line 11)' '$(line 12)' >> /logs/access.log.20261217T000000Z"
@@ -70,6 +71,20 @@ dupes="$(printf '%s\n' "$got" | sed -n 's/.*\\"n\\":\([0-9]*\).*/\1/p' | sort | 
 count="$(printf '%s\n' "$got" | sed -n 's/.*\\"n\\":\([0-9]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')"
 [ "$count" = 15 ] && [ -z "$dupes" ]
 report $? "nach dem drehen kommen alle 15 zeilen genau einmal an" "verschieden: $count, doppelt: ${dupes:-keine}"
+
+# Ein User-Agent mit 20.000 Zeichen: Vector kürzt ihn, damit die Zeile unter der Grenze von control bleibt; der Rest der
+# Zeile bleibt gleich. Eine überlange Zeile ohne JSON geht unverändert weiter, control überspringt sie.
+long="$(head -c 20000 /dev/zero | tr '\0' x)"
+printf '%s\n' "{\"ClientHost\":\"203.0.113.16\",\"RequestPath\":\"/visador/mp3?src=test\",\"request_User-Agent\":\"$long\",\"n\":16}" "kein-json-$long" "$(line 17)" \
+  | logs 'cat >> /logs/access.log'
+wait_for 18
+out="$(docker run --rm -v "$RUN-out:/out" "$PYTHON_IMAGE" python -c '
+import json
+lines = [json.loads(l)["line"] for l in open("/out/accepted.jsonl")]
+row = next(json.loads(l) for l in lines if l.startswith("{") and json.loads(l)["n"] == 16)
+print(len(row["request_User-Agent"]), row["RequestPath"], row["ClientHost"], sum(l.startswith("kein-json-") for l in lines), any("\"n\":17" in l for l in lines))')"
+[ "$out" = "1000 /visador/mp3?src=test 203.0.113.16 1 True" ]
+report $? "vector kürzt überlange angaben und liefert den rest unverändert" "$out"
 
 # logrotate.sh: Prozess „python3“ steht für Traefik und schreibt beim USR1 eine Marke.
 docker run -d --name "$RUN-target" -v "$RUN-logs:/logs" "$PYTHON_IMAGE" python3 -c \

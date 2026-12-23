@@ -34,6 +34,9 @@ class ListenerKeyPeriod
         #[ORM\Column(type: Types::TEXT, nullable: true)]
         private ?string $secret,
         \DateTimeImmutable $now,
+        /** So viele Bit einer IPv6-Adresse zählen in diesem Monat; null: die ganze Adresse (Monate von vor dieser Regel). */
+        #[ORM\Column(type: Types::SMALLINT, nullable: true)]
+        private ?int $ipv6PrefixBits = null,
     ) {
         if (preg_match('~^\d{4}-(0[1-9]|1[0-2])$~', $period) !== 1) {
             throw new \InvalidArgumentException(\sprintf('Der Zeitraum „%s“ hat nicht die Form JJJJ-MM.', $period));
@@ -50,6 +53,11 @@ class ListenerKeyPeriod
     public function secret(): ?string
     {
         return $this->secret;
+    }
+
+    public function ipv6PrefixBits(): ?int
+    {
+        return $this->ipv6PrefixBits;
     }
 
     public function deletedAt(): ?\DateTimeImmutable

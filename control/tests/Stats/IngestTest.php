@@ -25,7 +25,7 @@ final class IngestTest extends ApiTestCase
             ['node' => 'origin', 'line' => '{"a":2}'],
         ], self::ORIGIN);
         $this->assertStatus(202);
-        self::assertSame(['accepted' => 2], $body);
+        self::assertSame(['accepted' => 2, 'skipped' => 0], $body);
 
         $row = $this->db()->fetchAssociative('SELECT id, node, line_count, lines, processed_at FROM ingest_batches');
         self::assertIsArray($row);
@@ -55,7 +55,7 @@ final class IngestTest extends ApiTestCase
 
     public function testEmptyBatchIsAcceptedWithoutWork(): void
     {
-        self::assertSame(['accepted' => 0], $this->json('POST', '/api/ingest/access-log', [], self::ORIGIN));
+        self::assertSame(['accepted' => 0, 'skipped' => 0], $this->json('POST', '/api/ingest/access-log', [], self::ORIGIN));
         $this->assertStatus(202);
         self::assertSame(0, $this->db()->fetchOne('SELECT count(*) FROM ingest_batches'));
         self::assertCount(0, $this->transport()->getSent());
@@ -101,15 +101,30 @@ final class IngestTest extends ApiTestCase
         $this->assertStatus(202);
     }
 
-    public function testLongLineIsExplained(): void
+    /** Vector verwirft eine abgelehnte Lieferung ganz, also darf eine einzelne Zeile sie nie scheitern lassen. */
+    public function testUnusableLinesAreSkippedAndTheRestIsStored(): void
     {
         $this->service(SettingsRegistry::class)->set('stats.ingest_max_line_bytes', 1024, null);
-        $body = $this->json('POST', '/api/ingest/access-log', [['node' => 'origin', 'line' => 'kurz'], ['node' => 'origin', 'line' => str_repeat('x', 1025)]], self::ORIGIN);
-        $this->assertStatus(422);
-        self::assertStringContainsString('Eintrag 2 ist länger als 1024 Byte', $body['error']['message']);
-
-        $this->json('POST', '/api/ingest/access-log', [['node' => 'origin', 'line' => str_repeat('x', 1024)]], self::ORIGIN);
+        $body = $this->json('POST', '/api/ingest/access-log', [
+            ['node' => 'origin', 'line' => 'kurz'],
+            ['node' => 'origin', 'line' => str_repeat('x', 1025)],
+            ['node' => 'origin'],
+            'kein Eintrag',
+            ['node' => 'origin', 'line' => str_repeat('y', 1024)],
+        ], self::ORIGIN);
         $this->assertStatus(202);
+        self::assertSame(['accepted' => 2, 'skipped' => 3], $body);
+        $lines = json_decode((string) $this->db()->fetchOne('SELECT lines FROM ingest_batches'), true);
+        self::assertSame(['kurz', str_repeat('y', 1024)], array_column($lines, 'line'));
+    }
+
+    public function testBatchWithoutUsableLinesIsAcceptedWithoutWork(): void
+    {
+        $this->service(SettingsRegistry::class)->set('stats.ingest_max_line_bytes', 1024, null);
+        $body = $this->json('POST', '/api/ingest/access-log', [['node' => 'origin', 'line' => str_repeat('x', 1025)]], self::ORIGIN);
+        $this->assertStatus(202);
+        self::assertSame(['accepted' => 0, 'skipped' => 1], $body);
+        self::assertSame(0, $this->db()->fetchOne('SELECT count(*) FROM ingest_batches'));
     }
 
     public function testMalformedBodyIsExplained(): void
@@ -121,10 +136,6 @@ final class IngestTest extends ApiTestCase
         $body = $this->json('POST', '/api/ingest/access-log', ['node' => 'origin', 'line' => 'x'], self::ORIGIN);
         $this->assertStatus(422);
         self::assertStringContainsString('Array', $body['error']['message']);
-
-        $body = $this->json('POST', '/api/ingest/access-log', [['node' => 'origin']], self::ORIGIN);
-        $this->assertStatus(422);
-        self::assertStringContainsString('Eintrag 1', $body['error']['message']);
     }
 
     public function testShortTokenInConfigurationIsExplained(): void

@@ -120,7 +120,7 @@ final readonly class PeriodCloser
             $station,
             $period,
             $number,
-            $this->figures->rules(),
+            $this->figures->rules($period),
             $this->figures->figures($station->id()->toRfc4122(), $period),
             $this->clock->now(),
             $actor,

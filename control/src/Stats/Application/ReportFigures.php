@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Stats\Application;
 
 use App\Settings\Application\SettingsRegistry;
+use Doctrine\DBAL\Connection;
 
 /**
  * Stellt die Kennzahlen eines Monats und den Regelstand für eine Fassung zusammen.
@@ -14,7 +15,7 @@ final readonly class ReportFigures
     /** Gruppierungen, die eine Fassung enthält. */
     public const GROUPS = ['day', 'weekday', 'region', 'city', 'channel', 'stream', 'player', 'device', 'show'];
 
-    public function __construct(private KpiQuery $kpis, private SettingsRegistry $settings)
+    public function __construct(private KpiQuery $kpis, private SettingsRegistry $settings, private Connection $db)
     {
     }
 
@@ -60,17 +61,22 @@ final readonly class ReportFigures
      *
      * @return array<string, mixed>
      */
-    public function rules(): array
+    public function rules(string $period): array
     {
+        $bits = $this->db->fetchOne('SELECT ipv6_prefix_bits FROM stats_listener_keys WHERE period = ?', [$period]);
+
         return [
             'min_session_duration_seconds' => $this->settings->int('stats.min_session_duration'),
             'session_merge_gap_seconds' => $this->settings->int('stats.session_merge_gap'),
             'bot_patterns' => $this->settings->list('stats.bot_patterns'),
+            'bot_exceptions' => $this->settings->list('stats.bot_exceptions'),
             'exclude_missing_user_agent' => $this->settings->get('stats.exclude_missing_user_agent') === true,
             'excluded_asns' => $this->settings->list('stats.excluded_asns'),
             'excluded_networks_count' => \count($this->settings->list('stats.excluded_networks')),
             'platform_patterns' => $this->settings->list('stats.platform_patterns'),
             'default_channel' => $this->settings->string('stats.default_channel'),
+            // null: In diesem Monat zählte die ganze Adresse.
+            'ipv6_prefix_bits' => is_numeric($bits) ? (int) $bits : null,
         ];
     }
 }

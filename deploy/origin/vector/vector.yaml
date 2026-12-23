@@ -21,7 +21,25 @@ transforms:
     type: remap
     inputs: [access_log]
     source: |
-      . = {"node": "${NODE_NAME}", "line": string!(.message)}
+      line = string!(.message)
+      # Ein überlanger User-Agent, Referer oder Pfad sprengte die Grenze, bis zu der control eine Zeile annimmt. Gekürzt
+      # zählt der Hörer trotzdem; alle übrigen Zeilen bleiben Zeichen für Zeichen, wie Traefik sie schrieb.
+      if length(line) > ${VECTOR_MAX_FIELD_LENGTH} {
+        entry, err = parse_json(line)
+        if err == null && is_object(entry) {
+          if is_string(entry."request_User-Agent") {
+            entry."request_User-Agent" = truncate!(entry."request_User-Agent", ${VECTOR_MAX_FIELD_LENGTH})
+          }
+          if is_string(entry.request_Referer) {
+            entry.request_Referer = truncate!(entry.request_Referer, ${VECTOR_MAX_FIELD_LENGTH})
+          }
+          if is_string(entry.RequestPath) {
+            entry.RequestPath = truncate!(entry.RequestPath, ${VECTOR_MAX_FIELD_LENGTH})
+          }
+          line = encode_json(entry)
+        }
+      }
+      . = {"node": "${NODE_NAME}", "line": line}
 
 sinks:
   control:
@@ -38,6 +56,11 @@ sinks:
     batch:
       max_events: ${VECTOR_BATCH_MAX_EVENTS}
       timeout_secs: 5
+    # Von sich aus verwirft Vector eine Lieferung bei jedem Fehler 4xx. Falsches Token (401), falscher Knoten (403),
+    # control im Umbau (404) und zu viele Zeilen (413) lassen sich beheben; bis dahin bleiben die Zeilen im Puffer.
+    retry_strategy:
+      type: custom
+      status_codes: [401, 403, 404, 408, 413, 429, 500, 502, 503, 504]
     request:
       # Ohne Obergrenze: Zeilen gehen erst verloren, wenn der Puffer voll ist.
       retry_attempts: 9223372036854775807
