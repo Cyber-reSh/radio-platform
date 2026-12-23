@@ -51,6 +51,8 @@ final class Definitions
                 'Kommen so lange keine Daten vom Sendeprogramm, gilt die Verbindung als getrennt.', 2, 120, 'Sekunden'),
             new SettingDefinition('encoder.silence_after_seconds', 'Stille bis zum Ersatzprogramm', SettingDefinition::TYPE_INT, 30,
                 'Kommt von der Zuspielung so lange nur Stille, läuft das Ersatzprogramm.', 5, 600, 'Sekunden'),
+            new SettingDefinition('encoder.silence_threshold_db', 'Schwelle für Stille', SettingDefinition::TYPE_INT, -40,
+                'Leiser als dieser Pegel gilt die Zuspielung als still. Rauscht eine Leitung auch ohne Programm, hilft ein höherer Wert, etwa -35. Eine Änderung startet die Encoder aller Sender neu.', -80, -20, 'dB'),
             new SettingDefinition('encoder.silence_check_seconds', 'Abstand der Prüfung auf Stille', SettingDefinition::TYPE_INT, 1,
                 'In diesem Abstand sieht der Encoder nach, ob von der Zuspielung Ton kommt, und meldet einen Wechsel an die Steuerung. Eine Änderung startet die Encoder aller Sender neu.', 1, 60, 'Sekunden'),
             new SettingDefinition('encoder.icy_metadata_charset', 'Zeichensatz der Titel von Shoutcast-Sendeprogrammen', SettingDefinition::TYPE_STRING, 'ISO-8859-1',

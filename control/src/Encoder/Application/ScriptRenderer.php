@@ -119,6 +119,7 @@ final readonly class ScriptRenderer
             'metadata_charset' => self::CHARSETS[$this->settings->string('encoder.metadata_charset')] ?? 'UTF-8',
             'source_timeout' => $this->settings->int('encoder.source_timeout_seconds'),
             'silence_after' => $this->settings->int('encoder.silence_after_seconds'),
+            'silence_threshold' => $this->settings->int('encoder.silence_threshold_db'),
             'silence_check' => $this->settings->int('encoder.silence_check_seconds'),
             'fallback_reload' => $this->settings->int('encoder.fallback_reload_seconds'),
             'events_timeout' => $this->settings->int('encoder.events_timeout_seconds'),

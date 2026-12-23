@@ -106,10 +106,35 @@ live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
 # Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
 decoded = ffmpeg.decode.audio(live)
 
-# Sendet die Quelle nur Stille, gilt sie nach 5 Sekunden als ausgefallen.
-# start_blank und track_sensitive=false: Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton
-# auf Sendung. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder 5 Sekunden Stille.
-program = blank.strip(id="programm", max_blank=5., start_blank=true, track_sensitive=false, decoded)
+# Sendet die Quelle nur Stille, gilt sie nach 5 Sekunden als ausgefallen (blank.strip liest sie dabei weiter).
+# Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton auf Sendung; bis dahin läuft das
+# Ersatzprogramm. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder 5 Sekunden Stille.
+# blank.strip fragt die Schwelle je Frame ab, direkt nachdem es den Pegel dieses Frames gemessen hat. So endet das Warten
+# genau mit dem ersten Frame, der lauter ist. Von vorn beginnt es, sobald die Quelle keine Daten mehr hat: Nach einer
+# Trennung läuft erst ihr Puffer leer, und bei einem schnellen neuen Verbinden geht die Sendung ohne Unterbrechung weiter.
+awaiting_sound = ref(true)
+silence_threshold = -40.
+frame_levels = ref(fun () -> (null : [float]?))
+def current_threshold() =
+  if awaiting_sound() then
+    levels = frame_levels()
+    levels = levels() ?? []
+    if list.exists(fun (level) -> level > silence_threshold, levels) then
+      awaiting_sound := false
+    end
+  end
+  silence_threshold
+end
+audible = blank.strip(id="programm", max_blank=5., threshold=current_threshold, track_sensitive=false, decoded)
+frame_levels := audible.dB_levels
+def on_air() =
+  if not live.is_ready() then
+    awaiting_sound := true
+  end
+  audible.is_ready() and not awaiting_sound()
+end
+# override: on_air fragt die Verfügbarkeit selbst ab. Ohne die Angabe liefe es nur, solange die Quelle Daten hat.
+program = source.available(id="programm_ab_ton", override=true, audible, on_air)
 
 # Stille und ihr Ende gehen an die Steuerung; daran hängen Alarm und Leitstand. Direkt nach dem Verbinden gilt die Quelle
 # noch als stumm, bis der erste Ton da ist. Deshalb zählt Stille erst, wenn die Quelle 5 Sekunden lang Daten liefert.
@@ -118,7 +143,7 @@ def check_silence() =
     if silence_ready_at() < 0. then
       silence_ready_at := time()
     end
-    if program.is_blank() then
+    if awaiting_sound() or audible.is_blank() then
       if silence_state() != "silent" and time() - silence_ready_at() >= 5. then
         silence_state := "silent"
         log.important(label="quelle", "Von der Quelle kommt seit 5 Sekunden nur Stille. Bis wieder Ton kommt, läuft das Ersatzprogramm.")

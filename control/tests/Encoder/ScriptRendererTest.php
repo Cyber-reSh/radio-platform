@@ -43,19 +43,23 @@ final class ScriptRendererTest extends ApiTestCase
 
     /**
      * Der Encoder meldet Stille und ihr Ende an die Steuerung; daran hängen Alarm und Leitstand. Nach jedem Verbinden meldet
-     * er den Zustand neu. start_blank und track_sensitive halten das Ersatzprogramm auf Sendung, bis wirklich Ton kommt.
+     * er den Zustand neu. Bis zum ersten Ton nach jedem Verbinden ist die Quelle nicht verfügbar; so bleibt das Ersatzprogramm auf Sendung.
      */
     public function testScriptReportsSilenceForPushAndPull(): void
     {
         $settings = $this->service(SettingsRegistry::class);
         $settings->set('encoder.silence_after_seconds', 45, null);
         $settings->set('encoder.silence_check_seconds', 3, null);
+        $settings->set('encoder.silence_threshold_db', -52, null);
         foreach ([
             $this->fixtureStation('test', 'Testsender', 8100),
             $this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'),
         ] as $station) {
             $script = $this->render($station);
-            self::assertStringContainsString('program = blank.strip(id="programm", max_blank=45., start_blank=true, track_sensitive=false, decoded)', $script);
+            self::assertStringContainsString('audible = blank.strip(id="programm", max_blank=45., threshold=current_threshold, track_sensitive=false, decoded)', $script);
+            self::assertStringContainsString('program = source.available(id="programm_ab_ton", override=true, audible, on_air)', $script);
+            self::assertStringContainsString("silence_threshold = -52.\n", $script);
+            self::assertStringContainsString("  if not live.is_ready() then\n    awaiting_sound := true\n  end\n  audible.is_ready() and not awaiting_sound()\n", $script);
             self::assertStringContainsString('send_event("silence_started", [("seconds", "45")])', $script);
             self::assertStringContainsString('send_event("silence_ended", [])', $script);
             self::assertStringContainsString('thread.run(every=3., check_silence)', $script);
