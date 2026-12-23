@@ -37,7 +37,7 @@ trait StatsFixtures
         }
     }
 
-    private function session(Station $station, string $listener, string $start, string $end, string $stream, string $channel, string $region, ?string $player, bool $counted = true): void
+    private function session(Station $station, string $listener, string $start, string $end, string $stream, string $channel, string $region, ?string $player, bool $counted = true, ?string $device = null): void
     {
         $startedAt = new \DateTimeImmutable($start);
         $endedAt = new \DateTimeImmutable($end);
@@ -51,6 +51,7 @@ trait StatsFixtures
             'region' => $region,
             'channel' => $channel,
             'player' => $player,
+            'device' => $device,
             'streams' => json_encode([$this->streamIdOf($station, $stream)], \JSON_THROW_ON_ERROR),
             'counted' => $counted ? 'true' : 'false',
             'excluded_reason' => $counted ? null : 'bot',

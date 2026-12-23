@@ -253,14 +253,7 @@ final readonly class KpiQuery
                 $peaks[$row['weekday'].'-'.$row['hour_of_day']] = (int) $row['peak'];
             }
         }
-        $elapsed = [];
-        $now = $this->clock->now();
-        $since = $this->recordedFrom($filter);
-        for ($cursor = $filter->from->setTimezone(new \DateTimeZone('UTC')); $cursor < $filter->to && $cursor < $now; $cursor = $cursor->modify('+1 hour')) {
-            $local = $cursor->setTimezone($zone);
-            $key = $local->format('N').'-'.(int) $local->format('G');
-            $elapsed[$key] = ($elapsed[$key] ?? 0) + $this->elapsedSeconds($cursor->getTimestamp(), $cursor->getTimestamp() + 3600, $since);
-        }
+        $elapsed = $this->elapsedByWeekHour($filter);
 
         $rows = [];
         for ($weekday = 1; $weekday <= 7; ++$weekday) {
@@ -281,6 +274,25 @@ final readonly class KpiQuery
         }
 
         return $rows;
+    }
+
+    /**
+     * Erfasste Sekunden des Zeitraums je Wochentag (1 = Montag) und Stunde in Ortszeit.
+     *
+     * @return array<string, int> Schlüssel „Wochentag-Stunde“, etwa „1-17“
+     */
+    public function elapsedByWeekHour(StatsFilter $filter): array
+    {
+        $elapsed = [];
+        $now = $this->clock->now();
+        $since = $this->recordedFrom($filter);
+        for ($cursor = $filter->from->setTimezone(new \DateTimeZone('UTC')); $cursor < $filter->to && $cursor < $now; $cursor = $cursor->modify('+1 hour')) {
+            $local = $cursor->setTimezone(self::zone());
+            $key = $local->format('N').'-'.(int) $local->format('G');
+            $elapsed[$key] = ($elapsed[$key] ?? 0) + $this->elapsedSeconds($cursor->getTimestamp(), $cursor->getTimestamp() + 3600, $since);
+        }
+
+        return $elapsed;
     }
 
     /**
@@ -480,7 +492,7 @@ final readonly class KpiQuery
     }
 
     /** @return array<string, string> Stream-ID → Kürzel der Vorlage */
-    private function streamLabels(string $stationId): array
+    public function streamLabels(string $stationId): array
     {
         $labels = [];
         foreach ($this->db->fetchAllAssociative(

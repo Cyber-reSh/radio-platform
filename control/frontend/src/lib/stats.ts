@@ -47,6 +47,48 @@ export interface StatsResponse {
   rows: StatsRow[]
 }
 
+/** Hörgewohnheiten: Tage der Woche und Aufteilung, wie die API sie nennt. */
+export type HabitDays = 'all' | 'workdays' | 'weekend'
+export type HabitMedium = 'device' | 'player' | 'channel' | 'stream'
+
+export interface HabitHour {
+  hour: number
+  /** null: Diese Stunde ist im Zeitraum nicht erfasst. */
+  sessions: number | null
+  listening_seconds: number | null
+  average_concurrent: number | null
+  /** Median der Sitzungen, die in dieser Stunde begannen. */
+  typical_duration_seconds: number | null
+}
+
+export interface HabitDuration { duration: string; sessions: number; sessions_percent: number | null; listening_seconds: number }
+
+export interface HabitMediumRow {
+  /** Leer: unbekannt; null: die übrigen Medien zusammen (others). */
+  medium: string | null
+  others: number
+  sessions: number
+  listening_seconds: number
+  share_percent: number | null
+  typical_duration_seconds: number | null
+  strongest_hour: number
+  /** Hörsekunden je Stunde des Tages. */
+  hours: number[]
+}
+
+export interface HabitsResponse {
+  station: string
+  from: string
+  to: string
+  days: HabitDays
+  by: HabitMedium
+  sessions: number
+  typical_duration_seconds: number | null
+  hours: HabitHour[]
+  durations: HabitDuration[]
+  media: HabitMediumRow[]
+}
+
 export interface StatsQuery { from: string; to: string; stream: string; channel: string }
 
 export type PresetKey = 'this_month' | 'last_month' | 'last_7' | 'last_30' | 'today'
@@ -138,6 +180,26 @@ export function change(now: number | null | undefined, before: number | null | u
 }
 
 export const WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']
+
+/** Stunde des Tages als Spanne, etwa „07–08 Uhr“. */
+export function hourSpan(hour: number): string {
+  return `${String(hour).padStart(2, '0')}–${String((hour + 1) % 24).padStart(2, '0')} Uhr`
+}
+
+/** Obere Grenze einer Achse: eine runde Zahl ab dem größten Wert. */
+export function axisCeiling(max: number): number {
+  if (max <= 0) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(max))
+
+  return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((step) => step * magnitude >= max) ?? 10) * magnitude
+}
+
+const axisNumber = new Intl.NumberFormat('de-DE', { maximumSignificantDigits: 3 })
+
+/** Beschriftung einer Achse; auch die halbe Höhe steht genau da, etwa „7,5“. */
+export function axisLabel(value: number): string {
+  return axisNumber.format(value)
+}
 
 /** Bezeichnung einer Zeile der Aufteilung, etwa „Hamburg, DE“ oder „unbekannt“. */
 export function rowLabel(row: StatsRow, group: string, names: Record<string, string> = {}): string {

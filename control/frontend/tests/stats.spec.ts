@@ -8,6 +8,8 @@ import type { StationDetail } from '../src/types'
 enableAutoUnmount(afterEach)
 
 const station = { slug: 'visador', name: 'Visador Radio' } as StationDetail
+/** Die Hörgewohnheiten prüft habits.spec.ts; hier bleiben sie leer. */
+const noHabits = { days: 'all', by: 'device', sessions: 0, typical_duration_seconds: null, hours: [], durations: [], media: [] }
 
 function totals(sessions: number, seconds: number) {
   return {
@@ -25,6 +27,7 @@ function respondRunning(): void {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (String(url).endsWith('/streams')) return json({ streams: [] })
+    if (String(url).includes('/stats/habits')) return json(noHabits)
     const group = new URL(String(url), 'http://x').searchParams.get('group')
     const empty = { sessions: null, listening_seconds: null, average_concurrent: null }
     const rows = group === 'weekday'
@@ -46,6 +49,7 @@ function respond(sessions: number, comparison = true): string[] {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     calls.push(String(url))
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (String(url).includes('/stats/habits')) return json(noHabits)
     if (String(url).endsWith('/streams')) {
       return json({ streams: [{ template: 'aac-high', name: 'AAC hoch', urls: [{ channel: 'web', label: 'Web-Player', url: 'x' }, { channel: 'radiode', label: 'radio.de', url: 'y' }] }] })
     }
