@@ -363,7 +363,7 @@ report $? "compose.yaml nimmt das icecast-abbild von deploy.sh, sonst das tag de
 : > "$WORK/calls.log"
 out="$(run rollback 2>&1)"; rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$WORK/state/current-version")" = 0.1.0 ] && [ "$(cat "$WORK/state/previous-version")" = 0.2.0 ] \
-  && ! grep -qE 'pg_restore -U|migrate' "$WORK/calls.log"
+  && ! grep -qE 'pg_restore --no-owner|migrate' "$WORK/calls.log"
 report $? "rollback startet 0.1.0 und lässt die datenbank" "$out"
 
 # restore ohne --yes ändert nichts.
@@ -374,9 +374,27 @@ out="$(run restore "$file" 2>&1)"; rc=$?
 report $? "restore ohne --yes fragt nur nach" "$out"
 : > "$WORK/calls.log"
 out="$(run restore "$file" --yes 2>&1)"; rc=$?
-order="$(grep -oE 'pg_dump|stop control|pg_restore -U|up -d' "$WORK/calls.log" | uniq | tr '\n' ',')"
-[ $rc -eq 0 ] && [ "$order" = "pg_dump,stop control,pg_restore -U,up -d," ]
-report $? "restore sichert zuerst, hält an, stellt her, startet" "$order $out"
+restore_order() { grep -oE 'pg_dump|pg_restore --list|stop control|pg_restore --no-owner|run --rm migrate|up -d' "$WORK/calls.log" | uniq | tr '\n' ','; }
+order="$(restore_order)"
+[ $rc -eq 0 ] && [ "$order" = "pg_restore --list,pg_dump,pg_restore --list,stop control,pg_restore --no-owner,run --rm migrate,up -d," ]
+report $? "restore prüft die datei, sichert, hält an, ersetzt, migriert, startet" "$order $out"
+# Scheitert ein Schritt, laufen die Dienste danach mit dem Stand davor.
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='pg_restore --list' run restore "$file" --yes 2>&1)"; rc=$?
+[ $rc -ne 0 ] && [ "$(restore_order)" = "pg_restore --list," ] && grep -q "ist leer oder unlesbar. Nichts wurde geändert" <<< "$out"
+report $? "restore mit unlesbarer datei hält nichts an" "$(restore_order) $out"
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='pg_restore --no-owner' run restore "$file" --yes 2>&1)"; rc=$?
+[ $rc -ne 0 ] && [[ "$(restore_order)" == *"stop control,pg_restore --no-owner,up -d," ]] && grep -q "blieb unverändert. Die Dienste laufen wieder" <<< "$out"
+report $? "scheitert das ersetzen, starten die dienste wieder" "$(restore_order) $out"
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL='run --rm migrate' run restore "$file" --yes 2>&1)"; rc=$?
+[ $rc -ne 0 ] && [[ "$(restore_order)" == *"pg_restore --no-owner,run --rm migrate,pg_restore --no-owner,up -d," ]] && grep -q "Der Stand davor gilt wieder. Die Dienste laufen wieder" <<< "$out"
+report $? "scheitert die migration, kommt der stand davor zurück" "$(restore_order) $out"
+: > "$WORK/calls.log"
+out="$(MOCK_FAIL=' stop control' run restore "$file" --yes 2>&1)"; rc=$?
+[ $rc -ne 0 ] && [[ "$(restore_order)" == *"stop control,up -d," ]] && grep -q "ließen sich nicht anhalten. Nichts wurde geändert" <<< "$out"
+report $? "lassen sich die dienste nicht anhalten, bleibt die datenbank unberührt" "$(restore_order) $out"
 
 # Falsche Eingaben mit verständlicher Meldung.
 out="$(run deploy latest 2>&1)"; grep -q "MAJOR.MINOR.PATCH" <<< "$out"

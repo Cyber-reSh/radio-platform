@@ -119,7 +119,9 @@ keinen neuen Bau. Fehlt das Abbild doch, baut Docker es beim Start aus dem Tag d
 
 Sicherungen liegen unter `DEPLOY_STATE_DIR/backup` als `radio-<zeit>-<version>.dump` (Format `pg_dump -Fc`). Vor jedem
 Update entsteht eine; `BACKUP_KEEP` legt fest, wie viele bleiben (0 behält alle). Daten, die zwischen Sicherung und
-`restore` entstanden sind, stehen nur noch in der Sicherung, die `restore` vorher anlegt.
+`restore` entstanden sind, stehen nur noch in der Sicherung, die `restore` vorher anlegt. Die Datenbank wird in einem
+Schritt ersetzt und danach auf das Schema der laufenden Version gebracht. Scheitert dabei etwas, gilt wieder der Stand
+davor, und alle Dienste starten von selbst.
 
 Nach jedem erfolgreichen Ausrollen räumt `deploy.sh` auf, damit die Platte nicht vollläuft. Von den Abbildern der
 Plattform (control, icecast, balancer, Encoder) bleiben die laufende und die vorige Version, aufgefüllt mit den neuesten

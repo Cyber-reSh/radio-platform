@@ -87,7 +87,9 @@ dc up -d --wait > /dev/null 2>&1 || { echo "FEHLER Die Platzhalter starten nicht
 dc exec -T s3 mkdir -p /data/radio
 sql "CREATE TABLE users (id int PRIMARY KEY, is_operator boolean); INSERT INTO users VALUES (1, true);
      CREATE TABLE schema_versions (version text); INSERT INTO schema_versions VALUES ('1');
-     CREATE TABLE stations (id serial PRIMARY KEY, name text); INSERT INTO stations (name) VALUES ('Prüfsender')"
+     CREATE TABLE stations (id serial PRIMARY KEY, name text); INSERT INTO stations (name) VALUES ('Prüfsender');
+     CREATE TABLE sessions (id int, at date, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+     CREATE TABLE sessions_202612 PARTITION OF sessions FOR VALUES FROM ('2026-12-01') TO ('2027-01-01'); INSERT INTO sessions VALUES (1, '2026-12-24')"
 dc exec -T control sh -c 'mkdir -p /fallback/visador && echo Ersatz > "/fallback/visador/Nacht über.mp3"'
 
 run render > /dev/null
@@ -139,6 +141,27 @@ dump="$(ls "$WORK/state/backup/"remote-*.dump | head -n 1)"; head -c $(($(wc -c 
 replace_database 0.2.0 "$WORK/cut.dump" > /dev/null 2>&1; rc=$?
 [ $rc -ne 0 ] && [ "$(sql 'SELECT count(*) FROM stations')" = 2 ]
 report $? "eine unvollständige datei lässt die datenbank unverändert" "rc=$rc"
+
+# restore mit einer Sicherung von diesem Server: Tabellen in Teilen nach Monat, dazu eine Tabelle aus einer neueren Version.
+content() { sql "SELECT (SELECT string_agg(name, ',' ORDER BY id) FROM stations) || ' ' || (SELECT string_agg(version, ',' ORDER BY version) FROM schema_versions) || ' ' || (SELECT count(*) FROM sessions)"; }
+before="$(content)"
+control_id="$(running control)"
+out="$(run restore "$WORK/cut.dump" --yes)"; rc=$?
+[ $rc -ne 0 ] && grep -qF 'ist leer oder unlesbar. Nichts wurde geändert' <<< "$out" && [ "$(content)" = "$before" ] && [ "$(running control)" = "$control_id" ]
+report $? "restore mit einem abgeschnittenen inhaltsverzeichnis hält nichts an" "$(content) $out"
+# Hier ist nur das Ende der Daten weg; das Verzeichnis der Sicherung liest sich noch.
+head -c $(($(wc -c < "$dump") - 10)) "$dump" > "$WORK/cut-data.dump"
+out="$(run restore "$WORK/cut-data.dump" --yes)"; rc=$?
+[ $rc -ne 0 ] && grep -qF 'blieb unverändert. Die Dienste laufen wieder' <<< "$out" && [ "$(content)" = "$before" ] && [ -n "$(running control)" ]
+report $? "restore mit einer unvollständigen datei ändert nichts und startet die dienste wieder" "$(content) $out"
+newer="$(ls "$WORK/state/backup/"radio-*-0.2.0.dump | head -n 1)"
+out="$(run restore "$newer" --yes)"; rc=$?
+[ $rc -ne 0 ] && grep -qF 'Der Stand davor gilt wieder. Die Dienste laufen wieder' <<< "$out" && [ "$(content)" = "$before" ] && [ -n "$(running control)" ]
+report $? "scheitert die migration, holt restore den stand davor zurück" "$(content) $out"
+out="$(run restore "$dump" --yes)"; rc=$?
+report $rc "restore läuft durch" "$out"
+[ "$(content)" = "Prüfsender 1,2 1" ] && [ -n "$(running control)" ]
+report $? "die sicherung ist zurück, die migration lief, die dienste laufen" "$(content)"
 
 # Rückweg auf 0.1.0: Für diese Version gibt es kein Abbild der Sicherung.
 out="$(run rollback)"; rc=$?; [ $rc -eq 0 ] && grep -qF 'Version 0.1.0 startet ohne die tägliche Sicherung' <<< "$out" && [ -z "$(running backup)" ] && [ -n "$(running control)" ]
