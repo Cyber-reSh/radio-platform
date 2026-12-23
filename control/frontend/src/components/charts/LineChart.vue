@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
+import { axisCeiling, axisLabel } from '@/lib/stats'
 
 /**
  * Verlauf als Linie mit Fläche; ohne Wert (null) bleibt eine Lücke. Die Werte stehen zusätzlich als Tabelle unter „Werte
@@ -19,16 +20,7 @@ const bottom = 24
 const plotW = width - left - right
 const plotH = height - top - bottom
 
-const max = computed(() => Math.max(0, ...props.points.map((p) => p.value ?? 0)))
-/** Obere Grenze der Achse: eine runde Zahl über dem größten Wert. */
-const ceiling = computed(() => {
-  const m = max.value
-  if (m <= 0) return 1
-  const magnitude = 10 ** Math.floor(Math.log10(m))
-  const step = [1, 2, 2.5, 5, 10].find((s) => s * magnitude >= m) ?? 10
-
-  return step * magnitude
-})
+const ceiling = computed(() => axisCeiling(Math.max(0, ...props.points.map((p) => p.value ?? 0))))
 const x = (i: number): number => left + (props.points.length > 1 ? (plotW * i) / (props.points.length - 1) : plotW / 2)
 const y = (v: number): number => top + plotH * (1 - v / ceiling.value)
 /** Zusammenhängende Abschnitte mit Werten. */
@@ -49,7 +41,7 @@ const lines = computed(() => parts.value.filter((part) => part.length > 1).map((
   return { line, area: `${part[0]!.x.toFixed(1)},${top + plotH} ${line} ${part[part.length - 1]!.x.toFixed(1)},${top + plotH}` }
 }))
 const dots = computed(() => parts.value.filter((part) => part.length === 1).map((part) => part[0]!))
-const ticks = computed(() => [0, 0.5, 1].map((f) => ({ y: y(ceiling.value * f), label: new Intl.NumberFormat('de-DE', { maximumFractionDigits: ceiling.value < 5 ? 1 : 0 }).format(ceiling.value * f) })))
+const ticks = computed(() => [0, 0.5, 1].map((f) => ({ y: y(ceiling.value * f), label: axisLabel(ceiling.value * f) })))
 /** Höchstens sieben Beschriftungen auf der Zeitachse. */
 const labels = computed(() => {
   const every = Math.max(1, Math.ceil(props.points.length / 7))

@@ -264,15 +264,38 @@
 .rp-bar { display: block; height: 6px; margin: 6px 0 2px; border-radius: 3px; background: var(--bc-sunken); overflow: hidden; }
 .rp-bar > span { display: block; height: 100%; background: var(--bc-magenta); }
 .rp-bars td:first-child { min-width: 12rem; }
+.rp-habits__kpis .bc-kpi__value { overflow-wrap: anywhere; }
+.rp-habits__title { margin: 14px 0 0; font-size: .95rem; }
+.rp-habits .rp-stats__head .rp-habits__title { margin: 0; }
+.rp-habits > .rp-stats__head ~ .rp-stats__head { margin-top: 14px; }
+.rp-hours { display: grid; grid-template: 168px auto / auto minmax(0, 1fr); gap: 4px 8px; padding-top: 8px; }
+.rp-hours__axis { position: relative; min-width: 2rem; }
+.rp-hours__axis span { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; line-height: 1; color: var(--bc-text-quiet); font-variant-numeric: tabular-nums; }
+.rp-hours__plot { position: relative; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); }
+.rp-hours__line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--bc-chart-grid); }
+.rp-hours__slot { position: relative; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; }
+.rp-hours__slot:hover { background: var(--bc-hover); }
+.rp-hours__bar { width: 100%; max-width: 24px; min-height: 1px; border-radius: 4px 4px 0 0; background: var(--bc-magenta); }
+.rp-hours__labels { grid-column: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 11px; color: var(--bc-text-quiet); }
 .rp-week { margin: 0; }
 .rp-week__scroll { position: relative; overflow-x: auto; }
 .rp-week__grid { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 34rem; table-layout: fixed; font-size: 11px; }
 .rp-week__grid th:first-child { width: 2rem; }
+.rp-week__grid--wide { min-width: 40rem; }
+.rp-week__grid--wide th:first-child { width: 8rem; }
+.rp-week__grid--wide tbody th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-week__grid thead th { overflow: visible; white-space: nowrap; }
 .rp-week__grid th { color: var(--bc-text-quiet); font-weight: 400; text-align: left; padding: 0 4px 0 0; }
 .rp-week__grid td { padding: 0; height: 20px; position: relative; }
 .rp-week__cell { position: absolute; inset: 0; border-radius: 2px; background: var(--bc-magenta); }
 .rp-week__cell--empty { background: none; border: 1px solid var(--bc-rule); }
+/* Auf dem Handy passt der ganze Tag ins Bild. */
+@media (max-width: 640px) {
+  .rp-habits__kpis > :last-child { grid-column: 1 / -1; }
+  .rp-week__grid, .rp-week__grid--wide { min-width: 0; border-spacing: 1px; }
+  .rp-week__grid th:first-child { width: 1.5rem; }
+  .rp-week__grid--wide th:first-child { width: 5.5rem; }
+}
 
 /* Sendeplan ---------------------------------------------------------------------------------------------------------- */
 .rp-week-plan { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); margin: 12px 0 0; padding: 0; list-style: none; }

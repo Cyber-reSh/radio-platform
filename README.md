@@ -72,6 +72,9 @@ Jeder Stream des Players trägt `?src=<kennung>`. Die Statistik zeigt die Hörer
 welche Seite gehört wird. Statt der Hörer-Adresse kann der Player eine eigene Domain des Senders nutzen, sobald DNS und
 Zertifikat dort geprüft sind.
 
+Unter „Hörgewohnheiten“ steht im Reiter „Statistik“, zu welcher Uhrzeit, wie lange und worüber gehört wird: nach Gerät,
+Player, Verbreitungsweg oder Stream, für alle Tage, Montag bis Freitag oder das Wochenende, auch als CSV.
+
 Die Pegelanzeige misst den laufenden Ton im Browser. Wo der Browser keine Tondaten liefert, etwa auf dem iPhone, zeigt
 sie die Messwerte des Encoders. Der Player setzt keine Cookies und speichert nur die Lautstärke im Browser. Cover
 sucht control serverseitig über die iTunes-Suche (oder MusicBrainz, Einstellung `player.cover_source`); der Browser

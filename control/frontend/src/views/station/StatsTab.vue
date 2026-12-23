@@ -6,6 +6,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import LineChart, { type LinePoint } from '@/components/charts/LineChart.vue'
 import BarTable, { type BarRow } from '@/components/charts/BarTable.vue'
 import WeekGrid from '@/components/charts/WeekGrid.vue'
+import ListeningHabits from '@/components/ListeningHabits.vue'
 import { api, errorMessage } from '@/api'
 import {
   PRESETS, change, formatConcurrent, formatDuration, formatHours, formatInt, formatPercent, presetRange, rangeDays, rowLabel, statsParams,
@@ -47,6 +48,7 @@ const channels = computed(() => {
   for (const stream of streams.value) for (const url of stream.urls) names[url.channel] = url.label
   return names
 })
+const streamNames = computed(() => Object.fromEntries(streams.value.map((stream) => [stream.template, stream.name])))
 const unit = computed(() => (rangeDays(query.value.from, query.value.to) <= 2 ? 'hour' : 'day'))
 const totals = computed(() => timeline.value?.totals ?? null)
 /** Datum des Beginns der Erfassung, wenn sie den Vorzeitraum nicht abdeckt; sonst null. */
@@ -247,6 +249,8 @@ onMounted(async () => {
           <h3 id="stats-week" class="rp-subtitle">Wochenraster</h3>
           <WeekGrid :rows="weekday.rows" title="Wochenraster" />
         </section>
+
+        <ListeningHabits :slug="station.slug" :query="query" :names="{ channel: channels, stream: streamNames }" />
 
         <section class="rp-stats__section" aria-labelledby="stats-breakdown">
           <div class="rp-stats__head">

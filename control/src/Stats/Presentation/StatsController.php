@@ -9,6 +9,7 @@ use App\Shared\Application\ApiException;
 use App\Stations\Application\StationAccess;
 use App\Stations\Domain\Station;
 use App\Stats\Application\KpiQuery;
+use App\Stats\Application\ListeningHabits;
 use App\Stats\Application\StatsFilter;
 use App\Stats\Application\TrackStats;
 use Psr\Clock\ClockInterface;
@@ -32,12 +33,16 @@ final readonly class StatsController
         'share_percent' => 'Anteil an den Hörstunden (%)', 'show' => 'Sendung', 'occurrences' => 'Termine',
         'average_listeners' => 'Hörer je Termin im Durchschnitt', 'played_at' => 'Beginn', 'artist' => 'Interpret',
         'title' => 'Titel', 'raw_title' => 'Titel wie gesendet', 'listeners' => 'Hörer',
+        'duration' => 'Hördauer', 'sessions_percent' => 'Anteil an den Sitzungen (%)', 'typical_duration_seconds' => 'Typische Hördauer (Minuten)',
+        'strongest_hour' => 'Stärkste Stunde',
     ];
+    private const HABIT_TABLES = ['hours', 'durations', 'media', 'media_hours'];
 
     public function __construct(
         private StationAccess $access,
         private KpiQuery $kpis,
         private TrackStats $tracks,
+        private ListeningHabits $habits,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
     ) {
@@ -106,6 +111,79 @@ final readonly class StatsController
         [$filter] = $this->filter($station, $request);
 
         return $this->csvResponse($this->tracks->rows($filter), $station, $filter, 'titel');
+    }
+
+    /** Wann, wie lange und worüber gehört wird (days: all, workdays, weekend; by: device, player, channel, stream). */
+    #[Route('/api/stations/{slug}/stats/habits', name: 'api_stats_habits', methods: ['GET'])]
+    public function habits(string $slug, Request $request): JsonResponse
+    {
+        $station = $this->access->view($slug);
+        [$filter] = $this->filter($station, $request);
+        $days = self::choice($request, 'days', array_keys(ListeningHabits::DAYS), 'Die Auswahl der Tage');
+        $by = self::choice($request, 'by', array_keys(ListeningHabits::MEDIA), 'Die Aufteilung');
+
+        return new JsonResponse([
+            'station' => $station->slug(),
+            'from' => $filter->from->format('Y-m-d'),
+            'to' => $filter->to->modify('-1 day')->format('Y-m-d'),
+            'days' => $days,
+            'by' => $by,
+        ] + $this->habits->measure($filter, $days, $by));
+    }
+
+    #[Route('/api/stations/{slug}/stats/habits.csv', name: 'api_stats_habits_csv', methods: ['GET'])]
+    public function habitsCsv(string $slug, Request $request): Response
+    {
+        $station = $this->access->view($slug);
+        [$filter] = $this->filter($station, $request);
+        $days = self::choice($request, 'days', array_keys(ListeningHabits::DAYS), 'Die Auswahl der Tage');
+        $by = self::choice($request, 'by', array_keys(ListeningHabits::MEDIA), 'Die Aufteilung');
+        $table = self::choice($request, 'table', self::HABIT_TABLES, 'Die Tabelle');
+        $habits = $this->habits->measure($filter, $days, $by);
+        $rows = match ($table) {
+            'hours' => $habits['hours'],
+            'durations' => $habits['durations'],
+            default => [],
+        };
+        foreach ($table === 'media' || $table === 'media_hours' ? $habits['media'] : [] as $medium) {
+            $name = [$by => $medium['medium'] ?? \sprintf('Weitere (%d)', $medium['others'])];
+            if ($table === 'media') {
+                $rows[] = $name + [
+                    'sessions' => $medium['sessions'],
+                    'listening_seconds' => $medium['listening_seconds'],
+                    'share_percent' => $medium['share_percent'],
+                    'typical_duration_seconds' => $medium['typical_duration_seconds'],
+                    'strongest_hour' => $medium['strongest_hour'],
+                ];
+                continue;
+            }
+            foreach ($medium['hours'] as $hour => $seconds) {
+                $rows[] = $name + ['hour' => $hour, 'listening_seconds' => $seconds];
+            }
+        }
+
+        return $this->csvResponse($rows, $station, $filter, implode('-', ['hoergewohnheiten', $table, ...(str_starts_with($table, 'media') ? [$by] : []), ...($days === 'all' ? [] : [$days])]));
+    }
+
+    /**
+     * Auswahl aus einer festen Liste; ohne Angabe gilt der erste Wert.
+     *
+     * @template T of string
+     *
+     * @param non-empty-list<T> $allowed
+     *
+     * @return T
+     */
+    private static function choice(Request $request, string $parameter, array $allowed, string $what): string
+    {
+        $value = $request->query->getString($parameter, $allowed[0]);
+        foreach ($allowed as $candidate) {
+            if ($candidate === $value) {
+                return $candidate;
+            }
+        }
+
+        throw ApiException::invalid(\sprintf('%s „%s“ gibt es nicht. Möglich sind: %s.', $what, $value, implode(', ', $allowed)), [$parameter => 'Unbekannter Wert.']);
     }
 
     /** @return array<string, mixed>|null */
@@ -201,12 +279,13 @@ final readonly class StatsController
 
         return match ($column) {
             'listening_seconds' => number_format((int) $value / 3600, 2, ',', ''),
-            'average_duration_seconds' => number_format((int) $value / 60, 1, ',', ''),
-            'average_concurrent', 'share_percent' => number_format((float) $value, $column === 'share_percent' ? 1 : 2, ',', ''),
+            'average_duration_seconds', 'typical_duration_seconds' => number_format((int) $value / 60, 1, ',', ''),
+            'average_concurrent' => number_format((float) $value, 2, ',', ''),
+            'share_percent', 'sessions_percent' => number_format((float) $value, 1, ',', ''),
             'weekday' => self::WEEKDAYS[(int) $value] ?? (string) $value,
             'played_at' => (new \DateTimeImmutable((string) $value))->format('d.m.Y H:i:s'),
             'average_listeners' => number_format((float) $value, 1, ',', ''),
-            'hour' => \sprintf('%02d:00', (int) $value),
+            'hour', 'strongest_hour' => \sprintf('%02d:00', (int) $value),
             'country', 'region', 'city', 'channel', 'stream', 'player', 'device', 'artist', 'title' => $value === '' ? 'unbekannt' : (string) $value,
             default => (string) $value,
         };
