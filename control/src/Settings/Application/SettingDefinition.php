@@ -16,7 +16,7 @@ final readonly class SettingDefinition
 
     /**
      * @param int|string|bool|list<string> $default
-     * @param list<string>|null $allowed     erlaubte Werte bei Texten
+     * @param list<string>|list<int>|null $allowed erlaubte Werte bei Texten und ganzen Zahlen
      * @param string|null       $itemPattern Muster für einen Text oder jeden Eintrag einer Liste
      */
     public function __construct(

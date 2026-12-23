@@ -137,6 +137,9 @@ final class SettingsRegistry implements ResetInterface
                 if (($d->min !== null && $value < $d->min) || ($d->max !== null && $value > $d->max)) {
                     throw new SettingValidationError(sprintf('Der Wert für „%s“ muss zwischen %d und %d%s liegen.', $label, $d->min, $d->max, $d->unit !== '' ? ' '.$d->unit : ''), $d->key);
                 }
+                if ($d->allowed !== null && !\in_array($value, $d->allowed, true)) {
+                    throw new SettingValidationError(sprintf('Für „%s“ sind nur diese Werte erlaubt: %s%s.', $label, implode(', ', $d->allowed), $d->unit !== '' ? ' '.$d->unit : ''), $d->key);
+                }
 
                 return $value;
 

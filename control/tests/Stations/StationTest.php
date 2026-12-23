@@ -104,6 +104,40 @@ final class StationTest extends ApiTestCase
         $this->assertStatus(200);
     }
 
+    /** Liquidsoap beendet sich bei einer Bitrate, die es bei MP3 nicht gibt, samt allen Streams des Senders. */
+    public function testMp3TemplatesOnlyTakeBitratesOfTheFormat(): void
+    {
+        $this->login($this->createUser());
+        $body = $this->json('PATCH', '/api/stream-templates/mp3', ['bitrate' => 100]);
+        $this->assertStatus(422);
+        self::assertSame('MP3 mit 44100 Hz gibt es mit 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256 und 320 kbps. Wähle einen dieser Werte.', $body['error']['message']);
+        self::assertArrayHasKey('bitrate', $body['error']['fields']);
+
+        // 144 kbps gibt es nur bei den niedrigen Abtastraten, 320 kbps nur bei den hohen.
+        $this->json('PATCH', '/api/stream-templates/mp3', ['bitrate' => 144]);
+        $this->assertStatus(422);
+        $this->json('PATCH', '/api/stream-templates/mp3', ['bitrate' => 144, 'samplerate' => 22050]);
+        $this->assertStatus(200);
+        $this->json('PATCH', '/api/stream-templates/mp3', ['bitrate' => 320]);
+        $this->assertStatus(422);
+        // Wer nur die Abtastrate ändert, bekommt dieselbe Prüfung.
+        $this->json('PATCH', '/api/stream-templates/mp3', ['samplerate' => 48000]);
+        $this->assertStatus(422);
+        $this->json('PATCH', '/api/stream-templates/mp3', ['samplerate' => 48000, 'bitrate' => 320]);
+        $this->assertStatus(200);
+
+        // Ein anderer Codec bringt seine alte Bitrate mit; AAC selbst nimmt jeden Wert.
+        $this->json('PATCH', '/api/stream-templates/aac-high', ['bitrate' => 100]);
+        $this->assertStatus(200);
+        $this->json('PATCH', '/api/stream-templates/aac-high', ['codec' => 'mp3']);
+        $this->assertStatus(422);
+
+        $bitrates = $this->json('GET', '/api/stream-templates')['mp3_bitrates'];
+        self::assertSame(320, max($bitrates['44100']));
+        self::assertSame(160, max($bitrates['22050']));
+        self::assertNotContains(8, $bitrates['22050']);
+    }
+
     public function testMismatchDisablesPassthrough(): void
     {
         $station = $this->createStation();

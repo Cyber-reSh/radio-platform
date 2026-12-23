@@ -95,7 +95,7 @@ onMounted(load)
           <span v-else class="bc-formgrid__label">{{ setting.label }}</span>
           <div>
             <select v-if="setting.allowed" :id="`setting-${setting.key}`" v-model="drafts[setting.key]" class="bc-select" :aria-invalid="!!errors[setting.key]" :aria-describedby="describedBy(errors[setting.key], `setting-${setting.key}`, `setting-${setting.key}-hint`)">
-              <option v-for="option in setting.allowed" :key="option" :value="option">{{ option }}</option>
+              <option v-for="option in setting.allowed" :key="option" :value="option">{{ option }}{{ setting.unit ? ` ${setting.unit}` : '' }}</option>
             </select>
             <template v-else-if="setting.type === 'int'">
               <div class="bc-addon">

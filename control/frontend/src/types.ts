@@ -129,7 +129,7 @@ export interface Setting {
   min: number | null
   max: number | null
   unit: string | null
-  allowed: string[] | null
+  allowed: string[] | number[] | null
   item_hint: string | null
 }
 

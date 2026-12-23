@@ -61,6 +61,14 @@ final class SettingsRegistryTest extends ApiTestCase
         $this->registry->set('encoder.icy_metadata_charset', 'KOI8-R', null);
     }
 
+    public function testAllowedNumbersAreEnforced(): void
+    {
+        $this->registry->set('sound.preview_bitrate', '128', null);
+        self::assertSame(128, $this->registry->get('sound.preview_bitrate'));
+        $this->expectExceptionMessage('Für „Bitrate des Vorhör-Streams“ sind nur diese Werte erlaubt: 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 kbps.');
+        $this->registry->set('sound.preview_bitrate', 100, null);
+    }
+
     public function testChangeIsAudited(): void
     {
         $user = $this->createUser();

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Settings\Application;
 
+use App\Encoder\Domain\Mp3Bitrates;
+
 /**
  * Alle Laufzeit-Einstellungen mit ihren Vorgaben an einer Stelle. Der übrige Code liest nur SettingsRegistry::get().
  * Einstellungen für das Ausrollen (Adressen, Ports, Tokens) stehen in deploy/origin/.env.example.
@@ -129,7 +131,8 @@ final class Definitions
             new SettingDefinition('sound.preview_max_seconds', 'Längstes Vorhören am Stück', SettingDefinition::TYPE_INT, 1800,
                 'Nach dieser Zeit beendet die Steuerung einen Vorhör-Abruf. Ein Klick auf Vorhören startet ihn neu.', 60, 7200, 'Sekunden'),
             new SettingDefinition('sound.preview_bitrate', 'Bitrate des Vorhör-Streams', SettingDefinition::TYPE_INT, 192,
-                'MP3-Bitrate, mit der der Vorhör-Stream kodiert wird. Eine Änderung startet alle Encoder einmal neu.', 64, 320, 'kbps'),
+                'MP3-Bitrate, mit der der Vorhör-Stream kodiert wird. Eine Änderung startet alle Encoder einmal neu.', 64, 320, 'kbps',
+                allowed: array_values(array_filter(Mp3Bitrates::forSamplerate(44100), static fn (int $rate): bool => $rate >= 64))),
             new SettingDefinition('sound.agc_range_db', 'Regelbereich des Regelverstärkers', SettingDefinition::TYPE_INT, 12,
                 'So weit hebt oder senkt der Regelverstärker höchstens. Eine Änderung startet alle Encoder einmal neu.', 3, 24, 'dB'),
             new SettingDefinition('sound.agent_timeout_ms', 'Wartezeit auf den Encoder', SettingDefinition::TYPE_INT, 2000,

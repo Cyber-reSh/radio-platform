@@ -290,7 +290,7 @@ describe('Vorlage ändern', () => {
 
   async function editTemplate(calls: Call[]) {
     respond({
-      '/api/stream-templates': { templates: [template] },
+      '/api/stream-templates': { templates: [template], mp3_bitrates: { 22050: [96, 128, 144], 44100: [96, 128, 320] } },
       '/api/stream-templates/mp3/impact': { stations: [{ slug: 'luebeck', name: 'Radio Lübeck', listeners: 3 }, { slug: 'wismar', name: 'wismar.fm', listeners: null }], listeners: 3, listeners_unknown: 1 },
     }, calls)
     const wrapper = mount(TemplatesView)
@@ -311,6 +311,22 @@ describe('Vorlage ändern', () => {
     answerConfirm(false)
     await flushPromises()
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
+  })
+
+  it('bietet bei MP3 nur die Bitraten an, die es bei der Abtastrate gibt', async () => {
+    const wrapper = await editTemplate([])
+    const options = () => wrapper.findAll('select#tpl-bitrate option').map((o) => o.attributes('value'))
+    expect(options()).toEqual(['96', '128', '320'])
+    await wrapper.get('#tpl-bitrate').setValue(320)
+    await wrapper.get('#tpl-samplerate').setValue(22050)
+    expect(options()).toEqual(['96', '128', '144'])
+    // 320 kbps gibt es hier nicht: der nächstliegende Wert steht da und wird auch gespeichert.
+    expect((wrapper.get('#tpl-bitrate').element as HTMLSelectElement).value).toBe('144')
+    await wrapper.get('#tpl-codec').setValue('aac')
+    expect(wrapper.find('input#tpl-bitrate').exists()).toBe(true)
+    await wrapper.get('#tpl-bitrate').setValue(100)
+    await wrapper.get('#tpl-codec').setValue('mp3')
+    expect((wrapper.get('#tpl-bitrate').element as HTMLSelectElement).value).toBe('96')
   })
 
   it('speichert einen neuen Namen ohne Rückfrage, der Name steht nicht im Skript', async () => {
