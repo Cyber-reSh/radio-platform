@@ -16,8 +16,8 @@ final class SvgChart
     private const FONT = 'DejaVu Sans, sans-serif';
 
     /**
-     * @param list<float|int> $values
-     * @param list<string>    $labels eine Beschriftung je Wert; gezeigt wird jede siebte
+     * @param list<float|int|null> $values null lässt eine Lücke, etwa vor Beginn der Erfassung
+     * @param list<string>         $labels eine Beschriftung je Wert; gezeigt wird jede siebte
      */
     public static function line(array $values, array $labels, string $color, string $title, string $description, int $width = 680, int $height = 200): string
     {
@@ -28,11 +28,14 @@ final class SvgChart
         $plotH = $height - $bottom - $top;
         $max = max(1, ...array_map('floatval', $values ?: [0]));
         $count = max(1, \count($values) - 1);
-        $points = [];
+        $parts = [];
+        $part = 0;
         foreach ($values as $i => $value) {
-            $x = $left + $plotW * $i / $count;
-            $y = $top + $plotH * (1 - (float) $value / $max);
-            $points[] = \sprintf('%.1f,%.1f', $x, $y);
+            if ($value === null) {
+                ++$part;
+                continue;
+            }
+            $parts[$part][] = [$left + $plotW * $i / $count, $top + $plotH * (1 - (float) $value / $max)];
         }
         $svg = self::open($width, $height, $title, $description);
         foreach ([0, 0.5, 1] as $step) {
@@ -40,10 +43,15 @@ final class SvgChart
             $svg .= \sprintf('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="%s" stroke-width="1"/>', $left, $y, $width - 10, $y, self::GRID);
             $svg .= self::text($left - 6, $y + 4, self::number($max * $step), 'end');
         }
-        if ($points !== []) {
-            $area = \sprintf('%d,%d ', $left, $top + $plotH).implode(' ', $points).\sprintf(' %.1f,%d', $left + $plotW * (\count($values) - 1) / $count, $top + $plotH);
+        foreach ($parts as $points) {
+            if (\count($points) === 1) {
+                $svg .= \sprintf('<circle cx="%.1f" cy="%.1f" r="3" fill="%s"/>', $points[0][0], $points[0][1], $color);
+                continue;
+            }
+            $line = implode(' ', array_map(static fn (array $p): string => \sprintf('%.1f,%.1f', $p[0], $p[1]), $points));
+            $area = \sprintf('%.1f,%d %s %.1f,%d', $points[0][0], $top + $plotH, $line, $points[\count($points) - 1][0], $top + $plotH);
             $svg .= \sprintf('<polygon points="%s" fill="%s" fill-opacity="0.15"/>', $area, $color);
-            $svg .= \sprintf('<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>', implode(' ', $points), $color);
+            $svg .= \sprintf('<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>', $line, $color);
         }
         foreach ($labels as $i => $label) {
             if ($i % 7 === 0) {
@@ -75,7 +83,8 @@ final class SvgChart
     }
 
     /**
-     * Wochenraster: 7 Zeilen (Montag bis Sonntag), 24 Spalten (Stunden), Deckkraft nach Wert.
+     * Wochenraster: 7 Zeilen (Montag bis Sonntag), 24 Spalten (Stunden), Deckkraft nach Wert. Stunden ohne Wert bekommen
+     * nur einen Rahmen.
      *
      * @param array<int, array<int, float>> $values [Wochentag 1–7][Stunde 0–23]
      */
@@ -98,7 +107,11 @@ final class SvgChart
             $y = $top + ($day - 1) * $cellH;
             $svg .= self::text($left - 6, $y + 13, $label, 'end');
             for ($hour = 0; $hour < 24; ++$hour) {
-                $value = $values[$day][$hour] ?? 0.0;
+                $value = $values[$day][$hour] ?? null;
+                if ($value === null) {
+                    $svg .= \sprintf('<rect x="%.1f" y="%.1f" width="%.1f" height="%d" fill="none" stroke="%s"/>', $left + $hour * $cellW + 0.5, $y + 0.5, $cellW - 2, $cellH - 2, self::GRID);
+                    continue;
+                }
                 $opacity = $max > 0 ? 0.08 + 0.92 * $value / $max : 0.08;
                 $svg .= \sprintf('<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" fill-opacity="%.2f"/>', $left + $hour * $cellW, $y, $cellW - 1, $cellH - 1, $color, $opacity);
             }

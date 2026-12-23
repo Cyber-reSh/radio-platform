@@ -40,6 +40,7 @@ final readonly class ReportFigures
             $rows[$group] = $this->kpis->rows($filter, $group);
         }
 
+        $since = $this->kpis->recordedSince($stationId);
         $previousMonth = new StatsFilter($stationId, $from->modify('-1 month'), $from);
 
         return [
@@ -47,6 +48,8 @@ final readonly class ReportFigures
             'from' => $from->format('Y-m-d'),
             'to' => $from->modify('last day of this month')->format('Y-m-d'),
             'timezone' => $from->getTimezone()->getName(),
+            // Begann die Erfassung erst im Monat, rechnen die Durchschnitte ab dort; der Bericht nennt den Tag.
+            'recorded_from' => $since !== null && $since > $from ? $since->setTimezone($from->getTimezone())->format('Y-m-d') : null,
             'totals' => $this->kpis->totals($filter),
             // Ohne vollständig erfassten Vergleichsmonat steht in den Mediadaten kein Vergleich (Issue 80).
             'previous_month' => $this->kpis->covers($previousMonth) ? $this->kpis->totals($previousMonth) : null,
@@ -67,6 +70,8 @@ final readonly class ReportFigures
 
         return [
             'min_session_duration_seconds' => $this->settings->int('stats.min_session_duration'),
+            // Hördauer je Sitzung, die im Zeitraum lief. Fassungen ohne diese Angabe teilten durch die begonnenen Sitzungen.
+            'average_duration_basis' => 'active_sessions',
             'session_merge_gap_seconds' => $this->settings->int('stats.session_merge_gap'),
             'bot_patterns' => $this->settings->list('stats.bot_patterns'),
             'bot_exceptions' => $this->settings->list('stats.bot_exceptions'),

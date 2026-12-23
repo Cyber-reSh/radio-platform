@@ -7,7 +7,11 @@ namespace App\Tests\Stats;
 use App\Accounts\Domain\Membership;
 use App\Settings\Application\SettingsRegistry;
 use App\Stations\Domain\Station;
+use App\Stats\Application\Aggregator;
 use App\Tests\Support\ApiTestCase;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\NativeClock;
 
 final class StatsControllerTest extends ApiTestCase
 {
@@ -55,8 +59,8 @@ final class StatsControllerTest extends ApiTestCase
         self::assertStringContainsString('statistik-visador-2026-12-01-2026-12-01-region.csv', (string) $response->headers->get('Content-Disposition'));
         $lines = explode("\r\n", trim((string) $response->getContent()));
         self::assertSame("\u{FEFF}Land;Region;Sitzungen;Hörstunden;Durchschnittliche Hördauer (Minuten);Anteil an den Hörstunden (%)", $lines[0]);
-        // 6660 s = 1,85 h; 6660 / 2 = 3330 s = 55,5 min.
-        self::assertSame('DE;Mecklenburg-Vorpommern;2;1,85;55,5;78,7', $lines[1]);
+        // 6660 s = 1,85 h, verteilt auf A, C und D: 2220 s = 37 min.
+        self::assertSame('DE;Mecklenburg-Vorpommern;2;1,85;37,0;78,7', $lines[1]);
         self::assertSame('DE;Schleswig-Holstein;1;0,50;30,0;21,3', $lines[2]);
     }
 
@@ -67,6 +71,43 @@ final class StatsControllerTest extends ApiTestCase
         $lines = explode("\r\n", trim((string) $this->client->getResponse()->getContent()));
         self::assertCount(1 + 7 * 24, $lines);
         self::assertSame('Dienstag;00:00;1;0,83;0,83;2', $lines[1 + 24]);
+    }
+
+    /** Bei gleichbleibenden Hörern zeigt der Vergleich um halb eins keine Veränderung (Issue 205). */
+    public function testRunningPeriodsAreComparedUpToTheSameTime(): void
+    {
+        foreach (['2026-12-07', '2026-12-08'] as $day) {
+            for ($hour = 0; $hour < ($day === '2026-12-08' ? 12 : 24); ++$hour) {
+                $start = new \DateTimeImmutable(\sprintf('%s %02d:00:00', $day, $hour));
+                $this->session($this->station, 'a', $start->format('Y-m-d H:i:s'), $start->modify('+30 minutes')->format('Y-m-d H:i:s'), 'mp3', 'web', 'Hamburg', 'VLC');
+            }
+        }
+        $this->session($this->station, 'b', '2026-12-08 12:05:00', '2026-12-08 12:20:00', 'mp3', 'web', 'Hamburg', 'VLC');
+        $aggregator = $this->service(Aggregator::class);
+        $aggregator->markRange($this->station->id()->toRfc4122(), new \DateTimeImmutable('2026-12-07'), new \DateTimeImmutable('2026-12-08 13:00'));
+        while ($aggregator->run() > 0) {
+        }
+        $this->login($this->createUser());
+        try {
+            Clock::set(new MockClock('2026-12-08 12:30:00', 'Europe/Berlin'));
+            $today = $this->json('GET', '/api/stations/visador/stats?from=2026-12-08&to=2026-12-08');
+            $this->assertStatus(200);
+            self::assertSame('2026-12-08T12:00:00+01:00', $today['compared_until']);
+            self::assertSame(13, $today['totals']['sessions'], 'Die Anzeige selbst reicht bis jetzt');
+            self::assertSame([12, 12 * 1800], [$today['compared']['sessions'], $today['compared']['listening_seconds']]);
+            self::assertSame([12, 12 * 1800], [$today['previous']['sessions'], $today['previous']['listening_seconds']]);
+
+            $yesterday = $this->json('GET', '/api/stations/visador/stats?from=2026-12-07&to=2026-12-07');
+            self::assertSame([null, null], [$yesterday['compared_until'], $yesterday['compared']], 'Ein abgeschlossener Tag wird ganz verglichen');
+            self::assertSame(0, $yesterday['previous']['sessions']);
+
+            // In der ersten Stunde eines Zeitraums gibt es noch nichts zu vergleichen.
+            Clock::set(new MockClock('2026-12-08 00:20:00', 'Europe/Berlin'));
+            $early = $this->json('GET', '/api/stations/visador/stats?from=2026-12-08&to=2026-12-08');
+            self::assertSame([null, null, null], [$early['compared'], $early['previous'], $early['previous_year']]);
+        } finally {
+            Clock::set(new NativeClock());
+        }
     }
 
     public function testInvalidInputIsExplained(): void

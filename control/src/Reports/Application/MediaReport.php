@@ -35,15 +35,20 @@ final readonly class MediaReport
         [$year, $month] = array_map('intval', explode('-', $version->period()));
         $counted = \sprintf('Gezählt werden Sitzungen ab %d Sekunden Dauer; Verbindungen mit Pausen bis %d Sekunden gelten als eine Sitzung.', $min, $gap);
 
+        $recordedFrom = $figures['recorded_from'] ?? null;
+        $recorded = \is_string($recordedFrom) ? ' Die Erfassung begann am '.(new \DateTimeImmutable($recordedFrom))->format('d.m.Y').'; gerechnet wird ab dort.' : '';
+
         $figureList = [
             self::figure('sessions', 'Sitzungen', $totals, $previous, $lastYear, static fn (float $v): string => self::int($v),
                 'Gezählte Sitzungen, die im Monat beginnen. '.$counted),
             self::figure('listening_hours', 'Hörstunden', $totals, $previous, $lastYear, static fn (float $v): string => self::decimal($v, 1),
                 'Summe der Hördauer im Monat. Eine Sitzung über die Monatsgrenze zählt mit dem Anteil, der in den Monat fällt.'),
             self::figure('average_duration_seconds', 'Durchschnittliche Hördauer', $totals, $previous, $lastYear, static fn (float $v): string => self::duration($v),
-                'Hörsekunden im Monat geteilt durch die Zahl der Sitzungen.'),
+                ($rules['average_duration_basis'] ?? null) === 'active_sessions'
+                    ? 'Hörsekunden im Monat geteilt durch die Zahl der Sitzungen, die im Monat liefen.'
+                    : 'Hörsekunden im Monat geteilt durch die Zahl der Sitzungen, die im Monat begannen.'),
             self::figure('average_concurrent', 'Gleichzeitige Hörer im Durchschnitt', $totals, $previous, $lastYear, static fn (float $v): string => self::concurrent($v),
-                'Hörsekunden geteilt durch die Sekunden des Monats: so viele Hörer waren im Mittel zugleich dabei.'),
+                'Hörsekunden geteilt durch die Sekunden des Monats: so viele Hörer waren im Mittel zugleich dabei.'.$recorded),
             self::figure('peak_concurrent', 'Gleichzeitige Hörer in der Spitze', $totals, $previous, $lastYear, static fn (float $v): string => self::int($v),
                 'Höchster Stand gleichzeitiger Hörer in einer Viertelstunde des Monats.'),
         ];
@@ -64,8 +69,8 @@ final readonly class MediaReport
 
         $top = $this->settings->int('reports.top_rows');
         $sections = [
-            $this->daily(self::list($rows['day'] ?? []), $color),
-            $this->weekdays(self::list($rows['weekday'] ?? []), $color),
+            $this->daily(self::list($rows['day'] ?? []), $color, $recorded),
+            $this->weekdays(self::list($rows['weekday'] ?? []), $color, $recorded),
             $this->breakdown('region', 'Regionen', self::list($rows['region'] ?? []), $top, $color, static fn (array $r): string => self::place($r, ['region', 'country']),
                 'Bundesland oder Region nach der Adresse des Hörers (Datenbank DB-IP Lite). Die Adresse selbst wird danach verworfen.'),
             $this->breakdown('city', 'Städte', self::list($rows['city'] ?? []), $top, $color, static fn (array $r): string => self::place($r, ['city', 'region']),
@@ -154,21 +159,24 @@ final readonly class MediaReport
      *
      * @return array<string, mixed>
      */
-    private function daily(array $days, string $color): array
+    private function daily(array $days, string $color, string $recorded): array
     {
         $rows = array_map(static fn (array $d): array => [
             (new \DateTimeImmutable((string) $d['period']))->format('d.m.'),
-            self::decimal((int) $d['listening_seconds'] / 3600, 1),
-            self::concurrent((float) ($d['average_concurrent'] ?? 0)),
-            self::int((float) ($d['peak_concurrent'] ?? 0)),
+            // Tage ohne Erfassung sind leer; eine 0 heißt: Niemand hat gehört.
+            ...($d['average_concurrent'] === null ? ['–', '–', '–'] : [
+                self::decimal((int) $d['listening_seconds'] / 3600, 1),
+                self::concurrent((float) $d['average_concurrent']),
+                self::int((float) ($d['peak_concurrent'] ?? 0)),
+            ]),
         ], $days);
-        $definition = 'Je Tag in Ortszeit: Hörstunden, gleichzeitige Hörer im Durchschnitt (Hörsekunden geteilt durch die Sekunden des Tages) und in der Spitze (höchste Viertelstunde).';
+        $definition = 'Je Tag in Ortszeit: Hörstunden, gleichzeitige Hörer im Durchschnitt (Hörsekunden geteilt durch die Sekunden des Tages) und in der Spitze (höchste Viertelstunde).'.$recorded;
 
         return [
             'key' => 'day', 'title' => 'Verlauf im Monat', 'definition' => $definition,
             'columns' => ['Tag', 'Hörstunden', 'Gleichzeitig im Schnitt', 'Spitze'], 'rows' => $rows,
             'chart' => SvgChart::line(
-                array_map(static fn (array $d): float => (float) ($d['average_concurrent'] ?? 0), $days),
+                array_map(static fn (array $d): ?float => $d['average_concurrent'] === null ? null : (float) $d['average_concurrent'], $days),
                 array_map(static fn (array $d): string => (new \DateTimeImmutable((string) $d['period']))->format('d.m.'), $days),
                 $color, 'Gleichzeitige Hörer im Durchschnitt je Tag', $definition,
             ),
@@ -180,12 +188,15 @@ final readonly class MediaReport
      *
      * @return array<string, mixed>
      */
-    private function weekdays(array $cells, string $color): array
+    private function weekdays(array $cells, string $color, string $recorded): array
     {
         $values = [];
         $best = [];
         foreach ($cells as $cell) {
-            $value = (float) ($cell['average_concurrent'] ?? 0);
+            if ($cell['average_concurrent'] === null) {
+                continue;
+            }
+            $value = (float) $cell['average_concurrent'];
             $values[(int) $cell['weekday']][(int) $cell['hour']] = $value;
             $best[] = ['weekday' => (int) $cell['weekday'], 'hour' => (int) $cell['hour'], 'value' => $value];
         }
@@ -195,7 +206,7 @@ final readonly class MediaReport
             $days[$b['weekday']].', '.\sprintf('%02d–%02d Uhr', $b['hour'], ($b['hour'] + 1) % 24),
             self::concurrent($b['value']),
         ], \array_slice(array_values(array_filter($best, static fn (array $b): bool => $b['value'] > 0)), 0, 5));
-        $definition = 'Gleichzeitige Hörer im Durchschnitt je Wochentag und Stunde in Ortszeit, gemittelt über die Tage des Monats. Je dunkler, desto mehr Hörer.';
+        $definition = 'Gleichzeitige Hörer im Durchschnitt je Wochentag und Stunde in Ortszeit, gemittelt über die Tage des Monats. Je dunkler, desto mehr Hörer.'.$recorded;
 
         return [
             'key' => 'weekday', 'title' => 'Wochenraster', 'definition' => $definition,
@@ -252,9 +263,11 @@ final readonly class MediaReport
             'rows' => array_map(static fn (array $s): array => [
                 (string) $s['show'],
                 self::int((float) $s['occurrences']),
-                self::decimal((int) $s['listening_seconds'] / 3600, 1),
-                self::concurrent((float) ($s['average_concurrent'] ?? 0)),
-                self::decimal((float) $s['average_listeners'], 1),
+                ...($s['average_concurrent'] === null ? ['–', '–', '–'] : [
+                    self::decimal((int) $s['listening_seconds'] / 3600, 1),
+                    self::concurrent((float) $s['average_concurrent']),
+                    self::decimal((float) $s['average_listeners'], 1),
+                ]),
             ], $shows),
             'chart' => null,
         ];

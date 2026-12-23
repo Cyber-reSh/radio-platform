@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Stats\Application;
 
 /**
- * Zeitraum und Filter einer Auswertung. from und to sind Mitternacht in Ortszeit, to ausschließlich.
+ * Zeitraum und Filter einer Auswertung. from und to sind Mitternacht in Ortszeit, to ausschließlich. Für den Vergleich
+ * mit einem laufenden Zeitraum endet er mitten am Tag (cut): Was bis dahin nicht zu Ende war, gilt als laufend.
  */
 final readonly class StatsFilter
 {
@@ -15,24 +16,34 @@ final readonly class StatsFilter
         public \DateTimeImmutable $to,
         public ?string $streamId = null,
         public ?string $channel = null,
+        public bool $cut = false,
     ) {
         if ($to <= $from) {
             throw new \InvalidArgumentException('Das Ende des Zeitraums muss nach seinem Beginn liegen.');
         }
     }
 
-    /** Gleich langer Zeitraum unmittelbar davor. */
-    public function previous(): self
+    /** Der Teil des Zeitraums bis zu diesem Moment. */
+    public function until(\DateTimeImmutable $moment): self
     {
-        $days = (int) $this->from->diff($this->to)->days;
-
-        return new self($this->stationId, $this->from->modify(\sprintf('-%d days', $days)), $this->from, $this->streamId, $this->channel);
+        return new self($this->stationId, $this->from, $moment, $this->streamId, $this->channel, true);
     }
 
-    /** Derselbe Zeitraum ein Jahr früher. */
-    public function previousYear(): self
+    /** Gleich langer Zeitraum unmittelbar davor; mit $until nur bis zum selben Tag und zur selben Uhrzeit. */
+    public function previous(?\DateTimeImmutable $until = null): self
     {
-        return new self($this->stationId, $this->from->modify('-1 year'), $this->to->modify('-1 year'), $this->streamId, $this->channel);
+        return $this->shifted(\sprintf('-%d days', (int) $this->from->diff($this->to)->days), $until);
+    }
+
+    /** Derselbe Zeitraum ein Jahr früher; mit $until nur bis zum selben Tag und zur selben Uhrzeit. */
+    public function previousYear(?\DateTimeImmutable $until = null): self
+    {
+        return $this->shifted('-1 year', $until);
+    }
+
+    private function shifted(string $shift, ?\DateTimeImmutable $until): self
+    {
+        return new self($this->stationId, $this->from->modify($shift), ($until ?? $this->to)->modify($shift), $this->streamId, $this->channel, $until !== null);
     }
 
     /** Bereich für gleichzeitige Hörer: '' für den Sender, sonst Stream oder Weg; null bei beiden Filtern zugleich. */

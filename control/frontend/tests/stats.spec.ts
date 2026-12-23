@@ -13,7 +13,32 @@ function totals(sessions: number, seconds: number) {
   return {
     sessions, listening_seconds: seconds, listening_hours: seconds / 3600, average_duration_seconds: sessions ? seconds / sessions : null,
     average_concurrent: seconds / 86400, peak_concurrent: sessions ? 3 : 0, listeners: { day: sessions ? 2 : null, week: null, month: null },
+    listeners_running: { day: false, week: false, month: false },
   }
+}
+
+/** Antwort mitten in einem laufenden Tag: verglichen wird bis 12 Uhr, die Woche läuft noch. */
+function respondRunning(): void {
+  const running = (sessions: number, seconds: number) => ({
+    ...totals(sessions, seconds), listeners: { day: 5, week: 9, month: null }, listeners_running: { day: false, week: true, month: false },
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (String(url).endsWith('/streams')) return json({ streams: [] })
+    const group = new URL(String(url), 'http://x').searchParams.get('group')
+    const empty = { sessions: null, listening_seconds: null, average_concurrent: null }
+    const rows = group === 'weekday'
+      ? [{ weekday: 1, hour: 8, ...empty }, { weekday: 1, hour: 9, sessions: 0, listening_seconds: 0, average_concurrent: 0 }, { weekday: 1, hour: 10, sessions: 2, listening_seconds: 3600, average_concurrent: 1 }]
+      : group === 'hour' || group === 'day'
+        ? [{ period: '2026-12-07', ...empty }, { period: '2026-12-08', sessions: 2, listening_seconds: 3600, average_concurrent: 2 }, { period: '2026-12-09', sessions: 2, listening_seconds: 3600, average_concurrent: 1 }]
+        : []
+    return json({
+      station: 'visador', from: '2026-12-01', to: '2026-12-08', timezone: 'Europe/Berlin', group,
+      definitions: { min_session_duration_seconds: 60, session_merge_gap_seconds: 45 },
+      totals: running(13, 9000), compared_until: '2026-12-08T12:00:00+01:00', compared: running(12, 7200), previous: running(12, 7200), previous_year: null,
+      recorded_since: '2026-01-10', rows,
+    })
+  }))
 }
 
 function respond(sessions: number, comparison = true): string[] {
@@ -88,6 +113,30 @@ describe('Statistik', () => {
     const covered = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-17')
     expect(covered.wrapper.find('[data-testid="stats-no-comparison"]').exists()).toBe(false)
     covered.wrapper.unmount()
+  })
+
+  it('vergleicht laufende Zeiträume bis zur selben Uhrzeit und kennzeichnet laufende Wochen (#205)', async () => {
+    respondRunning()
+    const { wrapper } = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-08')
+    const kpi = (key: string) => wrapper.get(`[data-testid="kpi-${key}"]`)
+    expect(kpi('sessions').get('.bc-kpi__value').text()).toBe('13')
+    expect(kpi('sessions').text()).toContain('±0,0 %')
+    expect(wrapper.get('[data-testid="stats-compared-until"]').text()).toBe('Der Zeitraum läuft noch. Verglichen wird bis heute, 12:00 Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit.')
+    expect(kpi('listeners_day').text()).toContain('±0,0 %')
+    expect(kpi('listeners_week').text()).toContain('läuft noch')
+    expect(kpi('listeners_week').text()).not.toContain('%')
+  })
+
+  it('lässt Zeiten ohne Erfassung leer (#206)', async () => {
+    respondRunning()
+    const { wrapper } = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-08')
+    const cells = wrapper.findAll('.rp-week__grid tbody tr')[0]!.findAll('td')
+    expect(cells[8]!.attributes('title')).toBe('Montag, 08–09 Uhr: noch nicht erfasst')
+    expect(cells[8]!.find('.rp-week__cell--empty').exists()).toBe(true)
+    expect(cells[9]!.attributes('title')).toBe('Montag, 09–10 Uhr: 0,00')
+    const chart = wrapper.get('.bc-chart')
+    expect(chart.get('.bc-chart__line').attributes('points')!.split(' ')).toHaveLength(2)
+    expect(wrapper.findAll('.rp-chart-data tbody tr')[0]!.text()).toContain('–')
   })
 
   it('zeigt Kennzahlen mit Vergleich und filtert nach Stream und Weg', async () => {

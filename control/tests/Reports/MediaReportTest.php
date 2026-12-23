@@ -6,6 +6,7 @@ namespace App\Tests\Reports;
 
 use App\Accounts\Domain\Membership;
 use App\Reports\Application\MediaReport;
+use App\Reports\Application\SvgChart;
 use App\Settings\Application\SettingsRegistry;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
@@ -51,6 +52,34 @@ final class MediaReportTest extends ApiTestCase
         // November: A (30.11., 600 s im Monat), g und h.
         self::assertSame('3', $sessions['value']);
         self::assertStringContainsString('DB-IP', $report['attribution']);
+    }
+
+    /** Die Testdaten beginnen am 12.11. um 8 Uhr: Davor bleibt der Bericht leer, statt null Hörer zu behaupten (Issue 206). */
+    public function testDaysBeforeTheRecordingStayEmpty(): void
+    {
+        $this->login($this->createUser());
+        $report = $this->json('GET', '/api/stations/visador/reports/2026-11');
+        self::assertIsArray($report);
+        $figures = array_column($report['figures'], null, 'key');
+        self::assertStringContainsString('Die Erfassung begann am 12.11.2026', $figures['average_concurrent']['definition']);
+        self::assertSame('48 Min. 20 Sek.', $figures['average_duration_seconds']['value'], '8700 Sekunden in drei Sitzungen');
+        self::assertStringContainsString('die im Monat liefen', $figures['average_duration_seconds']['definition']);
+        $sections = array_column($report['sections'], null, 'key');
+        self::assertSame(['11.11.', '–', '–', '–'], $sections['day']['rows'][10]);
+        self::assertSame(['12.11.', '1,5', '0,09', '1'], $sections['day']['rows'][11]);
+        self::assertSame(['13.11.', '0,0', '0,00', '0'], $sections['day']['rows'][12]);
+        self::assertStringContainsString('Die Erfassung begann am 12.11.2026', $sections['day']['definition']);
+        self::assertStringContainsString('Internetanschluss und Player', array_column($report['rules'], 'value', 'label')['Einzelne Hörer']);
+    }
+
+    public function testChartsLeaveGapsWhereNothingWasRecorded(): void
+    {
+        $svg = SvgChart::line([null, null, 2.0, 4.0, null, 1.0], ['a', 'b', 'c', 'd', 'e', 'f'], '#111111', 'Titel', 'Text');
+        self::assertSame(1, substr_count($svg, '<polyline'), 'Zwei Werte nebeneinander ergeben eine Linie');
+        self::assertSame(1, substr_count($svg, '<circle'), 'Ein einzelner Wert ergibt einen Punkt');
+        $grid = SvgChart::grid([1 => [0 => 1.0, 1 => 0.0]], '#d61f7a', 'Titel', 'Text');
+        self::assertSame(2, substr_count($grid, 'fill="#d61f7a"'), 'Nur erfasste Stunden sind gefüllt');
+        self::assertSame(7 * 24 - 2, substr_count($grid, 'fill="none"'));
     }
 
     public function testTopRowsFollowSettings(): void

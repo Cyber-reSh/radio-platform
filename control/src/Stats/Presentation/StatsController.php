@@ -48,6 +48,10 @@ final readonly class StatsController
     {
         $station = $this->access->view($slug);
         [$filter, $group] = $this->filter($station, $request);
+        // Ein laufender Zeitraum wird bis zur letzten vollen Stunde verglichen, der frühere bis zur selben Uhrzeit.
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone(date_default_timezone_get()));
+        $until = $filter->to > $now ? $now->setTime((int) $now->format('G'), 0) : null;
+        $comparable = $until === null || $until > $filter->from;
 
         return new JsonResponse([
             'station' => $station->slug(),
@@ -62,8 +66,10 @@ final readonly class StatsController
             ],
             'totals' => $this->kpis->totals($filter),
             // Vergleiche nur, wenn die Erfassung den Vergleichszeitraum abdeckt; sonst null („kein Vergleich“).
-            'previous' => $this->kpis->covers($filter->previous()) ? $this->kpis->totals($filter->previous()) : null,
-            'previous_year' => $this->kpis->covers($filter->previousYear()) ? $this->kpis->totals($filter->previousYear()) : null,
+            'compared_until' => $comparable ? $until?->format(\DATE_ATOM) : null,
+            'compared' => $comparable && $until !== null ? $this->kpis->totals($filter->until($until)) : null,
+            'previous' => $comparable ? $this->covered($filter->previous($until)) : null,
+            'previous_year' => $comparable ? $this->covered($filter->previousYear($until)) : null,
             'recorded_since' => $this->kpis->recordedSince($filter->stationId)?->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d'),
             'rows' => $this->kpis->rows($filter, $group),
         ]);
@@ -100,6 +106,12 @@ final readonly class StatsController
         [$filter] = $this->filter($station, $request);
 
         return $this->csvResponse($this->tracks->rows($filter), $station, $filter, 'titel');
+    }
+
+    /** @return array<string, mixed>|null */
+    private function covered(StatsFilter $period): ?array
+    {
+        return $this->kpis->covers($period) ? $this->kpis->totals($period) : null;
     }
 
     /** @param list<array<string, string|int|float|null>> $rows */

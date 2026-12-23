@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace App\Tests\Stats;
 
 use App\Settings\Application\SettingsRegistry;
+use App\Stats\Application\Aggregator;
 use App\Stats\Application\KpiQuery;
 use App\Stats\Application\StatsFilter;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\NativeClock;
 
 /** Werte aus der Tabelle in StatsFixtures. */
 final class KpiQueryTest extends ApiTestCase
@@ -20,6 +24,7 @@ final class KpiQueryTest extends ApiTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->at('2027-01-15 12:00:00');
         $this->station = $this->createStation('visador');
         $this->seedSessions($this->station);
     }
@@ -30,7 +35,7 @@ final class KpiQueryTest extends ApiTestCase
         self::assertSame(3, $totals['sessions']);
         self::assertSame(8460, $totals['listening_seconds']);
         self::assertSame(2.4, $totals['listening_hours']);
-        self::assertSame(2820, $totals['average_duration_seconds']);
+        self::assertSame(2115, $totals['average_duration_seconds'], '8460 Sekunden in den vier Sitzungen des Tages: A lief von gestern weiter');
         self::assertSame(round(8460 / 86400, 2), $totals['average_concurrent']);
         self::assertSame(2, $totals['peak_concurrent']);
         self::assertSame(['day' => 3, 'week' => null, 'month' => 3], $totals['listeners'], 'Keine Woche beginnt am Dienstag, dem 01.12.');
@@ -156,6 +161,132 @@ final class KpiQueryTest extends ApiTestCase
         $other = $this->createStation('wismar', 'wismar.fm');
         self::assertNull($this->kpis()->recordedSince($other->id()->toRfc4122()));
         self::assertFalse($this->kpis()->covers(new StatsFilter($other->id()->toRfc4122(), new \DateTimeImmutable('2026-12-01'), new \DateTimeImmutable('2026-12-02'))));
+    }
+
+    protected function tearDown(): void
+    {
+        Clock::set(new NativeClock());
+        parent::tearDown();
+    }
+
+    private function at(string $moment): void
+    {
+        Clock::set(new MockClock($moment, 'Europe/Berlin'));
+    }
+
+    private function aggregate(string $from, string $to): void
+    {
+        $aggregator = $this->service(Aggregator::class);
+        $aggregator->markRange($this->station->id()->toRfc4122(), new \DateTimeImmutable($from), new \DateTimeImmutable($to));
+        while ($aggregator->run() > 0) {
+        }
+    }
+
+    /** Wer schon vorher zuhörte, bringt Hörzeit mit und muss deshalb auch beim Teilen mitzählen (Issue 204). */
+    public function testAverageDurationStaysWithinTheSection(): void
+    {
+        $day = $this->filter('2026-12-01', '2026-12-02');
+        $hours = array_column($this->kpis()->rows($day, 'hour'), 'average_duration_seconds');
+        self::assertSame([1500, 1830, 1800], [$hours[0], $hours[10], $hours[11]], 'Um 11 Uhr begann niemand, C hört eine halbe Stunde weiter');
+        self::assertNull($hours[5], 'Niemand hat gehört');
+        self::assertLessThanOrEqual(3600, max($hours));
+
+        $days = $this->kpis()->rows($this->filter('2026-11-30', '2026-12-02'), 'day');
+        self::assertSame([600, 2115], array_column($days, 'average_duration_seconds'));
+        self::assertSame(2265, $this->kpis()->totals($this->filter('2026-11-30', '2026-12-02'))['average_duration_seconds'], '9060 Sekunden in vier Sitzungen');
+
+        $by = fn (string $group): array => array_column($this->kpis()->rows($day, $group), 'average_duration_seconds');
+        self::assertSame([2220, 1800], $by('region'));
+        self::assertSame([2220, 1800], $by('channel'));
+        self::assertSame([2220, 1800], $by('stream'));
+        self::assertSame([3300, 930], $by('player'));
+        self::assertSame(2220, $this->kpis()->totals($this->filter('2026-12-01', '2026-12-02', channel: 'web'))['average_duration_seconds']);
+    }
+
+    /** Stundenwerte aus der Zeit vor dieser Rechnung bekommen die weiterlaufenden Sitzungen durch die Migration. */
+    public function testMigrationFillsCarriedSessionsOfStoredHours(): void
+    {
+        $read = fn (): array => $this->statsDb()->fetchAllKeyValue(
+            "SELECT to_char(hour AT TIME ZONE 'Europe/Berlin', 'DD HH24') || ' ' || channel, carried_sessions FROM stats_hourly ORDER BY 1",
+        );
+        $expected = $read();
+        self::assertSame(['01 00 radiode' => 0, '01 00 web' => 1, '01 10 web' => 0, '01 11 web' => 1, '30 23 web' => 0], $expected);
+        $this->statsDb()->executeStatement('UPDATE stats_hourly SET carried_sessions = 0');
+        require_once \dirname(__DIR__, 2).'/migrations/Version20261224000002.php';
+        $this->statsDb()->executeStatement(\DoctrineMigrations\Version20261224000002::FILL);
+        self::assertSame($expected, $read());
+    }
+
+    /** Durchschnitte rechnen ab Beginn der Erfassung (30.11., 23 Uhr); davor bleibt alles leer (Issue 206). */
+    public function testAveragesStartWithTheRecording(): void
+    {
+        $filter = $this->filter('2026-11-28', '2026-12-02');
+        self::assertSame(round(9060 / (25 * 3600), 2), $this->kpis()->totals($filter)['average_concurrent']);
+        $days = $this->kpis()->rows($filter, 'day');
+        self::assertSame([null, null, 0.17, 0.1], array_column($days, 'average_concurrent'));
+        self::assertSame([null, null, 1, 3], array_column($days, 'sessions'));
+        self::assertSame([null, null, 600, 8460], array_column($days, 'listening_seconds'));
+        self::assertSame([null, null, 1, 2], array_column($days, 'peak_concurrent'));
+
+        $hours = $this->kpis()->rows($this->filter('2026-11-30', '2026-12-02'), 'hour');
+        self::assertSame([null, null], [$hours[22]['sessions'], $hours[22]['average_concurrent']]);
+        self::assertSame([1, 0.17], [$hours[23]['sessions'], $hours[23]['average_concurrent']]);
+        self::assertSame([0, 0.0], [$hours[24 + 5]['sessions'], $hours[24 + 5]['average_concurrent']], '0 heißt: Niemand hat gehört');
+
+        $grid = $this->kpis()->rows($filter, 'weekday');
+        self::assertSame([null, null, null, null], [$grid[22]['sessions'], $grid[22]['listening_seconds'], $grid[22]['average_concurrent'], $grid[22]['peak_concurrent']], 'Montag, 22 Uhr');
+        self::assertSame([1, 0.17], [$grid[23]['sessions'], $grid[23]['average_concurrent']], 'Montag, 23 Uhr');
+
+        $before = $this->kpis()->totals($this->filter('2026-11-01', '2026-11-08'));
+        self::assertNull($before['average_concurrent']);
+        self::assertNull($before['peak_concurrent']);
+    }
+
+    public function testTheRunningHourCountsWithItsElapsedPart(): void
+    {
+        $this->at('2026-12-01 11:30:00');
+        $filter = $this->filter('2026-12-01', '2026-12-02');
+        self::assertSame(round(8460 / (11.5 * 3600), 2), $this->kpis()->totals($filter)['average_concurrent']);
+        $hours = $this->kpis()->rows($filter, 'hour');
+        self::assertSame(1.0, $hours[11]['average_concurrent'], 'C hört die ganze bisherige Stunde');
+        self::assertNull($hours[12]['sessions'], 'Die Zukunft ist leer');
+        $grid = $this->kpis()->rows($filter, 'weekday');
+        self::assertSame([1.0, null], [$grid[24 + 11]['average_concurrent'], $grid[24 + 12]['average_concurrent']]);
+    }
+
+    /** Eine laufende Woche hat noch nicht alle Hörer und drückte das Mittel (Issue 205). */
+    public function testRunningPeriodsStayOutOfTheListenerAverage(): void
+    {
+        foreach (['a' => '07', 'b' => '08', 'c' => '09', 'd' => '13'] as $listener => $day) {
+            $this->session($this->station, $listener, "2026-12-$day 18:00:00", "2026-12-$day 19:00:00", 'mp3', 'web', 'Hamburg', 'VLC');
+        }
+        $this->session($this->station, 'a', '2026-12-14 18:00:00', '2026-12-14 19:00:00', 'mp3', 'web', 'Hamburg', 'VLC');
+        $this->session($this->station, 'a', '2026-12-16 08:00:00', '2026-12-16 09:00:00', 'mp3', 'web', 'Hamburg', 'VLC');
+        $this->session($this->station, 'b', '2026-12-16 08:00:00', '2026-12-16 09:00:00', 'mp3', 'web', 'Hamburg', 'VLC');
+        $this->aggregate('2026-12-07 00:00:00', '2026-12-16 12:00:00');
+        $this->at('2026-12-16 12:00:00');
+
+        foreach ([null, 'web'] as $channel) {
+            $all = $this->kpis()->totals($this->filter('2026-12-02', '2026-12-17', channel: $channel));
+            self::assertSame(['day' => 1, 'week' => 4, 'month' => null], $all['listeners']);
+            self::assertSame(['day' => false, 'week' => false, 'month' => false], $all['listeners_running']);
+
+            // In den letzten Tagen begann nur die laufende Woche: Ihr Stand erscheint, gekennzeichnet als laufend.
+            $recent = $this->kpis()->totals($this->filter('2026-12-10', '2026-12-17', channel: $channel));
+            self::assertSame(['day' => 1, 'week' => 2, 'month' => null], $recent['listeners']);
+            self::assertSame(['day' => false, 'week' => true, 'month' => false], $recent['listeners_running']);
+
+            $today = $this->kpis()->totals($this->filter('2026-12-16', '2026-12-17', channel: $channel));
+            self::assertSame([2, true], [$today['listeners']['day'], $today['listeners_running']['day']]);
+        }
+
+        // Ein Vergleichszeitraum endet zur selben Uhrzeit wie der laufende: Angebrochene Tage und Wochen darin gelten
+        // ebenfalls als laufend, auch wenn sie längst vorbei sind.
+        $cut = $this->filter('2026-12-10', '2026-12-17')->previous(new \DateTimeImmutable('2026-12-16 12:00:00'));
+        self::assertSame(['2026-12-03 00:00', '2026-12-09 12:00'], [$cut->from->format('Y-m-d H:i'), $cut->to->format('Y-m-d H:i')]);
+        $before = $this->kpis()->totals($cut);
+        self::assertSame(1, $before['listeners']['day'], 'Der 7. und der 8.; der halbe 9. zählt nicht mit');
+        self::assertTrue($before['listeners_running']['week']);
     }
 
     private function kpis(): KpiQuery

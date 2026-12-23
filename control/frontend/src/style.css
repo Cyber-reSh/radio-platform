@@ -255,6 +255,8 @@
 .rp-compare--up { color: var(--bc-ok-text); }
 .rp-compare--down { color: var(--bc-bad-text); }
 .rp-compare--flat { color: var(--bc-text); }
+.rp-compare--running { display: flex; align-items: center; gap: 4px; color: var(--bc-text-quiet); }
+.rp-compare--running svg { width: 14px; height: 14px; }
 .rp-chart { margin: 0; }
 .rp-chart-data { margin-top: 6px; font-size: 13px; }
 .rp-chart-data summary { cursor: pointer; color: var(--bc-link); }
@@ -270,6 +272,7 @@
 .rp-week__grid th { color: var(--bc-text-quiet); font-weight: 400; text-align: left; padding: 0 4px 0 0; }
 .rp-week__grid td { padding: 0; height: 20px; position: relative; }
 .rp-week__cell { position: absolute; inset: 0; border-radius: 2px; background: var(--bc-magenta); }
+.rp-week__cell--empty { background: none; border: 1px solid var(--bc-rule); }
 
 /* Sendeplan ---------------------------------------------------------------------------------------------------------- */
 .rp-week-plan { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); margin: 12px 0 0; padding: 0; list-style: none; }

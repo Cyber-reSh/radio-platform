@@ -10,14 +10,17 @@ export interface StatsTotals {
   average_concurrent: number | null
   peak_concurrent: number | null
   listeners: { day: number | null; week: number | null; month: number | null }
+  /** true: Es gibt nur einen laufenden Tag, eine laufende Woche oder einen laufenden Monat; dem Wert fehlen noch Hörer. */
+  listeners_running: { day: boolean; week: boolean; month: boolean }
 }
 
 export interface StatsRow {
   period?: string
   weekday?: number
   hour?: number
-  sessions: number
-  listening_seconds: number
+  /** null: ohne Erfassung oder in der Zukunft; 0: Niemand hat gehört. */
+  sessions: number | null
+  listening_seconds: number | null
   average_duration_seconds?: number | null
   average_concurrent?: number | null
   peak_concurrent?: number | null
@@ -33,6 +36,10 @@ export interface StatsResponse {
   group: string
   definitions: { min_session_duration_seconds: number; session_merge_gap_seconds: number }
   totals: StatsTotals
+  /** Ein laufender Zeitraum wird bis zu dieser vollen Stunde verglichen; null: Er ist abgeschlossen. */
+  compared_until?: string | null
+  /** Kennzahlen des laufenden Zeitraums bis compared_until, Grundlage des Vergleichs. */
+  compared?: StatsTotals | null
   /** null: Die Erfassung deckt den Vergleichszeitraum nicht ab. */
   previous: StatsTotals | null
   previous_year: StatsTotals | null
