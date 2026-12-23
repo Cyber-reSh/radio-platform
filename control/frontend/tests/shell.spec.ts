@@ -9,7 +9,7 @@ import type { OverviewResponse } from '../src/types'
 enableAutoUnmount(afterEach)
 
 function respondOverview(disturbed: number): void {
-  const body: OverviewResponse = { stations: [], totals: { stations: 2, enabled: 2, disturbed, listeners: 0 }, refresh_seconds: 10, stale_after_seconds: 30 }
+  const body: OverviewResponse = { stations: [], totals: { stations: 2, enabled: 2, disturbed, listeners: 0 }, backup: null, refresh_seconds: 10, stale_after_seconds: 30 }
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })))
 }
 

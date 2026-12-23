@@ -1,0 +1,14 @@
+Hallo,
+
+die tägliche Sicherung auf dem anderen Server ist überfällig. Der Sendebetrieb läuft weiter. Fällt dieser Server aus, fehlen aber alle Daten seit der letzten gelungenen Sicherung.
+
+{{ message }}
+
+Bitte prüfe auf dem Server:
+- „deploy.sh status“ zeigt, ob der Dienst „backup“ läuft und woran es zuletzt lag.
+- „deploy.sh remote-backup“ startet sofort einen neuen Versuch.
+
+Bleibt die Sicherung aus, erinnere ich dich alle {{ repeat_hours }} Stunden. Gelingt wieder eine, bekommst du eine Entwarnung.
+
+Viele Grüße
+{{ platform_name }}

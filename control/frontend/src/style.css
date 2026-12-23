@@ -46,6 +46,7 @@
 .bc-table tbody tr.rp-row--bad td:first-child { box-shadow: inset 3px 0 0 var(--bc-pink); }
 .bc-kpi.rp-kpi--bad { background: var(--bc-bad-tint); border-color: var(--bc-pink); }
 .bc .bc-kpi.rp-kpi--bad .bc-kpi__value { color: var(--bc-bad-text); }
+.bc .rp-overview-backup { margin: 0; padding: 0 20px 20px; text-wrap: pretty; }
 .rp-overview-stand { margin: 0; padding: 12px 16px; border-top: 1px solid var(--bc-rule-soft); }
 
 /* Formulare außerhalb des Rasters (Anmeldung, kleine Karten). */

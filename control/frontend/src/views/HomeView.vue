@@ -78,4 +78,12 @@ function listeners(value: number | null): string {
       </p>
     </template>
   </section>
+
+  <section v-if="overview.data?.backup" class="bc-panel" data-testid="overview-backup">
+    <div class="bc-panel__head">
+      <h2 class="bc-panel__title">Sicherung auf einem anderen Server</h2>
+      <StatusIcon :state="overview.data.backup.state" :label="overview.data.backup.label" show-label />
+    </div>
+    <p class="bc-panel__body rp-overview-backup">{{ overview.data.backup.message }}</p>
+  </section>
 </template>

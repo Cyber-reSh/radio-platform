@@ -6,6 +6,7 @@ namespace App\Live\Presentation;
 
 use App\Accounts\Domain\User;
 use App\Alerts\Domain\AlertSent;
+use App\Backup\Application\BackupMonitor;
 use App\Live\Application\LivePoller;
 use App\Live\Application\StationHealth;
 use App\Settings\Application\SettingsRegistry;
@@ -30,6 +31,7 @@ final readonly class OverviewController
         private EntityManagerInterface $em,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
+        private BackupMonitor $backup,
     ) {
     }
 
@@ -71,9 +73,13 @@ final readonly class OverviewController
             }
         }
 
+        // Die Sicherung betrifft den ganzen Server, deshalb sehen nur Betreiber ihren Stand.
+        $backup = $user->isOperator() ? $this->backup->report($now) : null;
+
         return new JsonResponse([
             'stations' => $stations,
             'totals' => $totals,
+            'backup' => $backup === null ? null : ['state' => $backup->state, 'label' => $backup->label, 'message' => $backup->message],
             'refresh_seconds' => $this->settings->int('live.poll_interval_seconds'),
             'stale_after_seconds' => $this->settings->int('live.stale_after_seconds'),
         ], 200, ['Cache-Control' => 'no-store']);
