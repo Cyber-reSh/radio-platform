@@ -36,6 +36,30 @@ final class LivePollerTest extends LiveTestCase
         self::assertFalse($wismar->sourceConnected);
     }
 
+    /** Verbunden und stumm ist ein eigener Zustand; getrennt zählt die letzte Meldung über Stille nicht. */
+    public function testSilentSourceIsReportedWhileConnected(): void
+    {
+        $visador = $this->createStation('visador');
+        $silent = function (string $type) use ($visador): bool {
+            $this->clock->sleep(1);
+            $this->em()->persist(new SourceEvent($visador, $type, $this->clock->now(), []));
+            $this->em()->flush();
+            $this->poller([$this->icecastFixture()])->poll();
+            $live = $this->poller([])->snapshot('visador');
+            self::assertNotNull($live);
+            self::assertSame($live->sourceSilent, $live->toArray()['source_silent']);
+
+            return $live->sourceSilent;
+        };
+
+        self::assertFalse($silent(SourceEvent::CONNECTED));
+        self::assertTrue($silent(SourceEvent::SILENCE_STARTED));
+        self::assertTrue($silent(SourceEvent::METADATA), 'Titel laufen auch bei Stille weiter.');
+        self::assertFalse($silent(SourceEvent::DISCONNECTED));
+        self::assertTrue($silent(SourceEvent::CONNECTED), 'Bis zum ersten Ton bleibt es still.');
+        self::assertFalse($silent(SourceEvent::SILENCE_ENDED));
+    }
+
     /** Störungen im Datenstrom der Quelle zählen für das Fenster aus den Einstellungen (Issue 3). */
     public function testStreamErrorsOfTheWindowAreCounted(): void
     {

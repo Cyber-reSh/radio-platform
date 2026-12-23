@@ -6,6 +6,7 @@ namespace App\Tests\Live;
 
 use App\Accounts\Domain\Membership;
 use App\Alerts\Domain\AlertSent;
+use App\Encoder\Domain\SourceEvent;
 use App\Live\Application\LiveSnapshot;
 use App\Live\Application\StationHealth;
 use App\Settings\Application\SettingsRegistry;
@@ -65,6 +66,20 @@ final class OverviewTest extends LiveTestCase
         self::assertSame(['Zuspielung getrennt', 'Encoder gestoppt'], $entry['problems']);
         self::assertSame(['kind' => 'source_down', 'sent_at' => '2026-12-16T07:12:00+01:00'], $entry['last_alert']);
         self::assertSame(1, $body['totals']['disturbed']);
+    }
+
+    public function testSilentSourceIsADisturbance(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station);
+        $this->em()->persist(new SourceEvent($station, SourceEvent::SILENCE_STARTED, $this->clock->now(), ['seconds' => '30']));
+        $this->em()->flush();
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        $this->login($this->createUser());
+
+        $entry = $this->json('GET', '/api/overview')['stations'][0];
+        self::assertSame('error', $entry['state']);
+        self::assertSame(['Zuspielung sendet nur Stille'], $entry['problems']);
     }
 
     public function testStaleSnapshotFollowsTheSetting(): void

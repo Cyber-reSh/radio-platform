@@ -147,11 +147,15 @@ export type State = 'ok' | 'warn' | 'error' | 'off'
 
 export type EncoderState = 'running' | 'restarting' | 'stopped' | 'unknown'
 
+export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back'
+
 export interface LiveSnapshot {
   listeners: Record<string, number>
   listeners_total: number
   peak_today: number
   source_connected: boolean
+  /** Die Quelle ist verbunden und sendet nur Stille. */
+  source_silent?: boolean
   current_title: string | null
   detected_format: string | null
   source_format_mismatch: boolean
@@ -190,7 +194,7 @@ export interface OverviewStation {
   encoder_state: EncoderState | null
   current_title: string | null
   updated_at: string | null
-  last_alert: { kind: 'source_down' | 'source_back'; sent_at: string } | null
+  last_alert: { kind: AlertKind; sent_at: string } | null
 }
 
 export interface OverviewResponse {

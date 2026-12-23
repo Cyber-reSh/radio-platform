@@ -44,14 +44,25 @@ def send_event(kind, data) =
   thread.run(fast=false, {post_event(kind, data)})
 end
 
+# Beobachtung der Stille, siehe check_silence weiter unten. Nach dem Start und nach jedem Verbinden oder Trennen ist der
+# Zustand „unknown“, damit die Steuerung ihn neu erfährt.
+silence_state = ref("unknown")
+silence_ready_at = ref(-1.)
+def reset_silence() =
+  silence_state := "unknown"
+  silence_ready_at := -1.
+end
+
 # Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
 def source_connected(headers) =
   log.important(label="quelle", "Die abgeholte Quelle ist verbunden.")
+  reset_silence()
   send_event("source_connected", headers)
 end
 
 def source_disconnected() =
   log.important(label="quelle", "Die abgeholte Quelle ist getrennt.")
+  reset_silence()
   send_event("source_disconnected", [])
 end
 
@@ -78,8 +89,32 @@ live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
 # Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
 decoded = ffmpeg.decode.audio(live)
 
-# Sendet die Quelle nur Stille, gilt sie nach 30 Sekunden als ausgefallen.
-program = blank.strip(id="programm", max_blank=30., decoded)
+# Sendet die Quelle nur Stille, gilt sie nach 5 Sekunden als ausgefallen.
+# start_blank und track_sensitive=false: Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton
+# auf Sendung. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder 5 Sekunden Stille.
+program = blank.strip(id="programm", max_blank=5., start_blank=true, track_sensitive=false, decoded)
+
+# Stille und ihr Ende gehen an die Steuerung; daran hängen Alarm und Leitstand. Direkt nach dem Verbinden gilt die Quelle
+# noch als stumm, bis der erste Ton da ist. Deshalb zählt Stille erst, wenn die Quelle 5 Sekunden lang Daten liefert.
+def check_silence() =
+  if live.is_ready() then
+    if silence_ready_at() < 0. then
+      silence_ready_at := time()
+    end
+    if program.is_blank() then
+      if silence_state() != "silent" and time() - silence_ready_at() >= 5. then
+        silence_state := "silent"
+        log.important(label="quelle", "Von der Quelle kommt seit 5 Sekunden nur Stille. Bis wieder Ton kommt, läuft das Ersatzprogramm.")
+        send_event("silence_started", [("seconds", "5")])
+      end
+    elsif silence_state() != "sound" then
+      silence_state := "sound"
+      log.important(label="quelle", "Von der Quelle kommt Ton.")
+      send_event("silence_ended", [])
+    end
+  end
+end
+thread.run(every=1., check_silence)
 
 # Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/pull, sonst Stille. Neue Dateien zählen ohne Neustart.
 def make_fallback(suffix) =

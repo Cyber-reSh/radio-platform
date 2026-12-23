@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Live\Application;
 
+use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Settings\Application\SettingsRegistry;
@@ -37,6 +38,7 @@ final readonly class LivePoller
         private ClockInterface $clock,
         private LoggerInterface $logger,
         private SettingsRegistry $settings,
+        private SourceState $source,
     ) {
     }
 
@@ -80,7 +82,7 @@ final readonly class LivePoller
                 $total,
                 $peak,
                 $day,
-                $this->sourceConnected($station),
+                $this->source->isConnected($station),
                 $this->currentTitle($station),
                 $station->detectedFormat(),
                 $station->sourceFormatMismatch(),
@@ -88,7 +90,7 @@ final readonly class LivePoller
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
                 ...$this->streamErrors($station, $errorsSince, $errorHours),
-                ...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours),
+                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null],
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());
@@ -164,19 +166,6 @@ final readonly class LivePoller
         }
 
         return $states;
-    }
-
-    private function sourceConnected(Station $station): bool
-    {
-        $last = $this->em->createQueryBuilder()
-            ->select('e')->from(SourceEvent::class, 'e')
-            ->where('e.station = :station')->andWhere('e.type IN (:types)')
-            ->setParameter('station', $station->id(), 'uuid')
-            ->setParameter('types', [SourceEvent::CONNECTED, SourceEvent::DISCONNECTED])
-            ->orderBy('e.occurredAt', \SortDirection::Descending)->addOrderBy('e.id', \SortDirection::Descending)->setMaxResults(1)
-            ->getQuery()->getOneOrNullResult();
-
-        return $last instanceof SourceEvent && $last->type() === SourceEvent::CONNECTED;
     }
 
     /** @return array{int, int, ?\DateTimeImmutable, ?string} Anzahl im Fenster, Fenster in Stunden, Zeitpunkt und Adresse der letzten Ablehnung */

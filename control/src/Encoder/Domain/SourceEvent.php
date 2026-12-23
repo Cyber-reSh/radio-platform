@@ -21,7 +21,14 @@ class SourceEvent
     public const METADATA = 'metadata';
     /** Fehler im Datenstrom der Quelle (etwa ein kaputtes Paket); der Encoder startet danach neu. */
     public const STREAM_ERROR = 'stream_error';
-    public const TYPES = [self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR];
+    /** Die Quelle sendet nur Stille; „seconds“ in den Daten nennt, wie lange der Encoder sie schon misst. */
+    public const SILENCE_STARTED = 'silence_started';
+    /** Es kommt Ton. Der Encoder meldet das auch nach jedem Verbinden mit dem ersten Ton. */
+    public const SILENCE_ENDED = 'silence_ended';
+    public const TYPES = [self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR, self::SILENCE_STARTED, self::SILENCE_ENDED];
+
+    /** Ein Tag: Mehr kann der Encoder beim Melden nicht gemessen haben, größere Angaben sind Unsinn. */
+    private const MAX_MEASURED_SECONDS = 86400;
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
@@ -50,6 +57,14 @@ class SourceEvent
     public function occurredAt(): \DateTimeImmutable
     {
         return $this->occurredAt;
+    }
+
+    /** Wie lange der Encoder die Stille beim Melden schon gemessen hat; ohne brauchbare Angabe 0. */
+    public function measuredSeconds(): int
+    {
+        $seconds = $this->data['seconds'] ?? null;
+
+        return is_numeric($seconds) ? max(0, min(self::MAX_MEASURED_SECONDS, (int) $seconds)) : 0;
     }
 
     /** @return array<string, mixed> */

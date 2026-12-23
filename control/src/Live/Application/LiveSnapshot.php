@@ -33,6 +33,8 @@ final readonly class LiveSnapshot
         public int $rejectedLoginHours = 24,
         public ?\DateTimeImmutable $lastRejectedAt = null,
         public ?string $lastRejectedAddress = null,
+        /** Die Quelle ist verbunden und sendet nur Stille. */
+        public bool $sourceSilent = false,
     ) {
     }
 
@@ -58,6 +60,7 @@ final readonly class LiveSnapshot
             'rejected_login_hours' => $this->rejectedLoginHours,
             'last_rejected_at' => $this->lastRejectedAt?->format(\DATE_ATOM),
             'last_rejected_address' => $this->lastRejectedAddress,
+            'source_silent' => $this->sourceSilent,
         ];
     }
 
@@ -89,6 +92,7 @@ final readonly class LiveSnapshot
             (int) ($data['rejected_login_hours'] ?? 24),
             isset($data['last_rejected_at']) && \is_string($data['last_rejected_at']) ? new \DateTimeImmutable($data['last_rejected_at']) : null,
             isset($data['last_rejected_address']) && \is_string($data['last_rejected_address']) ? $data['last_rejected_address'] : null,
+            (bool) ($data['source_silent'] ?? false),
         );
     }
 }

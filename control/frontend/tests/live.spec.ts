@@ -52,6 +52,29 @@ describe('LiveTab', () => {
     quiet.unmount()
   })
 
+  it('zeigt eine verbundene Quelle, die nur Stille sendet, als Störung mit nächstem Schritt', async () => {
+    respond(live({ source_silent: true }))
+    const push = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(push.get('[data-testid="live-source"]').text()).toContain('Sendeprogramm verbunden, es kommt nur Stille')
+    expect(push.get('[data-testid="live-source"]').html()).toContain('error')
+    expect(push.get('[data-testid="live-silence-hint"]').text()).toContain('richtige Ausgang')
+    push.unmount()
+
+    const pullStation = { ...station, source_mode: 'pull' } as unknown as StationDetail
+    const pull = mount(LiveTab, { props: { station: pullStation, manage: true } })
+    await flushPromises()
+    expect(pull.get('[data-testid="live-source"]').text()).toContain('Stream der Quelle liefert nur Stille')
+    expect(pull.get('[data-testid="live-silence-hint"]').text()).toContain('eingetragene Adresse')
+    pull.unmount()
+
+    respond(live({ source_silent: false }))
+    const fine = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(fine.find('[data-testid="live-silence-hint"]').exists()).toBe(false)
+    fine.unmount()
+  })
+
   it('zeigt Störungen im Datenstrom der Quelle mit Anzahl, Zeitraum und letztem Zeitpunkt (#3)', async () => {
     respond(live({ stream_errors: 3, stream_error_hours: 12, last_stream_error_at: '2026-12-21T14:05:00+01:00' }))
     const wrapper = mount(LiveTab, { props: { station, manage: true } })

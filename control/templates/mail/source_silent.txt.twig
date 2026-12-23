@@ -1,0 +1,24 @@
+Hallo,
+
+{% if pull %}
+bei {{ station }} liefert der Stream der Quelle seit {{ since }} nur Stille, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}. Die Verbindung steht.
+{% else %}
+bei {{ station }} kommt vom Sendeprogramm seit {{ since }} nur Stille, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}. Die Verbindung steht.
+{% endif %}
+
+Was die Hörer gerade hören: {% if fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
+
+Bitte prüfe:
+{% if pull %}
+- Hörst du etwas, wenn du die eingetragene Adresse in einem Player öffnest? Du findest sie im Reiter „Zuspielung“ des Senders.
+- Ist es dort auch still, gib dem Anbieter der Quelle Bescheid.
+{% else %}
+- Läuft im Sendeprogramm (etwa LibreTime oder RadioBOSS) gerade ein Titel?
+- Ist dort der richtige Ausgang gewählt, und steht seine Lautstärke richtig?
+- Ist am Mischpult oder an der Soundkarte im Studio ein Regler zu oder ein Kabel ab?
+{% endif %}
+
+Sobald wieder Ton kommt, läuft von selbst wieder das Programm, und du bekommst eine Entwarnung.
+
+Viele Grüße
+{{ platform_name }}

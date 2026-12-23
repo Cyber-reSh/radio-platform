@@ -36,6 +36,8 @@ final readonly class StationHealth
         $warnings = [];
         if (!$snapshot->sourceConnected) {
             $errors[] = 'Zuspielung getrennt';
+        } elseif ($snapshot->sourceSilent) {
+            $errors[] = 'Zuspielung sendet nur Stille';
         }
         match ($snapshot->encoderState) {
             LivePoller::ENCODER_STOPPED => $errors[] = 'Encoder gestoppt',

@@ -23,13 +23,18 @@ const ENCODER: Record<EncoderState, { state: State; label: string }> = {
 }
 
 /** Eine abgeholte Quelle hat kein Sendeprogramm: Dort holt die Plattform den Stream selbst. */
-function sourceLabel(connected: boolean): string {
-  if (props.station.source_mode === 'pull') {
+const pull = computed(() => props.station.source_mode === 'pull')
+const silent = computed(() => !!live.value?.source_connected && !!live.value.source_silent)
+const sourceLabel = computed(() => {
+  const connected = live.value?.source_connected
+  if (pull.value) {
+    if (silent.value) return 'Stream der Quelle liefert nur Stille'
     return connected ? 'Stream der Quelle wird abgeholt' : 'Stream der Quelle nicht erreichbar'
   }
+  if (silent.value) return 'Sendeprogramm verbunden, es kommt nur Stille'
 
   return connected ? 'Sendeprogramm verbunden' : 'Zuspielung getrennt'
-}
+})
 
 async function load(): Promise<number> {
   try {
@@ -118,7 +123,14 @@ const number = new Intl.NumberFormat('de-DE')
 
       <dl class="rp-facts">
         <dt>Zuspielung</dt>
-        <dd><StatusIcon :state="live.source_connected ? 'ok' : 'error'" :label="sourceLabel(live.source_connected)" show-label data-testid="live-source" /></dd>
+        <dd>
+          <StatusIcon :state="live.source_connected && !silent ? 'ok' : 'error'" :label="sourceLabel" show-label data-testid="live-source" />
+          <span v-if="silent" class="rp-hint" data-testid="live-silence-hint">
+            · Bis wieder Ton kommt, läuft das Ersatzprogramm.
+            <template v-if="pull">Prüfe, ob du etwas hörst, wenn du die eingetragene Adresse in einem Player öffnest.</template>
+            <template v-else>Prüfe, ob im Sendeprogramm ein Titel läuft und der richtige Ausgang gewählt ist.</template>
+          </span>
+        </dd>
         <dt>Encoder</dt>
         <dd>
           <StatusIcon :state="encoder.state" :label="encoder.label" show-label data-testid="live-encoder" />

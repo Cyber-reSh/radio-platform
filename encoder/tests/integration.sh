@@ -64,6 +64,14 @@ source_switches() { docker logs "$RUN-$1" 2>&1 | grep -c 'durchleitung:3\] Switc
 switched_again() { [ "$(source_switches "$1")" -gt "$2" ]; }
 dropouts() { docker logs ${2:+--since "$2"} "$RUN-$1" 2>&1 | grep -c 'sendung:3\] Switch to ersatz with transition'; }
 
+# Wie oft ein Sender eine Meldung geschickt hat, optional mit Text in den Daten.
+event_count() {
+  tools python3 -c 'import json, sys
+events = [json.loads(line).get("event") or {} for line in open("/work/events.jsonl", encoding="utf-8") if line.strip()]
+print(sum(1 for e in events if e.get("station") == sys.argv[1] and e.get("type") == sys.argv[2]))' "$1" "$2"
+}
+reported_more_than() { [ "$(event_count "$1" "$2")" -gt "$3" ]; }
+
 encoder() {
   local slug="$1" fixture="$2"
   ENCODERS+=("$slug")
@@ -94,6 +102,9 @@ tools sh -c '
   ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=60:c=pink:a=0.2:seed=42" -f lavfi -i "sine=frequency=330:duration=60" \
     -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -c:a libmp3lame -b:a 112k \
     -write_xing 0 -id3v2_version 0 /work/source-112k.mp3
+  # Stumme Quelle, die später Ton liefert: 24 s Stille, danach das Rauschen, in derselben Verbindung.
+  ffmpeg -nostdin -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo:d=24" -i /work/source-112k.mp3 \
+    -filter_complex "[0][1]concat=n=2:v=0:a=1" -ar 44100 -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/silent-start.mp3
   # Störung: Anfang einer MP3 mit ID3- und Xing-Kopf, mitten in den Strom geschickt, wie ihn manche Sendeprogramme liefern.
   ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=550:duration=2" -ac 2 -ar 44100 -c:a libmp3lame -b:a 112k /work/glitch.mp3
   for slug in test shout pull; do
@@ -142,6 +153,15 @@ tools curl -sf -o /dev/null "http://encoder-shout:8110/admin.cgi?pass=$SOURCE_PA
 report $? "titel per shoutcast gesetzt (Latin-1)"
 check event test metadata "Prüfband"
 check event shout metadata "Mötley Crüe"
+
+# Mit dem ersten Ton meldet der Encoder, dass keine Stille herrscht; nach dem Verbinden gibt es keinen falschen Alarm.
+for name in test shout; do
+  wait_for 30 reported_more_than "$name" silence_ended 0
+  report $? "erster ton von $name ist gemeldet"
+  count="$(event_count "$name" silence_started)"
+  [ "$count" -eq 0 ]
+  report $? "keine falsche stille bei $name" "$count Mal gemeldet"
+done
 
 check mount http://icecast:8000/test/aac-low aac HE-AACv2 48
 check mount http://icecast:8000/test/aac-high aac LC 128
@@ -234,6 +254,24 @@ check event test source_disconnected
 check audible http://icecast:8000/test/aac-high 5
 check audible http://icecast:8000/test/mp3 5
 check mount http://icecast:8000/test/mp3 mp3 - 112
+
+# Eine verbundene Quelle sendet nur Stille: Der Encoder meldet es, und die Hörer hören das Ersatzprogramm. Kommt in
+# derselben Verbindung Ton, meldet er das Ende und schaltet zurück.
+sound_reports="$(event_count test silence_ended)"
+switches_before="$(source_switches test)"
+run -d --name "$RUN-source-silent" -v "$RUN-work:/work" "$TOOLS_IMAGE" ffmpeg -nostdin -loglevel warning -re -stream_loop -1 \
+  -i /work/silent-start.mp3 -c copy -content_type audio/mpeg -legacy_icecast 1 -ice_name Testquelle \
+  -f mp3 "icecast://source:$SOURCE_PASSWORD@encoder-test:8100/live" >/dev/null
+wait_for 40 reported_more_than test silence_started 0
+report $? "stille der verbundenen quelle ist gemeldet"
+check event test silence_started '["seconds", "5"]'
+[ "$(source_switches test)" -eq "$switches_before" ]
+report $? "während der stille bleibt der ersatz auf sendung"
+check audible http://icecast:8000/test/aac-high 3
+wait_for 45 reported_more_than test silence_ended "$sound_reports"
+report $? "ende der stille ist gemeldet"
+wait_for 10 switched_again test "$switches_before"
+report $? "mit dem ersten ton steht die sendung wieder auf der quelle"
 
 # Neu starten durfte nur der Encoder mit der gestörten Quelle, und nur einmal.
 for name in "${ENCODERS[@]}"; do

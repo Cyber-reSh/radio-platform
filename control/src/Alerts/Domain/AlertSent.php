@@ -19,6 +19,9 @@ class AlertSent
     public const SOURCE_BACK = 'source_back';
     /** Häufung abgelehnter Anmeldungen der Zuspielung. */
     public const SOURCE_REJECTED = 'source_rejected';
+    /** Die Zuspielung ist verbunden und sendet nur Stille. */
+    public const SOURCE_SILENT = 'source_silent';
+    public const SOUND_BACK = 'sound_back';
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
