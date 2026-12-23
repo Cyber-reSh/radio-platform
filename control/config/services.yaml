@@ -22,6 +22,11 @@ services:
         arguments:
             $path: '%env(SETUP_CODE_PATH)%'
 
+    App\Backup\Application\BackupMonitor:
+        arguments:
+            $enabled: '%env(BACKUP_ENABLED)%'
+            $statusFile: '%env(resolve:BACKUP_STATUS_FILE)%'
+
     App\Player\Application\PlayerScript:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'

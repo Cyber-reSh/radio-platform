@@ -57,6 +57,10 @@ x-control-env: &control-env
   TRAEFIK_HTTPS_ENTRYPOINTS: websecure
   WORKER_TIME_LIMIT: ${WORKER_TIME_LIMIT:-3600}
   WORKER_MEMORY_LIMIT: ${WORKER_MEMORY_LIMIT:-256M}
+  # Tägliche Sicherung auf einem anderen Server (compose.backup.yaml): Ist ein Ziel eingerichtet, überwacht der Worker
+  # ihren Stand und meldet den Betreibern, wenn sie ausbleibt.
+  BACKUP_ENABLED: ${BACKUP_REPOSITORY:+1}
+  BACKUP_STATUS_FILE: /backup-state/status.json
 
 # Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
 x-hardening: &hardening
@@ -210,6 +214,7 @@ services:
       - fallback:/fallback
       - control-var:/app/var
       - geoip:/geoip
+      - backup-state:/backup-state:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -228,6 +233,7 @@ services:
     volumes:
       - fallback:/fallback
       - geoip:/geoip
+      - backup-state:/backup-state:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -415,4 +421,6 @@ volumes:
   standby:
   traefik-logs:
   geoip:
+  # Stand der täglichen Sicherung auf einem anderen Server (compose.backup.yaml).
+  backup-state:
   vector-data:

@@ -14,6 +14,7 @@ Aktuelle Version: <!--version-->0.28.0<!--/version-->
 | Kodierung | `encoder/` | Liquidsoap mit FDK-AAC, ein Prozess je Sender, geführt von `encoder-agent` |
 | Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus; der `standby-feeder` hält die Hörer über einen Neustart des Encoders |
 | Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), später `eas` und `nss` |
+| Sicherung | `backup/` | restic sichert Datenbank, Ersatzdateien und Einstellungen täglich verschlüsselt auf einen anderen Server (S3 oder SFTP) |
 | Betrieb | `deploy/` | Docker Compose für Entwicklung, Tests und den Server |
 
 Entwurf: [docs/superpowers/specs/2026-12-16-radio-platform-design.md](docs/superpowers/specs/2026-12-16-radio-platform-design.md)
@@ -96,10 +97,13 @@ seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
 | Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
 | Kennung für den Inhalt eines Abbilds (gleicher Inhalt behält sein Abbild) | `bash tests/content-id.sh` | Wurzel |
 | Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
+| Tägliche Sicherung gegen PostgreSQL, S3 und SFTP | `bash backup/tests/integration.sh` | Wurzel |
+| Sicherung über `deploy.sh`: einrichten, zurückholen, Rückweg | `bash deploy/origin/tests/remote-backup.test.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
 
-Beide Läufe bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene, `KEEP=1` lässt Container und Netz zum Nachsehen stehen.
-Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it` bzw. `rp-e2e`).
+Die Läufe mit Encoder, der Gesamtlauf und `backup/tests/integration.sh` bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene,
+`KEEP=1` lässt Container und Netz zum Nachsehen stehen. `remote-backup.test.sh` nimmt das Abbild aus `BACKUP_IMAGE`.
+Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it`, `rp-e2e` oder `rp-bt`, bei `remote-backup.test.sh` das eigene Compose-Projekt).
 
 Der Gesamtlauf öffnet die Oberfläche zusätzlich in einem Browser und meldet jeden Verstoß gegen die Content-Security-Policy:
 alle Seiten angemeldet unter der Richtlinie aus `deploy/origin/compose.yaml` (`TRAEFIK_CSP`), das Popup des Players unter seiner

@@ -1,3 +1,4 @@
 .env
 traefik.env
+backup-ssh/
 compose.ports.yaml

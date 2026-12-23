@@ -95,6 +95,27 @@ else
   report 1 "andere werte der überbrückung aus der .env gelten" "${other##*$'\n'}"
 fi
 
+# Tägliche Sicherung auf einem anderen Server: Sie liest Datenbank, Ersatzdateien und Einstellungen und schreibt nur in
+# ihre eigenen Volumes. control und worker lesen ihren Stand.
+{ cat "$WORK/.env"; printf '%s\n' BACKUP_REPOSITORY=s3:https://s3.example.org/radio/origin BACKUP_PASSWORD=x BACKUP_TIME=04:30 NODE_NAME=testnode; } > "$WORK/.env.backup"
+if other="$(docker compose --env-file "$WORK/.env.backup" -f "$COMPOSE_FILE_PATH" -f "$HERE/../compose.backup.yaml" config --format json 2>&1)"; then
+  b() { printf '%s' "$other" | jq -r "$1"; }
+  out="$(b '.services.backup | [(.networks | keys | sort | join("+")), (.cap_drop | join("+")), (.cap_add | join("+")), (.security_opt | join("+")), .hostname, .cpu_shares, (.ports // [] | length)] | join(" ")')"
+  [ "$out" = "db+default ALL DAC_READ_SEARCH no-new-privileges:true testnode 128 0" ]
+  report $? "die sicherung ist gehärtet, erreicht datenbank und netz nach außen und gibt keinen port frei" "$out"
+  out="$(b '[.services.backup.volumes[] | "\(.target)=\(if .read_only then "ro" else "rw" end)"] | sort | join(" ")')"
+  [ "$out" = "/data/config=ro /data/fallback=ro /state=rw /work=rw" ]
+  report $? "die sicherung schreibt nur in ihre eigenen volumes" "$out"
+  out="$(b '[.services.backup.environment.BACKUP_TIME, .services.backup.environment.BACKUP_KEEP_DAILY, .services.control.environment.BACKUP_ENABLED, .services.worker.environment.BACKUP_ENABLED] | join(" ")')"
+  [ "$out" = "04:30 14 1 1" ]
+  report $? "werte aus der .env, vorgaben und der hinweis an control kommen an" "$out"
+else
+  report 1 "compose.backup.yaml lässt sich auflösen" "${other##*$'\n'}"
+fi
+out="$(q '[.services.control, .services.worker] | map([.environment.BACKUP_ENABLED, (.volumes[] | select(.target == "/backup-state") | .read_only)] | join("|")) | join(" ")')"
+[ "$out" = "|true |true" ]
+report $? "ohne ziel wissen control und worker, dass es keine sicherung gibt" "$out"
+
 # Icecast läuft über ein Ausrollen weiter (Issue 158): deploy.sh nennt das Abbild mit seinem Digest; ohne Angabe gilt
 # das Tag der Version. deploy.sh fragt genau diese Zeile ab, deshalb zählt auch, dass nur Icecast genannt wird.
 icecast_image() { docker compose --env-file "${1:-$WORK/.env}" -f "$COMPOSE_FILE_PATH" config --images icecast 2>&1 | tr '\n' ' '; }

@@ -33,6 +33,7 @@ function response(stations: OverviewStation[], disturbed = 0): OverviewResponse 
   return {
     stations,
     totals: { stations: stations.length, enabled: stations.filter((s) => s.enabled).length, disturbed, listeners: 42 },
+    backup: null,
     refresh_seconds: 10,
     stale_after_seconds: 30,
   }
@@ -56,6 +57,19 @@ async function mountHome() {
 }
 
 describe('Leitstand', () => {
+  it('zeigt Betreibern den Stand der Sicherung', async () => {
+    respond({ ...response([station()]), backup: { state: 'error', label: 'überfällig', message: 'Die letzte gelungene Sicherung ist vom 20.12.2026 um 03:15 Uhr.' } })
+    const panel = (await mountHome()).get('[data-testid="overview-backup"]')
+    expect(panel.text()).toContain('überfällig')
+    expect(panel.text()).toContain('20.12.2026 um 03:15 Uhr')
+    expect(panel.find('.rp-status--error').exists()).toBe(true)
+  })
+
+  it('lässt die Sicherung weg, wenn das Konto sie nicht sehen darf', async () => {
+    respond(response([station()]))
+    expect((await mountHome()).find('[data-testid="overview-backup"]').exists()).toBe(false)
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()

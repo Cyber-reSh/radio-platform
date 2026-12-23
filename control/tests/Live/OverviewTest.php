@@ -11,6 +11,7 @@ use App\Live\Application\LiveSnapshot;
 use App\Live\Application\StationHealth;
 use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Filesystem\Filesystem;
 
 final class OverviewTest extends LiveTestCase
 {
@@ -49,6 +50,24 @@ final class OverviewTest extends LiveTestCase
         self::assertSame(['stations' => 1, 'enabled' => 1, 'disturbed' => 0, 'listeners' => 10], $body['totals']);
         self::assertSame(10, $body['refresh_seconds']);
         self::assertSame(30, $body['stale_after_seconds']);
+    }
+
+    /** Die Zustandsdatei liegt am Ort aus BACKUP_STATUS_FILE (.env.test); den Inhalt schreibt sonst der Dienst „backup“. */
+    public function testOperatorsSeeTheStateOfTheRemoteBackup(): void
+    {
+        $file = \dirname(__DIR__, 2).'/var/test-backup/status.json';
+        (new Filesystem())->dumpFile($file, (string) json_encode(['state' => 'ok', 'last_success_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 3600), 'size_bytes' => 2048]));
+        try {
+            $this->login($this->createUser());
+            $backup = $this->json('GET', '/api/overview')['backup'];
+            self::assertSame(['ok', 'aktuell'], [$backup['state'], $backup['label']]);
+            self::assertStringContainsString('2,0 KB', $backup['message']);
+
+            $this->login($this->createUser('sender@example.org', false));
+            self::assertNull($this->json('GET', '/api/overview')['backup'], 'Den Stand des Servers sehen nur Betreiber.');
+        } finally {
+            unlink($file);
+        }
     }
 
     public function testDisconnectedSourceAndStoppedEncoderAreADisturbanceWithLastAlert(): void

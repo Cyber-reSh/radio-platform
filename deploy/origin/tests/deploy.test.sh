@@ -647,6 +647,44 @@ out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "SERVICE_CPU_WEIGHTS
 report $? "doppelter dienst bei cpu-gewichten bricht ab" "$out"
 echo 'SERVICE_CPU_WEIGHTS=off' >> "$WORK/.env"
 
+# Tägliche Sicherung auf einem anderen Server: Ohne Ziel gehört der Dienst nicht dazu. Mit Ziel prüft render die Werte,
+# bevor sich etwas ändert. Den Betrieb mit echtem Compose prüft remote-backup.test.sh.
+cp "$WORK/.env" "$WORK/.env.saved"
+: > "$WORK/calls.log"; run deploy 0.4.0 > /dev/null 2>&1
+! grep -q 'compose.backup.yaml' "$WORK/calls.log"
+report $? "ohne ziel bleibt compose.backup.yaml außen vor" "$(grep -m 2 'compose.backup' "$WORK/calls.log")"
+remote_env() { cp "$WORK/.env.saved" "$WORK/.env"; printf '%s\n' BACKUP_REPOSITORY=s3:https://s3.example.org/radio/origin BACKUP_PASSWORD=0123456789abcdef0123 BACKUP_S3_ACCESS_KEY=key BACKUP_S3_SECRET_KEY=secret "$@" >> "$WORK/.env"; }
+remote_env; : > "$WORK/calls.log"; run deploy 0.5.0 > "$WORK/out" 2>&1
+grep 'up -d' "$WORK/calls.log" | grep -q 'compose.backup.yaml' && grep ' pull' "$WORK/calls.log" | grep -q 'compose.backup.yaml'
+report $? "mit ziel holt und startet das ausrollen auch die sicherung" "$(cat "$WORK/out")"
+refused() {
+  local expected="$1"; shift
+  remote_env "$@"; out="$(run render 2>&1)"; rc=$?
+  [ "$rc" -ne 0 ] && grep -qF -- "$expected" <<< "$out"
+  report $? "sicherung: $* wird erklärt" "$out"
+}
+remote_env BACKUP_KEEP_DAILY=30 BACKUP_TIME=23:59 BACKUP_CHECK_INTERVAL_DAYS=0 BACKUP_MEMORY_LIMIT=512m; out="$(run render 2>&1)"
+report $? "sicherung: andere werte in den grenzen gelten" "$out"
+refused "BACKUP_PASSWORD fehlt oder ist kürzer als 20 Zeichen" BACKUP_PASSWORD=kurz
+refused "fehlen BACKUP_S3_ACCESS_KEY oder BACKUP_S3_SECRET_KEY" BACKUP_S3_SECRET_KEY=
+refused "BACKUP_REPOSITORY muss mit s3:https:// oder sftp: beginnen" BACKUP_REPOSITORY=/mnt/backup
+refused "BACKUP_REPOSITORY muss mit s3:https:// oder sftp: beginnen" BACKUP_REPOSITORY=s3:https://s3.example.org
+refused "backup-ssh/id_ed25519. Leg den privaten Schlüssel" BACKUP_REPOSITORY=sftp://radio@backup.example.org:2222/origin
+refused "BACKUP_TIME muss eine Uhrzeit wie 03:15 sein, ist aber „3 Uhr“" "BACKUP_TIME=3 Uhr"
+refused "BACKUP_KEEP_DAILY muss eine ganze Zahl von 1 bis 3650 sein" BACKUP_KEEP_DAILY=0
+refused "BACKUP_CHECK_READ_PERCENT muss eine ganze Zahl von 1 bis 100 sein" BACKUP_CHECK_READ_PERCENT=101
+refused "BACKUP_MEMORY_LIMIT muss 0 (keine Grenze)" BACKUP_MEMORY_LIMIT=viel
+cp "$WORK/.env.saved" "$WORK/.env"
+# Jede Einstellung der Sicherung steht mit derselben Vorgabe in deploy.sh, compose.backup.yaml, im Skript des Abbilds
+# und in .env.example.
+root="$HERE/../../.."; differences=""
+while read -r name default; do
+  for file in "$root/backup/radio-backup.sh" "$HERE/../deploy.sh"; do grep -qE "(number|number_setting) $name $default " "$file" || differences+=" $name in ${file##*/}"; done
+  grep -qxF "$name=$default" "$HERE/../.env.example" || differences+=" $name in .env.example"
+done < <(sed -nE 's/^ +(BACKUP_[A-Z_]+): \$\{BACKUP_[A-Z_]+:-([0-9]+)\}$/\1 \2/p' "$HERE/../compose.backup.yaml")
+[ -z "$differences" ] && [ "$(grep -cE '^ +BACKUP_[A-Z_]+: \$\{BACKUP_[A-Z_]+:-[0-9]+\}$' "$HERE/../compose.backup.yaml")" -ge 9 ]
+report $? "vorgaben der sicherung stimmen an allen stellen überein" "$differences"
+
 # control sieht hinter Traefik die Adresse des Besuchers (Issue 61): sonst zählt die Anmeldesperre alle in einem Topf.
 grep -qF 'TRUSTED_PROXIES: ${TRUSTED_PROXIES:-REMOTE_ADDR,${FRONT_PROXY_TRUSTED_IPS:-127.0.0.1/32}}' "$(dirname "$0")/../compose.yaml"
 report $? "control vertraut traefik und dem vorgelagerten proxy" "$(grep -n TRUSTED_PROXIES "$(dirname "$0")/../compose.yaml")"

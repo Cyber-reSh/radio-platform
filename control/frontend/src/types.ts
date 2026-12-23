@@ -200,6 +200,8 @@ export interface OverviewStation {
 export interface OverviewResponse {
   stations: OverviewStation[]
   totals: { stations: number; enabled: number; disturbed: number; listeners: number }
+  /** Tägliche Sicherung auf einem anderen Server; null für Konten ohne Betreiber-Rechte. */
+  backup: { state: 'ok' | 'warn' | 'error'; label: string; message: string } | null
   refresh_seconds: number
   stale_after_seconds: number
 }
