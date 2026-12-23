@@ -2,22 +2,23 @@
 import { computed } from 'vue'
 import { WEEKDAYS, formatConcurrent, type StatsRow } from '@/lib/stats'
 
-/** Wochenraster: Wochentage in Zeilen, Stunden in Spalten, je dunkler, desto mehr gleichzeitige Hörer. */
+/** Wochenraster: Wochentage in Zeilen, Stunden in Spalten, je dunkler, desto mehr gleichzeitige Hörer. Stunden ohne Wert bleiben leer. */
 const props = defineProps<{ rows: StatsRow[]; title: string }>()
 
 const cells = computed(() => {
-  const grid = WEEKDAYS.map(() => Array.from({ length: 24 }, () => 0))
+  const grid = WEEKDAYS.map(() => Array.from({ length: 24 }, (): number | null => null))
   for (const row of props.rows) {
-    if (row.weekday && row.hour !== undefined) grid[row.weekday - 1]![row.hour] = row.average_concurrent ?? 0
+    if (row.weekday && row.hour !== undefined) grid[row.weekday - 1]![row.hour] = row.average_concurrent ?? null
   }
 
   return grid
 })
-const max = computed(() => Math.max(0, ...cells.value.flat()))
+const max = computed(() => Math.max(0, ...cells.value.flat().map((value) => value ?? 0)))
 const strongest = computed(() => {
-  const all = cells.value.flatMap((hours, day) => hours.map((value, hour) => ({ day, hour, value })))
+  const all = cells.value.flatMap((hours, day) => hours.map((value, hour) => ({ day, hour, value: value ?? 0 })))
   return all.filter((c) => c.value > 0).sort((a, b) => b.value - a.value).slice(0, 3)
 })
+const text = (value: number | null): string => value === null ? 'noch nicht erfasst' : formatConcurrent(value)
 const span = (hour: number): string => `${String(hour).padStart(2, '0')}–${String((hour + 1) % 24).padStart(2, '0')} Uhr`
 </script>
 
@@ -32,9 +33,10 @@ const span = (hour: number): string => `${String(hour).padStart(2, '0')}–${Str
         <tbody>
           <tr v-for="(hours, day) in cells" :key="day">
             <th scope="row">{{ WEEKDAYS[day]!.slice(0, 2) }}</th>
-            <td v-for="(value, hour) in hours" :key="hour" :title="`${WEEKDAYS[day]}, ${span(hour)}: ${formatConcurrent(value)}`">
-              <span class="rp-week__cell" :style="{ opacity: max > 0 ? 0.1 + 0.9 * (value / max) : 0.1 }" aria-hidden="true"></span>
-              <span class="bc-sr">{{ formatConcurrent(value) }}</span>
+            <td v-for="(value, hour) in hours" :key="hour" :title="`${WEEKDAYS[day]}, ${span(hour)}: ${text(value)}`">
+              <span v-if="value === null" class="rp-week__cell rp-week__cell--empty" aria-hidden="true"></span>
+              <span v-else class="rp-week__cell" :style="{ opacity: max > 0 ? 0.1 + 0.9 * (value / max) : 0.1 }" aria-hidden="true"></span>
+              <span class="bc-sr">{{ text(value) }}</span>
             </td>
           </tr>
         </tbody>

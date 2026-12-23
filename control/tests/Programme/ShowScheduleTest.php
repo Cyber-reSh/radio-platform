@@ -14,6 +14,9 @@ use App\Stats\Application\StatsFilter;
 use App\Stats\Application\TrackStats;
 use App\Tests\Stats\StatsFixtures;
 use App\Tests\Support\ApiTestCase;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\NativeClock;
 
 final class ShowScheduleTest extends ApiTestCase
 {
@@ -84,6 +87,26 @@ final class ShowScheduleTest extends ApiTestCase
         self::assertSame([2, 1], array_column($rows, 'sessions'), 'A begann am Vortag');
         self::assertSame([2.0, 2.0], array_column($rows, 'average_listeners'));
         self::assertSame([round(3660 / 3600, 2), round(2700 / 1800, 2)], array_column($rows, 'average_concurrent'));
+        self::assertSame([1830, 1350], array_column($rows, 'average_duration_seconds'), 'Höchstens so lang wie die Sendung');
+    }
+
+    /** Termine vor Beginn der Erfassung (30.11., 23 Uhr) und Termine, die noch kommen, drücken den Schnitt nicht. */
+    public function testOnlyRecordedOccurrencesCount(): void
+    {
+        $this->seedSessions($this->station);
+        $this->createShow('Vormittag', [['weekday' => 2, 'start' => '10:00', 'end' => '11:00']]);
+        $this->createShow('Wochenende', [['weekday' => 6, 'start' => '10:00', 'end' => '11:00']]);
+        Clock::set(new MockClock('2026-12-02 12:00:00', 'Europe/Berlin'));
+        try {
+            $rows = array_column($this->service(KpiQuery::class)->rows($this->filter('2026-11-24', '2026-12-05'), 'show'), null, 'show');
+        } finally {
+            Clock::set(new NativeClock());
+        }
+        self::assertSame([1, 2.0, round(3660 / 3600, 2)], [$rows['Vormittag']['occurrences'], $rows['Vormittag']['average_listeners'], $rows['Vormittag']['average_concurrent']]);
+        self::assertSame(
+            [0, null, null, null, null],
+            [$rows['Wochenende']['occurrences'], $rows['Wochenende']['sessions'], $rows['Wochenende']['listening_seconds'], $rows['Wochenende']['average_listeners'], $rows['Wochenende']['average_concurrent']],
+        );
     }
 
     public function testListenersPerTrackUseOverlap(): void

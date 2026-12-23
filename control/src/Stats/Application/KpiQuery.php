@@ -16,10 +16,13 @@ use Psr\Clock\ClockInterface;
  * Definitionen:
  * - Sitzungen: gezählte Sitzungen, die im Zeitraum beginnen.
  * - Hörstunden: Hörsekunden im Zeitraum; eine Sitzung über die Grenze zählt mit ihrem Anteil.
- * - Durchschnittliche Hördauer: Hörsekunden geteilt durch Sitzungen.
- * - Gleichzeitige Hörer im Durchschnitt: Hörsekunden geteilt durch die verstrichene Zeit des Zeitraums.
+ * - Durchschnittliche Hördauer: Hörsekunden im Abschnitt geteilt durch die Sitzungen, die in ihm liefen, auch wenn sie
+ *   vorher begannen. Sie ist damit nie länger als der Abschnitt.
+ * - Gleichzeitige Hörer im Durchschnitt: Hörsekunden geteilt durch die verstrichene Zeit, frühestens ab Beginn der
+ *   Erfassung. Abschnitte ohne Erfassung und in der Zukunft bleiben leer (null); 0 heißt: Niemand hat gehört.
  * - Spitze: höchster Stand gleichzeitiger Hörer in einer Viertelstunde.
- * - Einzelne Hörer: Durchschnitt über die Tage, Wochen und Monate mit Hörern, die im Zeitraum beginnen.
+ * - Einzelne Hörer: Durchschnitt über die Tage, Wochen und Monate mit Hörern, die im Zeitraum beginnen. Laufende zählen
+ *   nicht mit, weil ihnen noch Hörer fehlen; gibt es nur einen laufenden, steht sein Stand da (listeners_running).
  * - Sendungen: Termine aus dem Sendeplan, gemessen direkt an den Sitzungen; Hörer je Termin im Durchschnitt.
  * - Player, Gerät und Stadt kommen aus den Sitzungen selbst (Aufbewahrung stats.session_retention), alles andere aus
  *   den Stundenwerten.
@@ -27,6 +30,8 @@ use Psr\Clock\ClockInterface;
 final readonly class KpiQuery
 {
     public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'city', 'show'];
+    /** Sitzungen, die im Zeitraum liefen: darin begonnene und an seinem Anfang (Parameter) weiterlaufende. */
+    private const ACTIVE = 'COALESCE(sum(sessions), 0) + COALESCE(sum(carried_sessions) FILTER (WHERE hour = ?), 0)';
     private const SESSION_GROUPS = ['player' => ['player'], 'device' => ['device'], 'city' => ['country', 'region', 'city']];
     private const HOURLY_GROUPS = ['region' => ['country', 'region'], 'channel' => ['channel'], 'stream' => ['stream_id']];
 
@@ -67,32 +72,37 @@ final readonly class KpiQuery
 
     /**
      * @return array{sessions: int, listening_seconds: int, listening_hours: float, average_duration_seconds: ?int,
-     *               average_concurrent: ?float, peak_concurrent: ?int, listeners: array{day: ?int, week: ?int, month: ?int}}
+     *               average_concurrent: ?float, peak_concurrent: ?int, listeners: array{day: ?int, week: ?int, month: ?int},
+     *               listeners_running: array{day: bool, week: bool, month: bool}}
      */
     public function totals(StatsFilter $filter): array
     {
         [$where, $params] = $this->hourlyWhere($filter);
         $row = $this->db->fetchAssociative(
-            'SELECT COALESCE(sum(sessions), 0) AS sessions, COALESCE(sum(listening_seconds), 0) AS seconds FROM stats_hourly WHERE '.$where,
-            $params,
+            'SELECT COALESCE(sum(sessions), 0) AS sessions, COALESCE(sum(listening_seconds), 0) AS seconds, '.self::ACTIVE.' AS active
+               FROM stats_hourly WHERE '.$where,
+            [self::ts($filter->from), ...$params],
         );
         $sessions = (int) ($row['sessions'] ?? 0);
         $seconds = (int) ($row['seconds'] ?? 0);
-        $elapsed = $this->elapsedSeconds($filter->from, $filter->to);
+        $elapsed = $this->elapsedSeconds($filter->from->getTimestamp(), $filter->to->getTimestamp(), $this->recordedFrom($filter));
         $scope = $filter->scope();
         $peak = $scope === null ? null : $this->db->fetchOne(
             'SELECT max(peak_concurrent) FROM stats_quarter_hours WHERE station_id = ? AND scope = ? AND quarter_start >= ? AND quarter_start < ?',
             [$filter->stationId, $scope, self::ts($filter->from), self::ts($filter->to)],
         );
 
+        $listeners = $this->listeners($filter);
+
         return [
             'sessions' => $sessions,
             'listening_seconds' => $seconds,
             'listening_hours' => round($seconds / 3600, 1),
-            'average_duration_seconds' => $sessions > 0 ? intdiv($seconds, $sessions) : null,
+            'average_duration_seconds' => self::averageDuration($seconds, (int) ($row['active'] ?? 0)),
             'average_concurrent' => $elapsed > 0 ? round($seconds / $elapsed, 2) : null,
-            'peak_concurrent' => $peak === null || $peak === false ? ($scope === null ? null : 0) : (int) $peak,
-            'listeners' => $this->listeners($filter),
+            'peak_concurrent' => $scope === null || $elapsed === 0 ? null : (int) $peak,
+            'listeners' => $listeners['average'],
+            'listeners_running' => $listeners['running'],
         ];
     }
 
@@ -111,7 +121,8 @@ final readonly class KpiQuery
     }
 
     /**
-     * Kennzahlen je Sendung. Termine über die Grenze des Zeitraums zählen mit dem Teil, der in ihn fällt.
+     * Kennzahlen je Sendung. Termine über die Grenze des Zeitraums zählen mit dem Teil, der in ihn fällt; Termine vor
+     * Beginn der Erfassung und Termine, die noch kommen, zählen nicht mit.
      *
      * @return list<array<string, string|int|float|null>>
      */
@@ -123,29 +134,33 @@ final readonly class KpiQuery
             min($o->end->getTimestamp(), $filter->to->getTimestamp()),
         ], $occurrences);
         $measured = $this->overlap->measure($filter, $windows);
+        $since = $this->recordedFrom($filter);
         $shows = [];
         foreach ($occurrences as $index => $occurrence) {
-            $show = $shows[$occurrence->showId] ?? ['show' => $occurrence->name, 'occurrences' => 0, 'sessions' => 0, 'seconds' => 0, 'listeners' => 0, 'elapsed' => 0];
-            ++$show['occurrences'];
+            $show = $shows[$occurrence->showId] ?? ['show' => $occurrence->name, 'occurrences' => 0, 'sessions' => 0, 'active' => 0, 'seconds' => 0, 'listeners' => 0, 'elapsed' => 0];
+            $elapsed = $this->elapsedSeconds($windows[$index][0], $windows[$index][1], $since);
+            $show['occurrences'] += $elapsed > 0 ? 1 : 0;
             $show['sessions'] += $measured[$index]['sessions'];
+            $show['active'] += $measured[$index]['active'];
             $show['seconds'] += $measured[$index]['seconds'];
             $show['listeners'] += $measured[$index]['listeners'];
-            $show['elapsed'] += $this->elapsedSeconds((new \DateTimeImmutable())->setTimestamp($windows[$index][0]), (new \DateTimeImmutable())->setTimestamp($windows[$index][1]));
+            $show['elapsed'] += $elapsed;
             $shows[$occurrence->showId] = $show;
         }
         $total = array_sum(array_column($shows, 'seconds'));
         $rows = [];
         foreach ($shows as $id => $show) {
+            $recorded = $show['elapsed'] > 0;
             $rows[] = [
                 'show_id' => (string) $id,
                 'show' => $show['show'],
                 'occurrences' => $show['occurrences'],
-                'sessions' => $show['sessions'],
-                'listening_seconds' => $show['seconds'],
-                'average_duration_seconds' => $show['sessions'] > 0 ? intdiv($show['seconds'], $show['sessions']) : null,
-                'average_concurrent' => $show['elapsed'] > 0 ? round($show['seconds'] / $show['elapsed'], 2) : null,
-                'average_listeners' => round($show['listeners'] / $show['occurrences'], 1),
-                'share_percent' => $total > 0 ? round(100 * $show['seconds'] / $total, 1) : null,
+                'sessions' => $recorded ? $show['sessions'] : null,
+                'listening_seconds' => $recorded ? $show['seconds'] : null,
+                'average_duration_seconds' => self::averageDuration($show['seconds'], $show['active']),
+                'average_concurrent' => $recorded ? round($show['seconds'] / $show['elapsed'], 2) : null,
+                'average_listeners' => $recorded ? round($show['listeners'] / $show['occurrences'], 1) : null,
+                'share_percent' => $recorded && $total > 0 ? round(100 * $show['seconds'] / $total, 1) : null,
             ];
         }
         usort($rows, static fn (array $a, array $b): int => [$b['listening_seconds'], $a['show']] <=> [$a['listening_seconds'], $b['show']]);
@@ -160,10 +175,17 @@ final readonly class KpiQuery
         [$where, $params] = $this->hourlyWhere($filter);
         $bucket = $unit === 'hour' ? 'hour' : '(hour AT TIME ZONE ?)::date';
         $bucketParams = $unit === 'hour' ? [] : [$zone->getName()];
+        $step = $unit === 'hour' ? '+1 hour' : '+1 day';
+        $starts = [];
+        for ($cursor = $unit === 'hour' ? $filter->from->setTimezone(new \DateTimeZone('UTC')) : $filter->from; $cursor < $filter->to; $cursor = $cursor->modify($step)) {
+            $starts[] = $cursor;
+        }
         $values = [];
         foreach ($this->db->fetchAllAssociative(
-            'SELECT '.$bucket.' AS bucket, sum(sessions) AS sessions, sum(listening_seconds) AS seconds FROM stats_hourly WHERE '.$where.' GROUP BY 1',
-            [...$bucketParams, ...$params],
+            'SELECT '.$bucket.' AS bucket, sum(sessions) AS sessions, sum(listening_seconds) AS seconds,
+                    sum(sessions) + COALESCE(sum(carried_sessions) FILTER (WHERE hour = ANY(?::timestamptz[])), 0) AS active
+               FROM stats_hourly WHERE '.$where.' GROUP BY 1',
+            [...$bucketParams, '{'.implode(',', array_map(static fn (\DateTimeImmutable $s): string => '"'.self::ts($s).'"', $starts)).'}', ...$params],
         ) as $row) {
             $values[$this->bucketKey((string) $row['bucket'], $unit)] = $row;
         }
@@ -181,23 +203,20 @@ final readonly class KpiQuery
         }
 
         $rows = [];
-        $step = $unit === 'hour' ? '+1 hour' : '+1 day';
-        $cursor = $unit === 'hour' ? $filter->from->setTimezone(new \DateTimeZone('UTC')) : $filter->from;
-        while ($cursor < $filter->to) {
-            $next = $cursor->modify($step);
+        $since = $this->recordedFrom($filter);
+        foreach ($starts as $cursor) {
             $key = $unit === 'hour' ? (string) $cursor->getTimestamp() : $cursor->format('Y-m-d');
             $sessions = (int) ($values[$key]['sessions'] ?? 0);
             $seconds = (int) ($values[$key]['seconds'] ?? 0);
-            $elapsed = $this->elapsedSeconds($cursor, $next);
+            $elapsed = $this->elapsedSeconds($cursor->getTimestamp(), $cursor->modify($step)->getTimestamp(), $since);
             $rows[] = [
                 'period' => $unit === 'hour' ? $cursor->setTimezone($zone)->format(\DATE_ATOM) : $cursor->format('Y-m-d'),
-                'sessions' => $sessions,
-                'listening_seconds' => $seconds,
-                'average_duration_seconds' => $sessions > 0 ? intdiv($seconds, $sessions) : null,
+                'sessions' => $elapsed > 0 ? $sessions : null,
+                'listening_seconds' => $elapsed > 0 ? $seconds : null,
+                'average_duration_seconds' => self::averageDuration($seconds, (int) ($values[$key]['active'] ?? 0)),
                 'average_concurrent' => $elapsed > 0 ? round($seconds / $elapsed, 2) : null,
-                'peak_concurrent' => $scope === null ? null : ($peaks[$key] ?? 0),
+                'peak_concurrent' => $scope === null || $elapsed === 0 ? null : ($peaks[$key] ?? 0),
             ];
-            $cursor = $next;
         }
 
         return $rows;
@@ -205,7 +224,7 @@ final readonly class KpiQuery
 
     /**
      * Wochenraster: je Wochentag (1 = Montag) und Stunde in Ortszeit. Der Durchschnitt gleichzeitiger Hörer teilt durch
-     * die Zahl der verstrichenen Stunden dieser Art im Zeitraum.
+     * die verstrichene Zeit der erfassten Stunden dieser Art im Zeitraum.
      *
      * @return list<array<string, string|int|float|null>>
      */
@@ -234,12 +253,13 @@ final readonly class KpiQuery
                 $peaks[$row['weekday'].'-'.$row['hour_of_day']] = (int) $row['peak'];
             }
         }
-        $occurrences = [];
+        $elapsed = [];
         $now = $this->clock->now();
+        $since = $this->recordedFrom($filter);
         for ($cursor = $filter->from->setTimezone(new \DateTimeZone('UTC')); $cursor < $filter->to && $cursor < $now; $cursor = $cursor->modify('+1 hour')) {
             $local = $cursor->setTimezone($zone);
             $key = $local->format('N').'-'.(int) $local->format('G');
-            $occurrences[$key] = ($occurrences[$key] ?? 0) + 1;
+            $elapsed[$key] = ($elapsed[$key] ?? 0) + $this->elapsedSeconds($cursor->getTimestamp(), $cursor->getTimestamp() + 3600, $since);
         }
 
         $rows = [];
@@ -248,14 +268,14 @@ final readonly class KpiQuery
                 $key = $weekday.'-'.$hour;
                 $sessions = (int) ($values[$key]['sessions'] ?? 0);
                 $seconds = (int) ($values[$key]['seconds'] ?? 0);
-                $hours = $occurrences[$key] ?? 0;
+                $time = $elapsed[$key] ?? 0;
                 $rows[] = [
                     'weekday' => $weekday,
                     'hour' => $hour,
-                    'sessions' => $sessions,
-                    'listening_seconds' => $seconds,
-                    'average_concurrent' => $hours > 0 ? round($seconds / ($hours * 3600), 2) : null,
-                    'peak_concurrent' => $scope === null ? null : ($peaks[$key] ?? 0),
+                    'sessions' => $time > 0 ? $sessions : null,
+                    'listening_seconds' => $time > 0 ? $seconds : null,
+                    'average_concurrent' => $time > 0 ? round($seconds / $time, 2) : null,
+                    'peak_concurrent' => $scope === null || $time === 0 ? null : ($peaks[$key] ?? 0),
                 ];
             }
         }
@@ -273,9 +293,9 @@ final readonly class KpiQuery
         [$where, $params] = $this->hourlyWhere($filter);
         $list = implode(', ', $columns);
         $rows = $this->db->fetchAllAssociative(
-            'SELECT '.$list.', sum(sessions) AS sessions, sum(listening_seconds) AS seconds FROM stats_hourly
+            'SELECT '.$list.', sum(sessions) AS sessions, sum(listening_seconds) AS seconds, '.self::ACTIVE.' AS active FROM stats_hourly
               WHERE '.$where.' GROUP BY '.$list.' ORDER BY seconds DESC, '.$list,
-            $params,
+            [self::ts($filter->from), ...$params],
         );
         if ($columns === ['stream_id']) {
             $labels = $this->streamLabels($filter->stationId);
@@ -308,11 +328,12 @@ final readonly class KpiQuery
         $rows = $this->db->fetchAllAssociative(
             'SELECT '.$keys.',
                     count(*) FILTER (WHERE started_at >= ?) AS sessions,
+                    count(*) FILTER (WHERE s + duration_seconds > ?) AS active,
                     sum(GREATEST(0, LEAST(s + duration_seconds, ?) - GREATEST(s, ?))) AS seconds
                FROM (SELECT *, floor(extract(epoch FROM started_at))::bigint AS s FROM stats_sessions WHERE '.$where.') AS x
               GROUP BY 1'.(\count($columns) > 1 ? ', '.implode(', ', range(2, \count($columns))) : '').'
               ORDER BY seconds DESC, 1',
-            [self::ts($filter->from), $to, $from, ...$params],
+            [self::ts($filter->from), $from, $to, $from, ...$params],
         );
 
         return self::shares($rows, $columns);
@@ -332,13 +353,13 @@ final readonly class KpiQuery
             $sessions = (int) $row['sessions'];
             $seconds = (int) $row['seconds'];
             $entry = [];
-            foreach (array_diff(array_keys($row), ['sessions', 'seconds']) as $column) {
+            foreach (array_diff(array_keys($row), ['sessions', 'seconds', 'active']) as $column) {
                 $entry[(string) $column] = $row[$column] === null ? null : (string) $row[$column];
             }
             $result[] = $entry + [
                 'sessions' => $sessions,
                 'listening_seconds' => $seconds,
-                'average_duration_seconds' => $sessions > 0 ? intdiv($seconds, $sessions) : null,
+                'average_duration_seconds' => self::averageDuration($seconds, (int) $row['active']),
                 'share_percent' => $total > 0 ? round(100 * $seconds / $total, 1) : null,
             ];
         }
@@ -347,25 +368,44 @@ final readonly class KpiQuery
         return $result;
     }
 
-    /** @return array{day: ?int, week: ?int, month: ?int} */
+    /** @return array{average: array{day: ?int, week: ?int, month: ?int}, running: array{day: bool, week: bool, month: bool}} */
     private function listeners(StatsFilter $filter): array
     {
-        $result = ['day' => null, 'week' => null, 'month' => null];
-        if (!$filter->isFiltered()) {
-            foreach ($this->db->fetchAllAssociative(
-                'SELECT period_kind, round(avg(listeners))::int AS listeners FROM stats_uniques
-                  WHERE station_id = ? AND listeners > 0 AND period_start >= ? AND period_start < ? GROUP BY period_kind',
-                [$filter->stationId, $filter->from->format('Y-m-d'), $filter->to->format('Y-m-d')],
-            ) as $row) {
-                $kind = (string) $row['period_kind'];
-                if ($kind === 'day' || $kind === 'week' || $kind === 'month') {
-                    $result[$kind] = (int) $row['listeners'];
-                }
-            }
-
-            return $result;
+        // Bis hierhin muss ein Tag, eine Woche oder ein Monat zu Ende sein, um in das Mittel einzugehen.
+        $limit = $filter->cut ? min($filter->to, $this->clock->now()) : $this->clock->now();
+        $average = ['day' => null, 'week' => null, 'month' => null];
+        $running = ['day' => false, 'week' => false, 'month' => false];
+        $values = $filter->isFiltered() ? $this->liveListeners($filter, $limit) : $this->storedListeners($filter, $limit);
+        foreach (array_keys($average) as $kind) {
+            $average[$kind] = $values[$kind]['complete'] ?? $values[$kind]['running'] ?? null;
+            $running[$kind] = !isset($values[$kind]['complete']) && isset($values[$kind]['running']);
         }
 
+        return ['average' => $average, 'running' => $running];
+    }
+
+    /** @return array<string, array{complete?: int, running?: int}> */
+    private function storedListeners(StatsFilter $filter, \DateTimeImmutable $limit): array
+    {
+        $values = [];
+        foreach ($this->db->fetchAllAssociative(
+            "SELECT period_kind, round(avg(listeners))::int AS listeners,
+                    (period_start + CASE period_kind WHEN 'day' THEN interval '1 day' WHEN 'week' THEN interval '1 week' ELSE interval '1 month' END)
+                        AT TIME ZONE ? > ?::timestamptz AS running
+               FROM stats_uniques
+              WHERE station_id = ? AND listeners > 0 AND period_start >= ? AND period_start <= ? GROUP BY 1, 3",
+            [self::zone()->getName(), self::ts($limit), $filter->stationId, $filter->from->format('Y-m-d'), $filter->to->modify('-1 second')->format('Y-m-d')],
+        ) as $row) {
+            $values[(string) $row['period_kind']][$row['running'] === true ? 'running' : 'complete'] = (int) $row['listeners'];
+        }
+
+        return $values;
+    }
+
+    /** @return array<string, array{complete?: int, running?: int}> */
+    private function liveListeners(StatsFilter $filter, \DateTimeImmutable $limit): array
+    {
+        $values = [];
         foreach (['day' => '1 day', 'week' => '1 week', 'month' => '1 month'] as $kind => $interval) {
             $starts = self::periodStarts($filter, $kind);
             if ($starts === []) {
@@ -382,18 +422,19 @@ final readonly class KpiQuery
                 $params[] = $filter->channel;
             }
             $zone = self::zone()->getName();
-            $value = $this->db->fetchOne(
-                "SELECT round(avg(n))::int FROM (
-                    SELECT p.start, count(DISTINCT s.listener_key) AS n
+            foreach ($this->db->fetchAllAssociative(
+                "SELECT running, round(avg(n))::int AS listeners FROM (
+                    SELECT p.start, (p.start + interval '$interval') AT TIME ZONE ? > ?::timestamptz AS running, count(DISTINCT s.listener_key) AS n
                       FROM unnest(?::timestamp[]) AS p(start)
                       JOIN stats_sessions s ON s.started_at < (p.start + interval '$interval') AT TIME ZONE ? AND s.ended_at > p.start AT TIME ZONE ?
-                     WHERE $where GROUP BY p.start) AS x",
-                ['{'.implode(',', array_map(static fn (string $s): string => '"'.$s.'"', $starts)).'}', $zone, $zone, ...$params],
-            );
-            $result[$kind] = $value === null || $value === false ? null : (int) $value;
+                     WHERE $where GROUP BY p.start) AS x GROUP BY 1",
+                [$zone, self::ts($limit), '{'.implode(',', array_map(static fn (string $s): string => '"'.$s.'"', $starts)).'}', $zone, $zone, ...$params],
+            ) as $row) {
+                $values[$kind][$row['running'] === true ? 'running' : 'complete'] = (int) $row['listeners'];
+            }
         }
 
-        return $result;
+        return $values;
     }
 
     /**
@@ -457,12 +498,20 @@ final readonly class KpiQuery
         return $unit === 'hour' ? (string) (new \DateTimeImmutable($bucket))->getTimestamp() : substr($bucket, 0, 10);
     }
 
-    /** Verstrichene Sekunden von [from, to) bis jetzt. */
-    private function elapsedSeconds(\DateTimeImmutable $from, \DateTimeImmutable $to): int
+    private function recordedFrom(StatsFilter $filter): ?int
     {
-        $end = min($to->getTimestamp(), $this->clock->now()->getTimestamp());
+        return $this->recordedSince($filter->stationId)?->getTimestamp();
+    }
 
-        return max(0, $end - $from->getTimestamp());
+    /** Erfasste Sekunden von [from, to): ab Beginn der Erfassung bis jetzt; 0 ohne Erfassung. */
+    private function elapsedSeconds(int $from, int $to, ?int $since): int
+    {
+        return $since === null ? 0 : max(0, min($to, $this->clock->now()->getTimestamp()) - max($from, $since));
+    }
+
+    private static function averageDuration(int $seconds, int $active): ?int
+    {
+        return $active > 0 ? intdiv($seconds, $active) : null;
     }
 
     private static function ts(\DateTimeImmutable $moment): string

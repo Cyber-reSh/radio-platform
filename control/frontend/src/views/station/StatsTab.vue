@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download } from '@lucide/vue'
+import { Download, Hourglass } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import LineChart, { type LinePoint } from '@/components/charts/LineChart.vue'
 import BarTable, { type BarRow } from '@/components/charts/BarTable.vue'
@@ -24,7 +24,7 @@ const GROUPS: { key: string; label: string; definition: string }[] = [
   { key: 'stream', label: 'Streams', definition: 'Der Stream, mit dem eine Sitzung begann.' },
   { key: 'player', label: 'Player', definition: 'Erkannt am User-Agent der Verbindung.' },
   { key: 'device', label: 'Geräte', definition: 'Geräteart nach dem User-Agent der Verbindung.' },
-  { key: 'show', label: 'Sendungen', definition: 'Termine aus dem Sendeplan; Hörer je Termin gemittelt über die Termine.' },
+  { key: 'show', label: 'Sendungen', definition: 'Termine aus dem Sendeplan, die schon stattfanden und erfasst wurden; Hörer je Termin gemittelt über diese Termine.' },
 ]
 
 const initial = presetRange('this_month')
@@ -57,6 +57,12 @@ const noComparison = computed(() => {
 
   return `${day}.${month}.${year}`
 })
+/** Uhrzeit, bis zu der ein laufender Zeitraum verglichen wird; null ohne Vergleich oder bei einem abgeschlossenen. */
+const comparedUntil = computed(() => {
+  const until = timeline.value?.compared_until
+
+  return until && (timeline.value?.previous || timeline.value?.previous_year) ? until.slice(11, 16) : null
+})
 const empty = computed(() => totals.value !== null && totals.value.sessions === 0)
 const groupInfo = computed(() => GROUPS.find((g) => g.key === group.value)!)
 const activePreset = computed(() => PRESETS.find((p) => {
@@ -72,7 +78,7 @@ const points = computed<LinePoint[]>(() => (timeline.value?.rows ?? []).map((row
   const at = unit.value === 'hour' ? new Date(String(row.period)) : new Date(`${row.period}T00:00:00`)
   return {
     label: unit.value === 'hour' ? `${dayFormat.format(at)} ${hourFormat.format(at)}` : dayFormat.format(at),
-    value: row.average_concurrent ?? 0,
+    value: row.average_concurrent ?? null,
     display: formatConcurrent(row.average_concurrent),
   }
 }))
@@ -80,23 +86,29 @@ const points = computed<LinePoint[]>(() => (timeline.value?.rows ?? []).map((row
 const kpis = computed(() => {
   const now = totals.value
   if (!now || !timeline.value) return []
+  const compared = timeline.value.compared ?? now
   const before = timeline.value.previous
   const lastYear = timeline.value.previous_year
-  const figure = (key: string, label: string, value: (t: StatsTotals) => number | null, format: (v: number | null) => string, definition: string) => ({
-    key, label, value: format(value(now)), definition,
-    previous: before ? change(value(now), value(before)) : null, previousYear: lastYear ? change(value(now), value(lastYear)) : null,
-  })
+  const figure = (key: string, label: string, value: (t: StatsTotals) => number | null, format: (v: number | null) => string, definition: string, kind?: 'day' | 'week' | 'month') => {
+    // Ein laufender Tag, eine laufende Woche oder ein laufender Monat hat noch nicht alle Hörer und bekommt deshalb keinen Vergleich.
+    const complete = (t: StatsTotals): number | null => kind && t.listeners_running[kind] ? null : value(t)
+
+    return {
+      key, label, value: format(value(now)), definition, running: kind ? now.listeners_running[kind] : false,
+      previous: before ? change(complete(compared), complete(before)) : null, previousYear: lastYear ? change(complete(compared), complete(lastYear)) : null,
+    }
+  }
   const min = timeline.value.definitions.min_session_duration_seconds
 
   return [
     figure('listening_hours', 'Hörstunden', (t) => t.listening_seconds, formatHours, 'Summe der Hördauer im Zeitraum.'),
     figure('sessions', 'Sitzungen', (t) => t.sessions, formatInt, `Gezählte Sitzungen ab ${min} Sekunden, die im Zeitraum beginnen.`),
-    figure('average_concurrent', 'Gleichzeitig im Schnitt', (t) => t.average_concurrent, formatConcurrent, 'Hörsekunden geteilt durch die Sekunden des Zeitraums.'),
+    figure('average_concurrent', 'Gleichzeitig im Schnitt', (t) => t.average_concurrent, formatConcurrent, 'Hörsekunden geteilt durch die Sekunden des Zeitraums, frühestens ab Beginn der Erfassung.'),
     figure('peak_concurrent', 'Gleichzeitig in der Spitze', (t) => t.peak_concurrent, formatInt, 'Höchster Stand gleichzeitiger Hörer in einer Viertelstunde.'),
-    figure('average_duration', 'Hördauer im Schnitt', (t) => t.average_duration_seconds, formatDuration, 'Hörsekunden geteilt durch die Zahl der Sitzungen.'),
-    figure('listeners_day', 'Hörer je Tag', (t) => t.listeners.day, formatInt, 'Verschiedene Hörer je Tag, gemittelt über die Tage mit Hörern.'),
-    figure('listeners_week', 'Hörer je Woche', (t) => t.listeners.week, formatInt, 'Verschiedene Hörer je Kalenderwoche, gemittelt.'),
-    figure('listeners_month', 'Hörer je Monat', (t) => t.listeners.month, formatInt, 'Verschiedene Hörer je Kalendermonat, gemittelt.'),
+    figure('average_duration', 'Hördauer im Schnitt', (t) => t.average_duration_seconds, formatDuration, 'Hörsekunden geteilt durch die Sitzungen, die im Zeitraum liefen. Wer schon vorher zuhörte, zählt mit dem Teil im Zeitraum.'),
+    figure('listeners_day', 'Hörer je Tag', (t) => t.listeners.day, formatInt, 'Verschiedene Hörer je Tag, gemittelt über die abgeschlossenen Tage mit Hörern.', 'day'),
+    figure('listeners_week', 'Hörer je Woche', (t) => t.listeners.week, formatInt, 'Verschiedene Hörer je Kalenderwoche, gemittelt über die abgeschlossenen Wochen.', 'week'),
+    figure('listeners_month', 'Hörer je Monat', (t) => t.listeners.month, formatInt, 'Verschiedene Hörer je Kalendermonat, gemittelt über die abgeschlossenen Monate.', 'month'),
   ]
 })
 
@@ -208,6 +220,7 @@ onMounted(async () => {
           <div v-for="kpi in kpis" :key="kpi.key" class="bc-kpi" :data-testid="`kpi-${kpi.key}`">
             <p class="bc-kpi__value">{{ kpi.value }}</p>
             <p class="bc-kpi__label" :title="kpi.definition">{{ kpi.label }}</p>
+            <p v-if="kpi.running" class="rp-compare rp-compare--running"><Hourglass aria-hidden="true" />läuft noch</p>
             <p v-if="kpi.previous || kpi.previousYear" class="rp-compare">
               <span v-if="kpi.previous" :class="`rp-compare--${kpi.previous.direction}`">{{ kpi.previous.text }} <span class="rp-muted">Vorzeitraum</span></span>
               <span v-if="kpi.previousYear" :class="`rp-compare--${kpi.previousYear.direction}`">{{ kpi.previousYear.text }} <span class="rp-muted">Vorjahr</span></span>
@@ -215,17 +228,19 @@ onMounted(async () => {
           </div>
         </div>
         <p v-if="noComparison" class="rp-hint" data-testid="stats-no-comparison">Kein Vergleich mit dem Vorzeitraum: Die Erfassung begann am {{ noComparison }}.</p>
+        <p v-if="comparedUntil" class="rp-hint" data-testid="stats-compared-until">Der Zeitraum läuft noch. Verglichen wird bis heute, {{ comparedUntil }} Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit.</p>
         <details class="rp-guide rp-stats__definitions">
           <summary>So wird gezählt</summary>
           <ul>
             <li v-for="kpi in kpis" :key="kpi.key"><strong>{{ kpi.label }}:</strong> {{ kpi.definition }}</li>
+            <li>Wer gerade zuhört, kommt dazu, sobald die Verbindung endet. Für Zeiten vor Beginn der Erfassung stehen keine Werte da; eine 0 heißt: Niemand hat gehört.</li>
             <li>Verbindungen mit Pausen bis {{ timeline.definitions.session_merge_gap_seconds }} Sekunden gelten als eine Sitzung. Bots, Rechenzentren und Prüfnetze zählen nicht.</li>
           </ul>
         </details>
 
         <section class="rp-stats__section" aria-labelledby="stats-timeline">
           <h3 id="stats-timeline" class="rp-subtitle">Gleichzeitige Hörer {{ unit === 'hour' ? 'je Stunde' : 'je Tag' }}</h3>
-          <LineChart :points="points" :title="`Gleichzeitige Hörer im Durchschnitt ${unit === 'hour' ? 'je Stunde' : 'je Tag'}`" description="Hörsekunden geteilt durch die Sekunden des Abschnitts." value-label="Gleichzeitig" />
+          <LineChart :points="points" :title="`Gleichzeitige Hörer im Durchschnitt ${unit === 'hour' ? 'je Stunde' : 'je Tag'}`" description="Hörsekunden geteilt durch die Sekunden des Abschnitts. Abschnitte ohne Erfassung bleiben leer." value-label="Gleichzeitig" />
         </section>
 
         <section v-if="weekday" class="rp-stats__section" aria-labelledby="stats-week">

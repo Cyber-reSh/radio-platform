@@ -19,6 +19,8 @@ use Doctrine\DBAL\Connection;
  * - Eine Sitzung zählt als Sitzung in der Stunde, in der sie beginnt, und mit ihren Sekunden in jeder Stunde, die sie
  *   berührt. Sekundengenau: Beginn auf die volle Sekunde abgerundet, Ende = Beginn + duration_seconds. So ergibt die
  *   Summe über alle Stunden genau die Hördauer der Sitzung.
+ * - Wer schon vor der Stunde zuhörte, steht in carried_sessions. In einem Abschnitt liefen damit die Sitzungen, die in
+ *   ihm begannen, und die carried_sessions seiner ersten Stunde.
  * - Stream ist der Stream, mit dem die Sitzung begann.
  * - Gleichzeitige Hörer: höchster Stand und Durchschnitt (Sekunden geteilt durch 900) je Viertelstunde, für den ganzen
  *   Sender (scope '') sowie je Stream ('stream:<id>') und je Verbreitungsweg ('channel:<name>').
@@ -99,8 +101,8 @@ final readonly class Aggregator
                 continue;
             }
             $key = implode("\n", [$row['stream_id'], $row['channel'], $row['country'], $row['region']]);
-            $hourly[$key] ??= ['sessions' => 0, 'seconds' => 0];
-            $hourly[$key]['sessions'] += ($start >= $from && $start < $to) ? 1 : 0;
+            $hourly[$key] ??= ['sessions' => 0, 'carried' => 0, 'seconds' => 0];
+            ++$hourly[$key][$start >= $from ? 'sessions' : 'carried'];
             $hourly[$key]['seconds'] += $seconds;
             foreach (['', 'stream:'.$row['stream_id'], 'channel:'.$row['channel']] as $scope) {
                 $intervals[$scope][] = [max($start, $from), min($end, $to)];
@@ -113,7 +115,8 @@ final readonly class Aggregator
             [$stream, $channel, $country, $region] = explode("\n", (string) $key, 4);
             $this->db->insert('stats_hourly', [
                 'station_id' => $station, 'stream_id' => $stream, 'hour' => $hourText, 'channel' => $channel,
-                'country' => $country, 'region' => $region, 'sessions' => $values['sessions'], 'listening_seconds' => $values['seconds'],
+                'country' => $country, 'region' => $region, 'sessions' => $values['sessions'], 'carried_sessions' => $values['carried'],
+                'listening_seconds' => $values['seconds'],
             ]);
         }
 
