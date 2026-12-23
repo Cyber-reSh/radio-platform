@@ -636,11 +636,12 @@ restore() {
   fi
   version="$(current_version)"
   [ -n "$version" ] || fail "Es läuft keine Version; zuerst „deploy.sh deploy <version>“."
+  if [ ! -s "$file" ] || ! compose "$version" exec -T postgres pg_restore --list < "$file" > /dev/null; then
+    fail "Die Sicherung „$file“ ist leer oder unlesbar. Nichts wurde geändert. Nimm eine andere Sicherung; die verfügbaren zeigt „deploy.sh status“. Läuft postgres nicht, steht das ebenfalls dort."
+  fi
   # Ohne Aufräumen: Die Sicherung, die gleich zurückkommt, darf dabei nicht wegfallen.
   backup "$version" keep
-  compose "$version" stop control worker encoder balancer
-  compose "$version" exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner < "$file" \
-    || fail "Die Wiederherstellung ist fehlgeschlagen. Der Stand vor dem Versuch liegt in $LAST_BACKUP."
+  swap_database "$version" "$file"
   up "$version"
   wait_healthy "$version" || fail "Nach der Wiederherstellung ist nicht alles gesund. Prüfe „deploy.sh status“."
   say "Datenbank aus $file wiederhergestellt. Der Stand davor liegt in $LAST_BACKUP."
@@ -688,6 +689,36 @@ replace_database() {
     } | psql -X -q -1 -v ON_ERROR_STOP=1 -U "$1" -d "$2" > /dev/null' replace "$DB_USER" "$DB_NAME" < "$file"
 }
 
+# Startet nach einem gescheiterten Schritt alle Dienste wieder. RESUMED sagt für die Meldung, ob das gelang; in einer
+# eigenen Shell, damit ein Abbruch in „up“ diese Meldung nicht verschluckt.
+RESUMED=""
+resume_services() {
+  if (up "$1"); then RESUMED="Die Dienste laufen wieder."
+  else RESUMED="Die Dienste ließen sich danach nicht starten. Was steht, zeigt „deploy.sh status“."; fi
+}
+
+# Hält die Dienste an, ersetzt die Datenbank durch die Sicherung und bringt sie auf das Schema der laufenden Version.
+# Danach startet der Aufrufer die Dienste. Scheitert ein Schritt, gilt wieder der Stand aus LAST_BACKUP und die Dienste
+# starten hier, damit kein Sender stumm bleibt.
+swap_database() {
+  local version="$1" file="$2"
+  if ! compose "$version" stop control worker encoder balancer; then
+    resume_services "$version"
+    fail "Die Dienste ließen sich nicht anhalten. Nichts wurde geändert. $RESUMED Den Grund nennt Docker darüber."
+  fi
+  if ! replace_database "$version" "$file"; then
+    resume_services "$version"
+    fail "Die Datenbank ließ sich nicht ersetzen und blieb unverändert. $RESUMED Den Grund nennt PostgreSQL darüber."
+  fi
+  # Eine Sicherung aus einer älteren Version bekommt das Schema der laufenden.
+  if ! compose "$version" run --rm migrate; then
+    replace_database "$version" "$LAST_BACKUP" \
+      || fail "Die Sicherung passt nicht zu Version $version, und der Stand davor ließ sich nicht zurückholen. Er liegt in $LAST_BACKUP. Die Dienste stehen; versuch „deploy.sh restore $LAST_BACKUP --yes“."
+    resume_services "$version"
+    fail "Die Sicherung ließ sich nicht auf Version $version bringen. Der Stand davor gilt wieder. $RESUMED Den Grund nennt die Migration darüber."
+  fi
+}
+
 remote_restore() {
   umask 077
   local id="${1:-}" confirm="${2:-}" stamp file files version
@@ -717,14 +748,7 @@ remote_restore() {
   mv "$file.part" "$file"; chmod 600 "$file" "$files"
   say "Vom anderen Server geholt: $file"
   backup "$version" keep
-  compose "$version" stop control worker encoder balancer
-  if ! replace_database "$version" "$file"; then
-    up "$version" || true
-    fail "Die Datenbank ließ sich nicht ersetzen und blieb unverändert. Die Dienste laufen wieder. Den Grund nennt PostgreSQL darüber."
-  fi
-  # Eine Sicherung aus einer älteren Version bekommt das Schema der laufenden.
-  compose "$version" run --rm migrate \
-    || fail "Die Datenbank ist zurück, ließ sich aber nicht auf Version $version bringen. Den Stand davor holt „deploy.sh restore $LAST_BACKUP --yes“ zurück."
+  swap_database "$version" "$file"
   up "$version"
   wait_healthy "$version" || fail "Nach der Wiederherstellung ist nicht alles gesund. Prüfe „deploy.sh status“."
   compose "$version" exec -T control tar -x -f - -C /fallback < "$files" \
