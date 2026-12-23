@@ -68,6 +68,10 @@ jobs:
             || { echo "::error::compose.yaml baut den Encoder nicht aus dem Tag v0.0.0 des Repositorys."; exit 1; }
           ENCODER_SOURCE=ssh://git.example/radio.git compose config | grep -q 'context: ssh://git.example/radio.git#v0.0.0' \
             || { echo "::error::compose.yaml übernimmt ENCODER_SOURCE nicht für den Bau des Encoders."; exit 1; }
+          # Mit einem Ziel für die tägliche Sicherung kommt compose.backup.yaml dazu.
+          printf '%s\n' BACKUP_REPOSITORY=s3:https://s3.example.org/radio/origin "BACKUP_PASSWORD=$(openssl rand -hex 32)" BACKUP_S3_ACCESS_KEY=x BACKUP_S3_SECRET_KEY=x >> "$RUNNER_TEMP/.env"
+          DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
+          compose -f compose.backup.yaml config --quiet
       - name: Kein Workflow lädt das Encoder-Abbild hoch
         run: bash tests/guards/encoder-not-published.sh
       - name: Skripte mit #! sind ausführbar
@@ -78,6 +82,31 @@ jobs:
         run: bash tests/guards/opam-switch-path.sh
       - name: Kein Skript prüft einen Text über eine Pipe in „grep -q“
         run: bash tests/guards/no-early-exit-pipe.sh
+
+  # Tägliche Sicherung auf einem anderen Server: das Abbild gegen echtes PostgreSQL, S3 und SFTP, dazu Einrichten,
+  # Zurückholen und Rückweg über deploy.sh mit echtem Docker Compose.
+  backup:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    env:
+      BACKUP_IMAGE: radio-platform-backup:test
+      BUILD: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Abbild der Sicherung bauen
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: backup/Dockerfile
+          tags: radio-platform-backup:test
+          load: true
+          cache-from: type=gha,scope=backup
+          cache-to: type=gha,scope=backup,mode=max
+      - name: Sichern, Prüfen, Aufräumen und Zurücklesen über S3 und SFTP
+        run: bash backup/tests/integration.sh
+      - name: Einrichten, Zurückholen und Rückweg über deploy.sh
+        run: bash deploy/origin/tests/remote-backup.test.sh
 
   control:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

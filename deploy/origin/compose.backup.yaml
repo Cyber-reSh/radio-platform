@@ -1,0 +1,63 @@
+# Tägliche, verschlüsselte Sicherung auf einem anderen Server. deploy.sh nimmt diese Datei nur dazu, wenn in .env ein
+# Ziel steht (BACKUP_REPOSITORY). Leert jemand den Wert wieder, entfernt das nächste Ausrollen den Dienst.
+services:
+  backup:
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: ${DOCKER_LOG_MAX_SIZE:-20m}
+        max-file: ${DOCKER_LOG_MAX_FILES:-5}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Liest Ersatzdateien und Einstellungen, die anderen Benutzern gehören. Schreiben darf der Dienst dort nichts.
+    cap_add: [DAC_READ_SEARCH]
+    # Datenbank im Netz „db“, der andere Server über das Netz nach außen.
+    networks: [default, db]
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-backup:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
+    # Fester Name: restic erkennt daran eigene Sperren, die ein abgebrochener Lauf hinterlassen hat.
+    hostname: ${NODE_NAME:-origin}
+    # Wird Rechenzeit knapp, geht der Ton vor. Die Speichergrenze 0 heißt ohne Grenze.
+    cpu_shares: ${BACKUP_CPU_WEIGHT:-128}
+    mem_limit: ${BACKUP_MEMORY_LIMIT:-0}
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-radio}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-radio}
+      TZ: ${PHP_TIMEZONE:-Europe/Berlin}
+      BACKUP_NODE: ${NODE_NAME:-origin}
+      BACKUP_REPOSITORY: ${BACKUP_REPOSITORY}
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      BACKUP_SSH_KEY_FILE: ${BACKUP_SSH_KEY_FILE:-backup-ssh/id_ed25519}
+      BACKUP_SSH_KNOWN_HOSTS_FILE: ${BACKUP_SSH_KNOWN_HOSTS_FILE:-backup-ssh/known_hosts}
+      BACKUP_TIME: ${BACKUP_TIME:-03:15}
+      BACKUP_RETRY_MINUTES: ${BACKUP_RETRY_MINUTES:-60}
+      BACKUP_TIMEOUT_MINUTES: ${BACKUP_TIMEOUT_MINUTES:-240}
+      BACKUP_KEEP_WITHIN_DAYS: ${BACKUP_KEEP_WITHIN_DAYS:-3}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-14}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-12}
+      BACKUP_CHECK_INTERVAL_DAYS: ${BACKUP_CHECK_INTERVAL_DAYS:-7}
+      BACKUP_CHECK_READ_PERCENT: ${BACKUP_CHECK_READ_PERCENT:-10}
+      BACKUP_UPLOAD_LIMIT_KIB: ${BACKUP_UPLOAD_LIMIT_KIB:-10240}
+      BACKUP_INCLUDE_CONFIG: ${BACKUP_INCLUDE_CONFIG:-1}
+    volumes:
+      - fallback:/data/fallback:ro
+      # .env, traefik.env und backup-ssh/ aus diesem Verzeichnis.
+      - ./:/data/config:ro
+      # Stand der letzten Sicherung; control und worker lesen ihn für Leitstand und Alarm.
+      - backup-state:/state
+      # Datenbank während der Übertragung und der Zwischenspeicher von restic.
+      - backup-data:/work
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  backup-data:

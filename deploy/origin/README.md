@@ -11,6 +11,9 @@ weiter. Dann sichert das Skript die Datenbank und prüft die Sicherung. Danach h
 die Datenbank, startet die Dienste und wartet, bis alle gesund sind. Läuft die neue Version nicht an,
 startet es die vorige wieder. Die Sicherung bleibt liegen und lässt sich mit `deploy.sh restore` zurückholen.
 
+Diese Sicherungen liegen auf demselben Server und gehen mit ihm verloren. Dagegen hilft die tägliche Sicherung auf
+einem anderen Server; sie braucht nur ein Ziel in der `.env` (Abschnitt „Tägliche Sicherung auf einem anderen Server“).
+
 ## Server vorbereiten
 
 1. Docker Engine mit Compose installieren. In `/etc/docker/daemon.json` `"userland-proxy": false` setzen: Mit
@@ -108,6 +111,8 @@ mit Digest (`traefik:v3.6@sha256:…`), denn ein Tag kann auch ein anderes Proje
 | Neue Version läuft nicht an | passiert von selbst (`DEPLOY_AUTO_ROLLBACK=1`) | vorige Version startet, Datenbank bleibt migriert |
 | Neue Version läuft, macht aber Ärger | `./deploy.sh rollback` | vorige Version startet, Datenbank bleibt, wie sie ist |
 | Alte Version verträgt das neue Schema nicht | `./deploy.sh restore <sicherung> --yes` | jetziger Stand wird gesichert, dann die Sicherung zurückgespielt |
+| Daten versehentlich gelöscht | `./deploy.sh remote-restore <kennung> --yes` | jetziger Stand wird gesichert, dann kommen Datenbank und Ersatzdateien vom anderen Server zurück |
+| Server ausgefallen | Abschnitt „Neuer Server nach einem Ausfall“ | Einstellungen, Datenbank und Ersatzdateien kommen vom anderen Server |
 
 Der Encoder jeder ausgerollten Version bleibt als `ENCODER_IMAGE:<version>` auf dem Server liegen, der Rückweg braucht
 keinen neuen Bau. Fehlt das Abbild doch, baut Docker es beim Start aus dem Tag der Version neu.
@@ -128,6 +133,107 @@ Der Bau des Encoders läuft mit niedrigem CPU-Gewicht (`DEPLOY_BUILD_CPU_WEIGHT`
 1024): Wird die Rechenzeit knapp, haben die laufenden Dienste Vorrang; sind Kerne frei, nutzt der Bau sie ganz. Das zählt vor
 allem bei einem neuen Basisabbild, dann übersetzt Docker Liquidsoap samt Abhängigkeiten neu. Kennt Docker
 `docker build --resource` nicht, baut `deploy.sh` ohne Gewicht und meldet das. Rückweg: `DEPLOY_BUILD_CPU_WEIGHT=off` in `.env`.
+
+## Tägliche Sicherung auf einem anderen Server
+
+Der Dienst `backup` sichert einmal am Tag die Datenbank, die Ersatzdateien und die Einstellungen dieses Ordners (`.env`,
+`traefik.env` und alles daneben) auf einen anderen Server. restic verschlüsselt die Daten hier, bevor sie den Server
+verlassen, und überträgt nur, was sich seit der letzten Sicherung geändert hat. Ohne Ziel gibt es den Dienst nicht.
+
+**Einrichten mit S3** (eigener S3-Server oder ein Anbieter). Leg dort einen Bucket und einen Zugang nur für diesen Bucket
+an und trag ihn in `.env` ein:
+
+```bash
+BACKUP_REPOSITORY=s3:https://s3.example.org/radio-backup/origin
+BACKUP_PASSWORD=…              # openssl rand -hex 32, zusätzlich in den Tresor
+BACKUP_S3_ACCESS_KEY=…
+BACKUP_S3_SECRET_KEY=…
+```
+
+**Einrichten mit SFTP.** Leg den Schlüssel in diesem Ordner an, hinterlege `id_ed25519.pub` beim Konto auf dem anderen
+Server und vergleiche den Fingerabdruck des Servers mit dessen Betreiber:
+
+```bash
+mkdir -m 700 backup-ssh
+ssh-keygen -t ed25519 -N '' -C radio-backup -f backup-ssh/id_ed25519
+ssh-keyscan -p 2222 backup.example.org > backup-ssh/known_hosts
+ssh-keygen -lf backup-ssh/known_hosts
+```
+
+In `.env` steht dann `BACKUP_REPOSITORY=sftp://radio@backup.example.org:2222/origin` und `BACKUP_PASSWORD`. Ein Pfad mit
+zwei Schrägstrichen (`…:2222//srv/backup/origin`) beginnt an der Wurzel des Servers, mit einem im Ordner des Kontos.
+
+**Das Kennwort `BACKUP_PASSWORD` gehört zusätzlich in den Tresor.** Geht der Server verloren, ist es sonst auch weg, und
+ohne das Kennwort lässt sich keine Sicherung öffnen.
+
+```bash
+./deploy.sh remote-backup      # Dienst starten und sofort sichern
+./deploy.sh remote-list        # Sicherungen auf dem anderen Server mit Kennung
+./deploy.sh status             # Stand der letzten Sicherung
+```
+
+So läuft es danach:
+
+- Gesichert wird täglich um `BACKUP_TIME`. War der Server da aus, holt der Dienst die Sicherung nach; nach einem
+  Fehlschlag versucht er es alle `BACKUP_RETRY_MINUTES` erneut. Scheitert er, senden die Streams weiter.
+- Alle `BACKUP_CHECK_INTERVAL_DAYS` Tage liest er die Datenbank und einen Teil aller Daten vom anderen Server zurück und
+  vergleicht sie. Findet er einen Fehler, bleiben alle älteren Sicherungen stehen.
+- Alte Sicherungen räumt er nach den Werten aus `BACKUP_KEEP_*` auf.
+- Betreiber sehen den Stand in der Übersicht. Ist seit 30 Stunden keine Sicherung gelungen, bekommen alle Betreiber eine
+  Mail, später eine Erinnerung und am Ende die Entwarnung (Einstellungen, Gruppe „Alarme“).
+
+Der Dienst liest Datenbank, Ersatzdateien und diesen Ordner und schreibt nur in seine eigenen Volumes. Bei knapper
+Rechenzeit haben die übrigen Dienste Vorrang (`BACKUP_CPU_WEIGHT`), und `BACKUP_UPLOAD_LIMIT_KIB` lässt den Streams
+genug Leitung.
+
+Wer in diesen Server eindringt, findet hier auch den Zugang zum anderen. Schütz die Sicherungen deshalb zusätzlich dort,
+etwa mit eigenen Momentaufnahmen oder Versionierung auf dem anderen Server, an die dieser Zugang nicht herankommt.
+
+### Eine Sicherung zurückholen
+
+```bash
+./deploy.sh remote-list
+./deploy.sh remote-restore 1a2b3c4d --yes      # oder latest
+```
+
+`deploy.sh` holt zuerst alles vom anderen Server und prüft es. Dann sichert es den jetzigen Stand, hält Oberfläche und
+Encoder an, ersetzt die Datenbank in einem Schritt und bringt sie auf das Schema der laufenden Version. Scheitert das
+Ersetzen, bleibt die Datenbank, wie sie war. Zum Schluss kommen die Ersatzdateien zurück; Dateien, die seit der Sicherung
+dazugekommen sind, bleiben liegen. Die geholte Datenbank liegt danach als `remote-<zeit>-<kennung>.dump` unter
+`DEPLOY_STATE_DIR/backup` und bleibt dort, bis du sie löschst.
+
+### Neuer Server nach einem Ausfall
+
+Du brauchst aus dem Tresor `BACKUP_REPOSITORY`, `BACKUP_PASSWORD` und den Zugang zum anderen Server.
+
+1. Den neuen Server nach „Server vorbereiten“ einrichten, Schritte 1, 2 und 5, und den Ordner `/srv/radio-platform/deploy`
+   anlegen.
+2. Die Einstellungen zurückholen. Das Kennwort und der Schlüssel stehen dabei in einer Datei, damit sie nicht im Verlauf
+   der Kommandozeile landen:
+
+   ```bash
+   cd /srv/radio-platform/deploy
+   umask 077
+   nano /root/backup.env       # BACKUP_REPOSITORY, BACKUP_PASSWORD, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY
+   docker run --rm --env-file /root/backup.env ghcr.io/cyber-resh/radio-platform-backup:latest config latest | tar -x
+   rm /root/backup.env
+   ```
+
+   Stand in der alten `.env` ein eigener `NODE_NAME`, gehört er als `BACKUP_NODE=…` in die Datei. Mit SFTP kommt
+   `-v "$PWD/backup-ssh:/data/config/backup-ssh:ro"` dazu, mit einem Schlüssel, den der andere Server kennt.
+3. Den Inhalt von `deploy/origin` der neuesten Version darüber kopieren. `.env` und `traefik.env` bleiben dabei, wie sie
+   sind.
+4. Die neueste Version ausrollen und die Sicherung zurückspielen. Der Dienst `backup` startet mit, wartet aber: Solange es
+   kein Admin-Konto gibt, legt er keine leere Sicherung an.
+
+   ```bash
+   ./deploy.sh deploy <version>
+   ./deploy.sh remote-list
+   ./deploy.sh remote-restore latest --yes
+   ```
+
+5. Die DNS-Einträge auf den neuen Server umstellen (Schritt 6 unter „Server vorbereiten“). Hat er eine andere Adresse,
+   passen auch `PLATFORM_PUBLIC_IPS` und ähnliche Werte in `.env` nicht mehr; danach noch einmal `./deploy.sh deploy <version>`.
 
 ## Worker-Betrieb von control
 

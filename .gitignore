@@ -17,6 +17,7 @@
 
 # Betrieb
 /deploy/origin/.env
+/deploy/origin/backup-ssh/
 /deploy/**/data/
 *.log
 # Testdaten mit erfundenen Zugriffen gehören ins Repository.

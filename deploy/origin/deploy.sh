@@ -5,6 +5,9 @@
 #   deploy.sh deploy <version>     Encoder bauen, sichern, Abbilder holen, migrieren, starten, Gesundheit prüfen
 #   deploy.sh rollback             Vorige Version starten (Datenbank bleibt, wie sie ist)
 #   deploy.sh restore <datei> --yes  Datenbank aus einer Sicherung zurückholen (vorher wird der jetzige Stand gesichert)
+#   deploy.sh remote-backup        Jetzt auf dem anderen Server sichern (BACKUP_REPOSITORY); startet den Dienst, falls er fehlt
+#   deploy.sh remote-list          Sicherungen auf dem anderen Server zeigen
+#   deploy.sh remote-restore <kennung|latest> --yes  Datenbank und Ersatzdateien vom anderen Server zurückholen
 #   deploy.sh render               Einstellungen prüfen, compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
 #   deploy.sh setup-code           Einrichtungscode für das erste Admin-Konto anzeigen
 # Einstellungen stehen in .env (Vorlage .env.example), Abschnitt „deploy.sh“.
@@ -18,6 +21,7 @@ REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer logr
 # Dienste aus fremden Abbildern und Dienste, deren Abbild die Plattform veröffentlicht (den Encoder baut der Server selbst).
 BASE_SERVICES=(traefik postgres logrotate vector)
 PUBLISHED_SERVICES=(migrate control worker icecast balancer)
+BACKUP_FILE="$DIR/compose.backup.yaml"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
@@ -65,6 +69,13 @@ mkdir -p "$BACKUP_DIR"
 current_version() { cat "$STATE_DIR/current-version" 2>/dev/null || true; }
 previous_version() { cat "$STATE_DIR/previous-version" 2>/dev/null || true; }
 
+# Tägliche Sicherung auf einem anderen Server: Der Dienst „backup“ gehört dazu, sobald ein Ziel eingerichtet ist.
+# BACKUP_SKIPPED nennt Versionen, für die es sein Abbild nicht gibt (Rückweg auf eine Version vor der Sicherung).
+declare -A BACKUP_SKIPPED=()
+REMOTE_BACKUP="$(setting BACKUP_REPOSITORY "")"
+backup_active() { [ -n "$REMOTE_BACKUP" ] && [ -z "${BACKUP_SKIPPED[$1]:-}" ]; }
+[ -z "$REMOTE_BACKUP" ] || PUBLISHED_SERVICES+=(backup)
+
 # Abbild von Icecast je Version als Digest (leer: Compose nimmt das Tag der Version). Gefüllt von pin_icecast.
 declare -A ICECAST_PINS=()
 # Label, in dem images.yml die Kennung des Inhalts ablegt, aus dem ein Abbild entstand (bin/content-id).
@@ -72,10 +83,11 @@ CONTENT_LABEL=radio-platform.content-id
 
 compose() {
   local version="$1"; shift
-  local -a pin=()
+  local -a pin=() files=(-f "$DIR/compose.yaml" -f "$PORTS_FILE")
+  ! backup_active "$version" || files+=(-f "$BACKUP_FILE")
   [ -z "${ICECAST_PINS[$version]:-}" ] || pin=(RADIO_ICECAST_IMAGE="${ICECAST_PINS[$version]}")
   env RADIO_VERSION="$version" "${pin[@]}" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
-    -f "$DIR/compose.yaml" -f "$PORTS_FILE" "$@"
+    "${files[@]}" "$@"
 }
 
 # Icecast über ein Ausrollen weiterlaufen lassen: Compose legt einen Container neu an, sobald sich die Angabe seines
@@ -144,9 +156,24 @@ announce_icecast() {
   fi
 }
 
+# Fehlt das Abbild der Sicherung für eine Version, startet sie ohne diesen Dienst: Der Rückweg auf eine ältere Version
+# darf daran nicht scheitern.
+check_backup_image() {
+  local version="$1" ref
+  backup_active "$version" || return 0
+  # Compose nennt auch das Abbild der Datenbank, weil die Sicherung von ihr abhängt.
+  ref="$(compose "$version" config --images backup 2>/dev/null | grep '/radio-platform-backup:' || true)"
+  [ -n "$ref" ] || return 0
+  docker image inspect --format '{{.Id}}' "$ref" > /dev/null 2>&1 && return 0
+  compose "$version" pull --quiet backup > /dev/null 2>&1 && return 0
+  BACKUP_SKIPPED[$version]=1
+  say "Hinweis: Das Abbild $ref gibt es nicht oder es ließ sich nicht holen. Version $version startet ohne die tägliche Sicherung auf dem anderen Server; sie setzt aus, bis eine Version mit ihr läuft."
+}
+
 # Startet die Dienste einer Version; Icecast bekommt vorher sein Abbild mit Digest.
 up() {
   local version="$1"; shift
+  check_backup_image "$version"
   pin_icecast "$version"
   compose "$version" up -d "$@"
 }
@@ -187,6 +214,41 @@ check_stats_settings() {
   token="$(setting INGEST_TOKEN "")"
   [ "${#token}" -ge 32 ] \
     || fail "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen. Erzeuge es mit „openssl rand -hex 32“, trage es in .env ein und als „origin=<token>“ in INGEST_TOKENS."
+}
+
+# Tägliche Sicherung auf einem anderen Server. Dieselben Grenzen prüft backup/radio-backup.sh im Betrieb.
+check_backup_settings() {
+  local key hosts file value
+  [ -n "$REMOTE_BACKUP" ] || return 0
+  [ "$(setting BACKUP_PASSWORD "" | wc -c)" -ge 20 ] \
+    || fail "BACKUP_PASSWORD fehlt oder ist kürzer als 20 Zeichen. Mit diesem Kennwort verschlüsselt restic die Sicherung. Erzeuge es mit „openssl rand -hex 32“ und leg es auch im Tresor ab: Ohne das Kennwort lässt sich die Sicherung nicht öffnen."
+  case "$REMOTE_BACKUP" in
+    s3:http://?*/?*|s3:https://?*/?*)
+      [ -n "$(setting BACKUP_S3_ACCESS_KEY "")" ] && [ -n "$(setting BACKUP_S3_SECRET_KEY "")" ] \
+        || fail "Für das Ziel $REMOTE_BACKUP fehlen BACKUP_S3_ACCESS_KEY oder BACKUP_S3_SECRET_KEY. Trag den Zugang des anderen Servers in .env ein." ;;
+    sftp:?*)
+      key="$(setting BACKUP_SSH_KEY_FILE backup-ssh/id_ed25519)"; hosts="$(setting BACKUP_SSH_KNOWN_HOSTS_FILE backup-ssh/known_hosts)"
+      for file in "$key" "$hosts"; do
+        [ -s "$DIR/$file" ] \
+          || fail "Für das Ziel $REMOTE_BACKUP fehlt $DIR/$file. Leg den privaten Schlüssel und die bekannten Server an (README, Abschnitt „Tägliche Sicherung auf einem anderen Server“)."
+      done ;;
+    *) fail "BACKUP_REPOSITORY muss mit s3:https:// oder sftp: beginnen und einen Ordner nennen, etwa s3:https://s3.example.org/radio-backup/origin, ist aber „$REMOTE_BACKUP“. Leer lassen schaltet die Sicherung auf einem anderen Server ab." ;;
+  esac
+  value="$(setting BACKUP_TIME 03:15)"
+  [[ "$value" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || fail "BACKUP_TIME muss eine Uhrzeit wie 03:15 sein, ist aber „$value“."
+  value="$(setting BACKUP_MEMORY_LIMIT 0)"
+  [[ "$value" =~ ^(0|[1-9][0-9]*[kmg])$ ]] || fail "BACKUP_MEMORY_LIMIT muss 0 (keine Grenze) oder eine Zahl mit k, m oder g sein, etwa 512m, ist aber „$value“."
+  number_setting BACKUP_RETRY_MINUTES 60 1 1440 "Minuten bis zum nächsten Versuch nach einem Fehlschlag"
+  number_setting BACKUP_TIMEOUT_MINUTES 240 1 1440 "Minuten, nach denen ein Lauf abbricht"
+  number_setting BACKUP_KEEP_WITHIN_DAYS 3 0 365 "Tage, aus denen jede Sicherung bleibt"
+  number_setting BACKUP_KEEP_DAILY 14 1 3650 "tägliche Sicherungen, die bleiben"
+  number_setting BACKUP_KEEP_WEEKLY 8 0 520 "wöchentliche Sicherungen, die bleiben"
+  number_setting BACKUP_KEEP_MONTHLY 12 0 240 "monatliche Sicherungen, die bleiben"
+  number_setting BACKUP_CHECK_INTERVAL_DAYS 7 0 365 "Tage zwischen zwei Prüfungen des anderen Servers; 0 schaltet sie ab"
+  number_setting BACKUP_CHECK_READ_PERCENT 10 1 100 "Prozent der Daten, die eine Prüfung ganz zurückliest"
+  number_setting BACKUP_UPLOAD_LIMIT_KIB 10240 0 10485760 "KiB je Sekunde beim Hochladen; 0 heißt ohne Grenze"
+  number_setting BACKUP_INCLUDE_CONFIG 1 0 1 "1 sichert auch .env und traefik.env"
+  number_setting BACKUP_CPU_WEIGHT 128 "$CPU_WEIGHT_MIN" "$CPU_WEIGHT_MAX" "CPU-Gewicht der Sicherung; ein Dienst ohne Angabe hat 1024"
 }
 
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
@@ -231,6 +293,7 @@ render() {
   local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public ocaml traefik_ports=()
   check_stats_settings
   check_control_settings
+  check_backup_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
   start="${range%-*}"; end="${range#*-}"
@@ -448,11 +511,13 @@ backup() {
 }
 
 wait_healthy() {
-  local version="$1" waited=0 lines missing
+  local version="$1" waited=0 lines missing service
+  local -a required=("${REQUIRED_SERVICES[@]}")
+  ! backup_active "$version" || required+=(backup)
   while :; do
     lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
     missing=""
-    for service in "${REQUIRED_SERVICES[@]}"; do
+    for service in "${required[@]}"; do
       if ! grep -Eq "^$service running( healthy)? *$" <<< "$lines"; then missing="$missing $service"; fi
     done
     [ -z "$missing" ] && return 0
@@ -581,6 +646,103 @@ restore() {
   say "Datenbank aus $file wiederhergestellt. Der Stand davor liegt in $LAST_BACKUP."
 }
 
+need_remote_backup() {
+  [ -n "$REMOTE_BACKUP" ] \
+    || fail "Es ist kein anderer Server für Sicherungen eingerichtet. Trag BACKUP_REPOSITORY und BACKUP_PASSWORD in .env ein (README, Abschnitt „Tägliche Sicherung auf einem anderen Server“)."
+  RUNNING_VERSION="$(current_version)"
+  [ -n "$RUNNING_VERSION" ] || fail "Es läuft keine Version; zuerst „deploy.sh deploy <version>“."
+}
+
+# Startet den Dienst, falls er noch fehlt oder sich seine Einstellungen geändert haben. control und worker erfahren
+# dabei, dass es die Sicherung gibt; die Streams laufen weiter.
+start_remote_backup() {
+  local version="$1"
+  check_backup_image "$version"
+  backup_active "$version" || fail "Version $version hat keine Sicherung auf einem anderen Server. Rolle zuerst eine neuere Version aus."
+  compose "$version" up -d --no-deps backup control worker \
+    || fail "Der Dienst für die Sicherung ließ sich nicht starten. Den Grund zeigt „docker compose logs backup“; die Streams laufen weiter."
+}
+
+remote_backup() {
+  need_remote_backup
+  render
+  start_remote_backup "$RUNNING_VERSION"
+  compose "$RUNNING_VERSION" exec -T backup radio-backup run \
+    || fail "Die Sicherung auf dem anderen Server ist gescheitert, der Grund steht darüber. Der Dienst versucht es nach BACKUP_RETRY_MINUTES erneut."
+}
+
+remote_list() {
+  need_remote_backup
+  compose "$RUNNING_VERSION" exec -T backup radio-backup list \
+    || fail "Die Sicherungen ließen sich nicht lesen. Läuft der Dienst „backup“? Das zeigt „deploy.sh status“; „deploy.sh remote-backup“ startet ihn."
+}
+
+# Ersetzt den Inhalt der Datenbank in einer Transaktion: Scheitert etwas, bleibt der jetzige Stand unverändert. Das
+# Schema entsteht neu, damit keine Tabellen einer neueren Version übrig bleiben, an denen die Migration scheitern würde.
+replace_database() {
+  local version="$1" file="$2"
+  compose "$version" exec -T postgres bash -c '
+    set -o pipefail
+    { echo "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+      pg_restore --no-owner -f - || echo "DO \$\$ BEGIN RAISE EXCEPTION \$t\$Die Sicherung ist unvollständig.\$t\$; END \$\$;"
+    } | psql -X -q -1 -v ON_ERROR_STOP=1 -U "$1" -d "$2" > /dev/null' replace "$DB_USER" "$DB_NAME" < "$file"
+}
+
+remote_restore() {
+  umask 077
+  local id="${1:-}" confirm="${2:-}" stamp file files version
+  need_remote_backup
+  version="$RUNNING_VERSION"
+  [[ "$id" =~ ^(latest|[0-9a-f]{8,64})$ ]] \
+    || fail "Nenn die Sicherung, die zurückkommen soll: „deploy.sh remote-restore <kennung> --yes“. Die Kennungen zeigt „deploy.sh remote-list“, „latest“ nimmt die neueste."
+  if [ "$confirm" != "--yes" ]; then
+    say "Das ersetzt die Datenbank durch den Stand der Sicherung $id vom anderen Server und spielt die Ersatzdateien daraus zurück."
+    say "Vorher wird der jetzige Stand der Datenbank auf diesem Server gesichert. Oberfläche und Zuspielung setzen dabei kurz aus."
+    say "Zum Ausführen: deploy.sh remote-restore $id --yes"
+    exit 2
+  fi
+  render
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  file="$BACKUP_DIR/remote-$stamp-$id.dump"; files="$BACKUP_DIR/remote-$stamp-$id-fallback.tar"
+  # Beides liegt vollständig hier, bevor sich etwas ändert.
+  if ! compose "$version" exec -T backup radio-backup dump "$id" > "$file.part" \
+    || ! compose "$version" exec -T backup radio-backup fallback "$id" > "$files"; then
+    rm -f "$file.part" "$files"
+    fail "Die Sicherung $id ließ sich nicht vom anderen Server holen. Nichts wurde geändert. Läuft der Dienst „backup“? „deploy.sh remote-backup“ startet ihn."
+  fi
+  if [ ! -s "$file.part" ] || ! compose "$version" exec -T postgres pg_restore --list < "$file.part" > /dev/null; then
+    rm -f "$file.part" "$files"
+    fail "Die Datenbank aus der Sicherung $id ist leer oder unlesbar. Nichts wurde geändert. Nimm eine andere Sicherung aus „deploy.sh remote-list“."
+  fi
+  mv "$file.part" "$file"; chmod 600 "$file" "$files"
+  say "Vom anderen Server geholt: $file"
+  backup "$version" keep
+  compose "$version" stop control worker encoder balancer
+  if ! replace_database "$version" "$file"; then
+    up "$version" || true
+    fail "Die Datenbank ließ sich nicht ersetzen und blieb unverändert. Die Dienste laufen wieder. Den Grund nennt PostgreSQL darüber."
+  fi
+  # Eine Sicherung aus einer älteren Version bekommt das Schema der laufenden.
+  compose "$version" run --rm migrate \
+    || fail "Die Datenbank ist zurück, ließ sich aber nicht auf Version $version bringen. Den Stand davor holt „deploy.sh restore $LAST_BACKUP --yes“ zurück."
+  up "$version"
+  wait_healthy "$version" || fail "Nach der Wiederherstellung ist nicht alles gesund. Prüfe „deploy.sh status“."
+  compose "$version" exec -T control tar -x -f - -C /fallback < "$files" \
+    || fail "Die Datenbank ist zurück, die Ersatzdateien ließen sich nicht ablegen. Sie liegen in $files."
+  rm -f "$files"
+  say "Datenbank und Ersatzdateien aus der Sicherung $id wiederhergestellt. Der Stand davor liegt in $LAST_BACKUP."
+}
+
+remote_status() {
+  local version="$1"
+  if [ -z "$REMOTE_BACKUP" ]; then
+    say "  Nicht eingerichtet. Fällt dieser Server aus, sind die Daten weg (README, Abschnitt „Tägliche Sicherung auf einem anderen Server“)."
+  elif [ -n "$version" ]; then
+    compose "$version" exec -T backup radio-backup status 2>/dev/null | sed 's/^/  /' \
+      || say "  Der Dienst „backup“ läuft nicht. „deploy.sh remote-backup“ startet ihn."
+  fi
+}
+
 status() {
   local version
   version="$(current_version)"
@@ -589,6 +751,8 @@ status() {
   if [ -n "$version" ]; then compose "$version" ps; fi
   say "Letzte Sicherungen:"
   ls -1t "$BACKUP_DIR"/radio-*.dump 2>/dev/null | head -n 5 || say "  keine"
+  say "Sicherung auf einem anderen Server:"
+  remote_status "$version"
 }
 
 case "${1:-}" in
@@ -597,9 +761,12 @@ case "${1:-}" in
   deploy) deploy "${2:-}" ;;
   rollback) rollback ;;
   restore) restore "${2:-}" "${3:-}" ;;
+  remote-backup) remote_backup ;;
+  remote-list) remote_list ;;
+  remote-restore) remote_restore "${2:-}" "${3:-}" ;;
   render) render; say "Geschrieben: $PORTS_FILE" ;;
   setup-code)
     v="$(current_version)"; [ -n "$v" ] || fail "Es läuft noch keine Version; zuerst „deploy.sh deploy <version>“."
     compose "$v" exec -T control php bin/console app:setup-code ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -18,7 +18,7 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
-    directories: [/control/docker, /encoder, /encoder/tests, /icecast, /balancer]
+    directories: [/control/docker, /encoder, /encoder/tests, /icecast, /balancer, /backup]
     schedule: { interval: weekly }
     labels: [patch]
     open-pull-requests-limit: 2
