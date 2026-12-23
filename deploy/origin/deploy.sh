@@ -211,6 +211,7 @@ check_stats_settings() {
   number_setting LOG_RETENTION_DAYS 7 1 90 "Tage, die gedrehte Zugriffsprotokolle auf dem Server bleiben"
   number_setting VECTOR_BUFFER_MAX_BYTES 2147483648 268435488 1099511627776 "Byte, die Vector puffert, solange control nicht antwortet"
   number_setting VECTOR_BATCH_MAX_EVENTS 1000 1 5000 "Zeilen je Lieferung an control, höchstens stats.ingest_max_lines"
+  number_setting VECTOR_MAX_FIELD_LENGTH 1000 200 4000 "Zeichen, auf die Vector User-Agent, Referer und Pfad kürzt"
   token="$(setting INGEST_TOKEN "")"
   [ "${#token}" -ge 32 ] \
     || fail "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen. Erzeuge es mit „openssl rand -hex 32“, trage es in .env ein und als „origin=<token>“ in INGEST_TOKENS."

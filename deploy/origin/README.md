@@ -412,11 +412,22 @@ Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antwortete
 - `logrotate` dreht die Datei alle `LOG_ROTATE_INTERVAL` Sekunden und entfernt gedrehte Dateien nach
   `LOG_RETENTION_DAYS` Tagen. Nur diese Dateien enthalten IP-Adressen; control speichert keine.
 - `vector` liefert jede Zeile an control (`INGEST_TOKEN`). Antwortet control nicht, puffert Vector bis
-  `VECTOR_BUFFER_MAX_BYTES` im Volume `vector-data` und liefert nach. Prüfen: `docker compose logs vector`.
-- Test: `bash vector/tests/vector.test.sh` (Lieferung mit 503 und 202, Drehen, Aufbewahrung).
+  `VECTOR_BUFFER_MAX_BYTES` im Volume `vector-data` und liefert nach. Das gilt auch, wenn control die Lieferung wegen
+  eines falschen Tokens oder zu vieler Zeilen ablehnt. User-Agent, Referer und Pfad kürzt Vector auf
+  `VECTOR_MAX_FIELD_LENGTH` Zeichen; Zeilen, die control trotzdem nicht lesen kann, überspringt es und nennt ihre Zahl im
+  Log. Prüfen: `docker compose logs vector` und `docker compose logs control`.
+- Test: `bash vector/tests/vector.test.sh` (Lieferung mit Ablehnung und Annahme, Kürzen, Drehen, Aufbewahrung).
 - control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
   Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in
   den Einstellungen unter „Statistik“.
+- Player, Gerät und Verbreitungsweg ordnet der Worker beim Eintreffen eines Abrufs zu. Geänderte Muster gelten für neue
+  Abrufe, gespeicherte Sitzungen behalten ihre Zuordnung. Einen Sprung in Diagrammen nach einer Änderung (oder nach
+  einem Update mit neuen Mustern) liest du deshalb am besten zusammen mit ihrem Datum. Bot-Muster und Netzbetreiber
+  wendet eine neue Fassung der Mediadaten auf den ganzen Monat an.
+- Wer als derselbe Hörer zählt, bestimmen Internetanschluss und Player. Bei IPv6 zählt das Netz des Anschlusses
+  (`stats.ipv6_prefix_bits`, Vorgabe 64), weil Geräte den Rest der Adresse regelmäßig wechseln. Die Regel steht je Monat
+  fest: Eine Änderung gilt ab dem nächsten Monat, und Monate von vor dieser Regel zählen weiter die ganze Adresse. Die
+  Mediadaten nennen die Regel ihres Monats.
 - Icecast führt daneben ein eigenes Zugriffsprotokoll im Volume `icecast-logs`, das der Fehlersuche dient. Icecast
   dreht die Datei ab `ICECAST_LOG_SIZE_KB` (Vorgabe 100 MB) und behält genau eine ältere Datei (`access.log.old`): Das
   Protokoll belegt höchstens die doppelte Größe. Mit `ICECAST_LOG_ARCHIVE=1` bekommt jede gedrehte Datei einen

@@ -10,8 +10,8 @@ use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * Ordnet einen Abruf ein: Verbreitungsweg, Player, Gerät und ob er zählt. Alle Regeln kommen aus den Einstellungen
- * (stats.platform_patterns, stats.player_patterns, stats.device_patterns, stats.bot_patterns, stats.excluded_asns,
- * stats.excluded_networks); sie ändert nur der Betrieb.
+ * (stats.platform_patterns, stats.player_patterns, stats.device_patterns, stats.bot_patterns, stats.bot_exceptions,
+ * stats.excluded_asns, stats.excluded_networks); sie ändert nur der Betrieb.
  */
 final readonly class Classifier
 {
@@ -45,8 +45,9 @@ final readonly class Classifier
         if ($src !== '' && (isset($known[$src]) || $this->players->has($src))) {
             return $src;
         }
-        $haystack = mb_strtolower($access->referer ?? '')."\n".$agent;
-        $match = self::firstMatch($this->settings->list('stats.platform_patterns'), $haystack);
+        // Vom Referer zählt nur der Name der Webseite; im Pfad oder in Parametern steht oft das Wort eines Verzeichnisses.
+        $host = mb_strtolower((string) parse_url($access->referer ?? '', \PHP_URL_HOST));
+        $match = self::firstMatch($this->settings->list('stats.platform_patterns'), $agent, $host);
 
         return $match ?? $this->settings->string('stats.default_channel');
     }
@@ -75,8 +76,10 @@ final readonly class Classifier
         if ($agent === '' && $this->settings->get('stats.exclude_missing_user_agent') === true) {
             return self::EXCLUDED_BOT;
         }
+        // Wörter, in denen ein Bot-Muster nur zufällig steckt, etwa der Handyhersteller Cubot.
+        $checked = str_replace(array_map(mb_strtolower(...), $this->settings->list('stats.bot_exceptions')), ' ', $agent);
         foreach ($this->settings->list('stats.bot_patterns') as $pattern) {
-            if ($pattern !== '' && str_contains($agent, mb_strtolower($pattern))) {
+            if ($pattern !== '' && str_contains($checked, mb_strtolower($pattern))) {
                 return self::EXCLUDED_BOT;
             }
         }
@@ -88,24 +91,51 @@ final readonly class Classifier
     }
 
     /**
-     * Einträge der Form „Name=muster1|muster2“; der erste Eintrag, dessen Muster im Text vorkommt, gewinnt.
+     * Einträge der Form „Name=muster1|muster2“; der erste Eintrag, bei dem ein Muster passt, gewinnt. Ein Muster besteht
+     * aus Wörtern mit „+“ dazwischen, die alle vorkommen müssen; „!“ vor einem Wort heißt, dass es fehlen muss.
      *
      * @param list<string> $entries
      */
-    private static function firstMatch(array $entries, string $haystack): ?string
+    private static function firstMatch(array $entries, string $agent, string $host = ''): ?string
     {
-        if ($haystack === '' || $haystack === "\n") {
+        if ($agent === '' && $host === '') {
             return null;
         }
         foreach ($entries as $entry) {
             [$name, $patterns] = array_pad(explode('=', $entry, 2), 2, '');
-            foreach (explode('|', $patterns) as $pattern) {
-                if ($pattern !== '' && str_contains($haystack, mb_strtolower($pattern))) {
+            foreach (explode('|', mb_strtolower($patterns)) as $pattern) {
+                if ($pattern !== '' && self::matches($pattern, $agent, $host)) {
                     return $name;
                 }
             }
         }
 
         return null;
+    }
+
+    private static function matches(string $pattern, string $agent, string $host): bool
+    {
+        foreach (explode('+', $pattern) as $word) {
+            $forbidden = str_starts_with($word, '!');
+            if (self::contains($forbidden ? substr($word, 1) : $word, $agent, $host) === $forbidden) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Ein Wort in der Form eines Hostnamens (etwa radio.de) meint genau diese Webseite samt Unterdomains; sonst träfe es
+     * auch jede Senderseite, deren Name so endet.
+     */
+    private static function contains(string $word, string $agent, string $host): bool
+    {
+        if (preg_match('~^(?:[a-z0-9-]+\.)+[a-z]{2,}$~', $word) !== 1) {
+            return str_contains($host, $word) || str_contains($agent, $word);
+        }
+
+        return $host === $word || str_ends_with($host, '.'.$word)
+            || preg_match('~(?<![a-z0-9.-])'.preg_quote($word, '~').'(?![a-z0-9-])~', $agent) === 1;
     }
 }

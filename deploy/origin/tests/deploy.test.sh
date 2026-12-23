@@ -473,7 +473,7 @@ for name in EDGE_CACHE_PATHS EDGE_CACHE_QUERY_PARAMS EDGE_CACHE_QUERY_VALUE_MAX 
 done
 
 # Einstellungen der Statistik: andere Werte als die Vorgabe werden angenommen, Werte außerhalb der Grenzen erklärt.
-printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYTES=536870912 VECTOR_BATCH_MAX_EVENTS=200 >> "$WORK/.env"
+printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYTES=536870912 VECTOR_BATCH_MAX_EVENTS=200 VECTOR_MAX_FIELD_LENGTH=500 >> "$WORK/.env"
 run render > /dev/null 2>&1
 report $? "eigene werte für rotation, aufbewahrung und vector werden angenommen"
 echo 'LOG_RETENTION_DAYS=0' >> "$WORK/.env"
@@ -484,6 +484,10 @@ echo 'VECTOR_BATCH_MAX_EVENTS=6000' >> "$WORK/.env"
 out="$(run render 2>&1)"; grep -q "VECTOR_BATCH_MAX_EVENTS muss eine ganze Zahl von 1 bis 5000 sein" <<< "$out"
 report $? "zu große lieferung wird erklärt" "$out"
 echo 'VECTOR_BATCH_MAX_EVENTS=1000' >> "$WORK/.env"
+echo 'VECTOR_MAX_FIELD_LENGTH=100' >> "$WORK/.env"
+out="$(run render 2>&1)"; grep -q "VECTOR_MAX_FIELD_LENGTH muss eine ganze Zahl von 200 bis 4000 sein" <<< "$out"
+report $? "zu kurze angaben werden erklärt" "$out"
+echo 'VECTOR_MAX_FIELD_LENGTH=1000' >> "$WORK/.env"
 echo 'INGEST_TOKEN=kurz' >> "$WORK/.env"
 out="$(run render 2>&1)"; grep -q "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen" <<< "$out"
 report $? "zu kurzes ingest-token wird erklärt" "$out"

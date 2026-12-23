@@ -12,6 +12,10 @@ use App\Encoder\Domain\Mp3Bitrates;
  */
 final class Definitions
 {
+    /** Name=muster|muster; ein Muster ist eine Kette aus Wörtern mit „+“, darunter mindestens eines ohne „!“ davor. */
+    private const MATCH_RULE = '~^(?=.{3,300}$)[^=]{1,40}=(?:(?:![^=|+]+\+)*[^=|+!][^=|+]*(?:\+!?[^=|+]+)*)(?:\|(?:![^=|+]+\+)*[^=|+!][^=|+]*(?:\+!?[^=|+]+)*)*$~u';
+    private const MATCH_RULE_HINT = 'Jeder Eintrag hat die Form Name=muster, zum Beispiel VLC=vlc. „|“ trennt mehrere Muster, „+“ verlangt mehrere Wörter zugleich, „!“ schließt ein Wort aus: Tablet=ipad|mozilla+android+!mobile. Nur Ausschlüsse reichen nicht.';
+
     /** @return array<string, SettingDefinition> */
     public static function all(): array
     {
@@ -156,30 +160,37 @@ final class Definitions
             new SettingDefinition('stats.ingest_max_lines', 'Zeilen je Lieferung', SettingDefinition::TYPE_INT, 5000,
                 'So viele Zeilen des Zugriffsprotokolls nimmt die Plattform in einer Anfrage an. Vector muss mit batch.max_events darunter bleiben.', 100, 50000, 'Zeilen'),
             new SettingDefinition('stats.ingest_max_line_bytes', 'Länge einer Zeile', SettingDefinition::TYPE_INT, 16384,
-                'Längere Zeilen des Zugriffsprotokolls lehnt die Plattform mit Meldung ab.', 1024, 262144, 'Byte'),
+                'Längere Zeilen des Zugriffsprotokolls überspringt die Plattform und nennt ihre Zahl im Log; die übrigen Zeilen zählen. Vector kürzt überlange Angaben schon vorher.', 1024, 262144, 'Byte'),
             new SettingDefinition('stats.ignored_paths', 'Abrufe ohne Hören', SettingDefinition::TYPE_LIST,
                 ['/status-json.xsl', '/status.xsl', '/7.html', '/currentsong', '/played.html', '/admin', '*.m3u', '*.pls', '*.xspf'],
                 'Diese Pfade zählen nicht als Hörer: Statusseiten und Wiedergabelisten. „/…“ trifft den Anfang des Pfads, „*…“ das Ende.', 0, 100, 'Einträge',
                 itemPattern: '~^(/[^\\s]{0,200}|\\*[^\\s]{1,40})$~u', itemHint: 'Jeder Eintrag beginnt mit „/“ (Anfang des Pfads) oder „*“ (Ende), zum Beispiel *.m3u.'),
             new SettingDefinition('stats.platform_patterns', 'Erkennung der Verbreitungswege', SettingDefinition::TYPE_LIST,
                 ['radiode=radio.de|radioplayer', 'tunein=tunein', 'alexa=alexa'],
-                'Fehlt ?src= in der Adresse, ordnen diese Muster in Referer und User-Agent den Weg zu. Der erste Treffer gewinnt; der Name steht vor dem „=“ und ist ein Schlüssel aus den Verbreitungswegen.', 0, 100, 'Einträge',
-                itemPattern: '~^[^=]{1,40}=[^=]{1,200}$~u', itemHint: 'Jeder Eintrag hat die Form Name=muster, mehrere Muster mit |, zum Beispiel VLC=vlc.'),
+                'Fehlt ?src= in der Adresse, ordnen diese Muster den Weg zu. Sie suchen im User-Agent und im Namen der Webseite, von der der Abruf kommt; ein Muster wie radio.de meint genau diese Webseite und ihre Unterseiten. Der erste Treffer gewinnt. Der Name vor dem „=“ ist ein Schlüssel aus den Verbreitungswegen. Eine Änderung gilt für neue Abrufe.', 0, 100, 'Einträge',
+                itemPattern: self::MATCH_RULE, itemHint: self::MATCH_RULE_HINT),
             new SettingDefinition('stats.default_channel', 'Weg ohne Erkennung', SettingDefinition::TYPE_STRING, 'other',
                 'Diesen Verbreitungsweg bekommt ein Abruf ohne ?src= und ohne Treffer in der Erkennung.', max: 20),
             new SettingDefinition('stats.player_patterns', 'Erkennung der Player', SettingDefinition::TYPE_LIST,
                 ['VLC=vlc', 'Winamp=winamp', 'foobar2000=foobar', 'iTunes=itunes', 'Apple=applecoremedia|apple tv', 'Sonos=sonos', 'Alexa=alexa',
-                    'ExoPlayer=exoplayer', 'Edge=edg/', 'Chrome=chrome|crios', 'Firefox=firefox|fxios', 'Safari=safari', 'FFmpeg=lavf'],
-                'Muster im User-Agent; der erste Treffer gewinnt, deshalb steht Edge vor Chrome und Chrome vor Safari.', 0, 100, 'Einträge',
-                itemPattern: '~^[^=]{1,40}=[^=]{1,200}$~u', itemHint: 'Jeder Eintrag hat die Form Name=muster, mehrere Muster mit |, zum Beispiel VLC=vlc.'),
+                    'ExoPlayer=exoplayer|androidxmedia3', 'Windows Media Player=nsplayer', 'mpv=mpv', 'GStreamer=gstreamer',
+                    'Edge=edg/|edga/|edgios/', 'Opera=opr/|opera', 'Samsung Internet=samsungbrowser', 'Chrome=chrome|crios',
+                    'Firefox=firefox|fxios', 'Safari=safari', 'FFmpeg=lavf'],
+                'Muster im User-Agent; der erste Treffer gewinnt, deshalb stehen Edge, Opera und Samsung Internet vor Chrome und Chrome vor Safari. Eine Änderung gilt für neue Abrufe.', 0, 100, 'Einträge',
+                itemPattern: self::MATCH_RULE, itemHint: self::MATCH_RULE_HINT),
             new SettingDefinition('stats.device_patterns', 'Erkennung der Geräte', SettingDefinition::TYPE_LIST,
-                ['Lautsprecher=sonos|alexa|bose|echo', 'Auto=carplay|android auto', 'Tablet=ipad|tablet', 'Handy=iphone|android|mobile', 'Rechner=windows|macintosh|x11|linux'],
-                'Muster im User-Agent; der erste Treffer gewinnt.', 0, 100, 'Einträge',
-                itemPattern: '~^[^=]{1,40}=[^=]{1,200}$~u', itemHint: 'Jeder Eintrag hat die Form Name=muster, mehrere Muster mit |, zum Beispiel VLC=vlc.'),
+                ['Auto=carplay|android auto', 'Lautsprecher=sonos|alexa|bose|echo|homepod', 'Google Cast=crkey',
+                    'Fernseher=smart-tv|smarttv|hbbtv|web0s|apple tv|appletv|android tv|googletv|bravia|android+; aft',
+                    'Tablet=ipad|tablet|mozilla+android+!mobile', 'Handy=iphone|android|mobile', 'Rechner=windows|nsplayer|macintosh|x11|linux'],
+                'Muster im User-Agent; der erste Treffer gewinnt. Tablets mit Android erkennt die Vorgabe daran, dass im Browser das Wort „Mobile“ fehlt. iPads melden sich im Browser als Mac und zählen dort als Rechner. Eine Änderung gilt für neue Abrufe.', 0, 100, 'Einträge',
+                itemPattern: self::MATCH_RULE, itemHint: self::MATCH_RULE_HINT),
             new SettingDefinition('stats.bot_patterns', 'Muster für Bots', SettingDefinition::TYPE_LIST,
                 ['bot', 'spider', 'crawler', 'curl/', 'wget/', 'python-requests', 'python-urllib', 'go-http-client', 'java/', 'libwww', 'nagios', 'zabbix', 'prometheus', 'uptime', 'pingdom', 'statuscake', 'check_http'],
                 'Abrufe, deren User-Agent eines dieser Muster enthält, zählen nicht (Groß- und Kleinschreibung egal).', 0, 200, 'Einträge',
                 itemPattern: '~^.{1,100}$~u', itemHint: 'Jedes Muster hat 1 bis 100 Zeichen.'),
+            new SettingDefinition('stats.bot_exceptions', 'Ausnahmen von den Bot-Mustern', SettingDefinition::TYPE_LIST, ['cubot'],
+                'In diesen Wörtern steckt ein Bot-Muster nur zufällig, etwa im Namen des Handyherstellers Cubot. Sie lösen den Filter nicht aus.', 0, 100, 'Einträge',
+                itemPattern: '~^.{1,100}$~u', itemHint: 'Jedes Wort hat 1 bis 100 Zeichen.'),
             new SettingDefinition('stats.exclude_missing_user_agent', 'Abrufe ohne User-Agent filtern', SettingDefinition::TYPE_BOOL, false,
                 'Ein: Abrufe ohne User-Agent zählen wie Bots nicht. Viele ältere Empfänger schicken keinen.'),
             new SettingDefinition('stats.excluded_asns', 'Ausgeschlossene Netzbetreiber', SettingDefinition::TYPE_LIST,
@@ -189,6 +200,8 @@ final class Definitions
             new SettingDefinition('stats.excluded_networks', 'Ausgeschlossene Adressen', SettingDefinition::TYPE_LIST, [],
                 'Abrufe aus diesen Netzen zählen nicht, etwa eigene Prüfadressen. Schreibweise mit Präfix, zum Beispiel 192.0.2.0/24.', 0, 500, 'Einträge',
                 itemPattern: '~^[0-9a-f:.]{2,39}(/[0-9]{1,3})?$~i', itemHint: 'Jeder Eintrag ist eine Adresse oder ein Netz, zum Beispiel 192.0.2.0/24 oder 2001:db8::/32.'),
+            new SettingDefinition('stats.ipv6_prefix_bits', 'Hörer mit IPv6 erkennen an', SettingDefinition::TYPE_INT, 64,
+                'So viele vordere Bit einer IPv6-Adresse bestimmen, wer als derselbe Hörer zählt. 64 ist das Netz eines Anschlusses; den Rest wechseln Geräte meist täglich, und mit der ganzen Adresse (128) zählte derselbe Hörer jeden Tag neu. Geräte im selben Haushalt unterscheidet weiter ihr Player. Eine Änderung gilt ab dem nächsten Monat.', 32, 128, 'Bit'),
             new SettingDefinition('stats.session_merge_gap', 'Lücke innerhalb einer Sitzung', SettingDefinition::TYPE_INT, 30,
                 'Verbindungen desselben Hörers zum selben Sender mit höchstens dieser Pause gelten als eine Sitzung, etwa nach einem Funkloch oder Streamwechsel.', 0, 3600, 'Sekunden'),
             new SettingDefinition('stats.min_session_duration', 'Mindestdauer einer Sitzung', SettingDefinition::TYPE_INT, 60,

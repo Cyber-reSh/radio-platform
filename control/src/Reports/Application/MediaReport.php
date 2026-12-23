@@ -81,6 +81,11 @@ final readonly class MediaReport
             $this->shows(self::list($rows['show'] ?? [])),
         ];
 
+        $bits = $rules['ipv6_prefix_bits'] ?? null;
+        $listener = 'Unterschieden nach Internetanschluss und Player. '.(\is_int($bits)
+            ? \sprintf('Bei IPv6 zählt das Netz des Anschlusses (die ersten %d Bit der Adresse), weil Geräte den Rest regelmäßig wechseln.', $bits)
+            : 'Bei IPv6 zählt die ganze Adresse; wechselt ein Gerät sie, zählt derselbe Hörer erneut.');
+
         $excluded = \sprintf(
             'Nicht gezählt: Bots nach %d Mustern%s, Rechenzentren nach %d Netzbetreibern (ASN) und %d eigene Prüfnetze.',
             \count(self::list($rules['bot_patterns'] ?? [])),
@@ -102,6 +107,7 @@ final readonly class MediaReport
             'rules' => [
                 ['label' => 'Mindestdauer einer Sitzung', 'value' => $min.' Sekunden'],
                 ['label' => 'Lücke innerhalb einer Sitzung', 'value' => $gap.' Sekunden'],
+                ['label' => 'Einzelne Hörer', 'value' => $listener],
                 ['label' => 'Ausschlüsse', 'value' => $excluded],
                 ['label' => 'Zeitzone', 'value' => (string) ($figures['timezone'] ?? date_default_timezone_get())],
             ],

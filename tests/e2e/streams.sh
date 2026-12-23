@@ -323,8 +323,9 @@ report 0 "drei hörer über traefik (8 s, 8 s, abbruch nach 3 s)"
 sessions_ready() { [ "$(sql "select count(*) from stats_sessions")" -ge 3 ] && [ "$(sql "select count(*) from stats_dirty_hours")" -eq 0 ]; }
 wait_for 60 sessions_ready
 report $? "vector liefert, worker bildet sitzungen" "$(sql "select count(*) from stats_sessions") sitzungen, $(sql "select count(*) from stats_connections") verbindungen"
+# ipv6_prefix_bits hält fest, wie viele Bit einer Adresse im Monat zählten; die Spalte enthält eine Länge von 32 bis 128.
 [ "$(sql "select count(*) from ingest_batches")" -eq 0 ] && [ "$(sql "select count(*) from stats_connections")" -ge 3 ] && [ "$(sql "select count(*) from stats_connections where listener_key !~ '^[0-9a-f]{64}$'")" -eq 0 ] \
-  && [ "$(sql "select count(*) from information_schema.columns where table_name like 'stats_%' and column_name ~ '(^|_)(ip|client|address)'")" -eq 0 ]
+  && [ "$(sql "select count(*) from information_schema.columns where table_name like 'stats_%' and column_name ~ '(^|_)(ip|client|address)' and column_name <> 'ipv6_prefix_bits'")" -eq 0 ]
 report $? "datenbank: rohzeilen nach der verarbeitung gelöscht, keine adresse gespeichert"
 today="$("${COMPOSE[@]}" exec -T control php -r 'echo date("Y-m-d");' | tr -d '\r')"
 stats="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=channel")"

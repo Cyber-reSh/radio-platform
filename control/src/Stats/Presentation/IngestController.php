@@ -10,6 +10,7 @@ use App\Stats\Infrastructure\IngestNode;
 use App\Stats\Infrastructure\ProcessIngestBatchMessage;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -20,6 +21,9 @@ use Symfony\Component\Uid\Uuid;
 /**
  * Nimmt Zeilen des Zugriffsprotokolls von Vector an. Speichert sie nur und stellt die Verarbeitung in die
  * Warteschlange, damit die Antwort sofort kommt und Vector nicht staut.
+ *
+ * Eine unbrauchbare Zeile lässt die Lieferung nie scheitern: Sie wird übersprungen und im Log gezählt, die übrigen
+ * Zeilen (auch die anderer Sender) zählen.
  */
 final readonly class IngestController
 {
@@ -28,6 +32,7 @@ final readonly class IngestController
         private MessageBusInterface $bus,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -53,18 +58,30 @@ final readonly class IngestController
         }
 
         $lines = [];
+        $malformed = 0;
+        $tooLong = 0;
         foreach ($events as $index => $event) {
             if (!\is_array($event) || !\is_string($event['line'] ?? null) || !\is_string($event['node'] ?? null)) {
-                throw ApiException::invalid(\sprintf('Eintrag %d hat nicht die Form {"node": "…", "line": "…"}. Prüfe den Schritt „shape“ in der Konfiguration von Vector.', $index + 1));
+                ++$malformed;
+                continue;
             }
             if ($event['node'] !== $node->name) {
                 throw ApiException::forbidden(\sprintf('Eintrag %d kommt von Knoten „%s“, das Token gehört aber zu „%s“. Setze NODE_NAME bei Vector passend zum Eintrag in INGEST_TOKENS.', $index + 1, $event['node'], $node->name));
             }
             if (\strlen($event['line']) > $maxBytes) {
-                throw ApiException::invalid(\sprintf('Eintrag %d ist länger als %d Byte. Prüfe, ob Traefik Kopfzeilen außer User-Agent und Referer verwirft, oder erhöhe stats.ingest_max_line_bytes.', $index + 1, $maxBytes));
+                ++$tooLong;
+                continue;
             }
             // Gleiche Zeile in einer Lieferung zählt einmal; über Lieferungen hinweg erkennt die Verarbeitung Doppel.
             $lines[hash('sha256', $event['line'])] = $event['line'];
+        }
+
+        $skipped = $malformed + $tooLong;
+        if ($skipped > 0) {
+            $this->logger->warning(\sprintf(
+                'Statistik: %d von %d Zeilen von Knoten „%s“ übersprungen, die übrigen zählen. Länger als %d Byte: %d (VECTOR_MAX_FIELD_LENGTH bei Vector senken oder stats.ingest_max_line_bytes erhöhen). Ohne die Form {"node": "…", "line": "…"}: %d (Schritt „shape“ in der Konfiguration von Vector prüfen).',
+                $skipped, \count($events), $node->name, $maxBytes, $tooLong, $malformed,
+            ));
         }
 
         if ($lines !== []) {
@@ -83,7 +100,7 @@ final readonly class IngestController
             $this->bus->dispatch(new ProcessIngestBatchMessage($id->toRfc4122()));
         }
 
-        return new JsonResponse(['accepted' => \count($events)], 202);
+        return new JsonResponse(['accepted' => \count($events) - $skipped, 'skipped' => $skipped], 202);
     }
 
     private function tooLarge(int $maxLines): ApiException

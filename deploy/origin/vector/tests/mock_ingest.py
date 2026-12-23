@@ -1,10 +1,11 @@
-# Attrappe für POST /api/ingest/access-log: antwortet den ersten MOCK_FAILURES Anfragen mit 503, danach mit 202.
+# Attrappe für POST /api/ingest/access-log: antwortet den ersten Anfragen mit den Statuscodes aus MOCK_FAILURES (mit
+# Komma getrennt), danach mit 202.
 # Angenommene Lieferungen landen als eine Zeile je Ereignis in /out/accepted.jsonl, abgelehnte zählt /out/rejected.
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-failures = int(os.environ.get("MOCK_FAILURES", "2"))
+failures = [int(code) for code in os.environ.get("MOCK_FAILURES", "503,503").split(",") if code]
 token = os.environ["MOCK_TOKEN"]
 state = {"seen": 0}
 
@@ -17,10 +18,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         state["seen"] += 1
-        if state["seen"] <= failures:
+        if state["seen"] <= len(failures):
             with open("/out/rejected", "a") as f:
                 f.write("1\n")
-            self.send_response(503)
+            self.send_response(failures[state["seen"] - 1])
             self.end_headers()
             return
         events = json.loads(body)

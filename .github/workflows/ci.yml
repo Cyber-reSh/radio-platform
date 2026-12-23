@@ -82,6 +82,8 @@ jobs:
         run: bash tests/guards/opam-switch-path.sh
       - name: Kein Skript prüft einen Text über eine Pipe in „grep -q“
         run: bash tests/guards/no-early-exit-pipe.sh
+      - name: Vector bekommt überall alle Werte, die seine Konfiguration liest
+        run: bash tests/guards/vector-environment.sh
 
   # Tägliche Sicherung auf einem anderen Server: das Abbild gegen echtes PostgreSQL, S3 und SFTP, dazu Einrichten,
   # Zurückholen und Rückweg über deploy.sh mit echtem Docker Compose.
