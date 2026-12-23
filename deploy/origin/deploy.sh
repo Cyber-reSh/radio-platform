@@ -453,7 +453,7 @@ wait_healthy() {
     lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
     missing=""
     for service in "${REQUIRED_SERVICES[@]}"; do
-      if ! printf '%s\n' "$lines" | grep -Eq "^$service running( healthy)? *$"; then missing="$missing $service"; fi
+      if ! grep -Eq "^$service running( healthy)? *$" <<< "$lines"; then missing="$missing $service"; fi
     done
     [ -z "$missing" ] && return 0
     if [ "$waited" -ge "$HEALTH_TIMEOUT" ]; then
@@ -483,10 +483,10 @@ prune() {
       [ -n "$previous" ] && keep+=("$previous")
       for tag in "${tags[@]}"; do
         [ "${#keep[@]}" -ge "$IMAGE_KEEP" ] && break
-        printf '%s\n' "${keep[@]}" | grep -qx "$tag" || keep+=("$tag")
+        grep -qx "$tag" <<< "$(printf '%s\n' "${keep[@]}")" || keep+=("$tag")
       done
       for tag in "${tags[@]}"; do
-        printf '%s\n' "${keep[@]}" | grep -qx "$tag" && continue
+        grep -qx "$tag" <<< "$(printf '%s\n' "${keep[@]}")" && continue
         if docker image rm "$repo:$tag" >/dev/null 2>&1; then
           say "Altes Abbild $repo:$tag entfernt."
         else

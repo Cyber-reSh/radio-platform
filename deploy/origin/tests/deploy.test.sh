@@ -134,7 +134,7 @@ report $? "vorige 0.1.0, aktuelle 0.2.0"
 out="$(MOCK_FAIL='build encoder' run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -ne 0 ] && ! grep -qE 'pg_dump| pull| migrate| up -d' "$WORK/calls.log" && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
 report $? "fehlgeschlagener bau bricht vor jeder änderung ab" "$out"
-printf '%s' "$out" | grep -q "Encoder für Version 0.3.0 ließ sich nicht bauen.*Tag v0.3.0.*Es läuft weiter 0.2.0"
+grep -q "Encoder für Version 0.3.0 ließ sich nicht bauen.*Tag v0.3.0.*Es läuft weiter 0.2.0" <<< "$out"
 report $? "meldung nennt tag und laufende version" "$out"
 
 # Fehlgeschlagene Sicherung: kein Pull, keine Migration, Version unverändert.
@@ -142,7 +142,7 @@ report $? "meldung nennt tag und laufende version" "$out"
 out="$(MOCK_FAIL=pg_dump run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -ne 0 ] && ! grep -qE ' pull| migrate| up -d' "$WORK/calls.log" && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
 report $? "fehlgeschlagene sicherung bricht vor jeder änderung ab" "$out"
-printf '%s' "$out" | grep -q "Sicherung der Datenbank ist fehlgeschlagen"
+grep -q "Sicherung der Datenbank ist fehlgeschlagen" <<< "$out"
 report $? "meldung nennt die sicherung" "$out"
 
 # Unlesbare Sicherung: Abbruch, Datei bleibt zur Ansicht.
@@ -162,7 +162,7 @@ report $? "fehlgeschlagene migration startet die neue version nicht" "$out"
 out="$(MOCK_UNHEALTHY=0.3.0 run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep 'up -d' "$WORK/calls.log" | tail -n 1 | grep -q '^v=0.2.0 ' && [ "$(cat "$WORK/state/current-version")" = 0.2.0 ]
 report $? "ungesunde version führt zurück auf 0.2.0" "$out"
-printf '%s' "$out" | grep -q "deploy.sh restore .*radio-.*-0.2.0.dump --yes"
+grep -q "deploy.sh restore .*radio-.*-0.2.0.dump --yes" <<< "$out"
 report $? "meldung nennt die sicherung für restore" "$out"
 
 # Aufbewahrung: BACKUP_KEEP=2 lässt die zwei neuesten Sicherungen.
@@ -192,7 +192,7 @@ report $? "build-cache folgt DEPLOY_BUILD_CACHE_MAX" "$(grep builder "$WORK/call
 DEPLOY_BUILD_CACHE_MAX=0 prune_run >/dev/null; ! grep -q 'builder prune' "$WORK/calls.log"
 report $? "DEPLOY_BUILD_CACHE_MAX=0 lässt den cache unberührt"
 out="$(DEPLOY_IMAGE_KEEP=1 run status 2>&1)"; rc=$?
-[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_IMAGE_KEEP muss 0"
+[ $rc -ne 0 ] && grep -q "DEPLOY_IMAGE_KEEP muss 0" <<< "$out"
 report $? "DEPLOY_IMAGE_KEEP=1 wird mit meldung abgelehnt" "$out"
 # Gewicht beim Bau des Encoders: Die Vorgabe und ein anderer Wert gehen als Grenze an „docker build“, „off“ und ein
 # Docker ohne --resource bauen über Compose.
@@ -211,23 +211,23 @@ out="$(DEPLOY_BUILD_CPU_WEIGHT=512 ENCODER_IMAGE=mirror/encoder ENCODER_SOURCE=s
 report $? "gewicht, name des abbilds und quelle folgen den einstellungen" "$(build_calls)"
 # Der Bau steht auch in compose.yaml (Rückweg, wenn ein Abbild fehlt). Beide Stellen müssen dasselbe bauen.
 encoder_block="$(sed -n '/^  encoder:/,/^    environment:/p' "$(dirname "$SCRIPT")/compose.yaml")"
-printf '%s' "$encoder_block" | grep -qF 'image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}' \
-  && printf '%s' "$encoder_block" | grep -qF 'context: ${ENCODER_SOURCE:-https://github.com/Cyber-reSh/radio-platform.git}#v${RADIO_VERSION}' \
-  && printf '%s' "$encoder_block" | grep -qE '^      dockerfile: encoder/Dockerfile$' \
+grep -qF 'image: ${ENCODER_IMAGE:-radio-platform-encoder}:${RADIO_VERSION}' <<< "$encoder_block" \
+  && grep -qF 'context: ${ENCODER_SOURCE:-https://github.com/Cyber-reSh/radio-platform.git}#v${RADIO_VERSION}' <<< "$encoder_block" \
+  && grep -qE '^      dockerfile: encoder/Dockerfile$' <<< "$encoder_block" \
   && [ "$(printf '%s\n' "$encoder_block" | sed -n '/^    build:/,/^    [a-z]/p' | grep -cE '^      [a-z_]+:')" -eq 2 ]
 report $? "compose.yaml baut dasselbe abbild aus derselben quelle, ohne weitere bau-angaben" "$encoder_block"
 out="$(DEPLOY_BUILD_CPU_WEIGHT=off weight_run deploy "$keep_version")"
 [ "$(build_calls)" = "v=$keep_version build encoder" ]
 report $? "DEPLOY_BUILD_CPU_WEIGHT=off baut über compose ohne gewicht" "$(build_calls)"
 out="$(MOCK_BUILD_HELP='--tag stringArray' weight_run deploy "$keep_version")"; rc=$?
-[ $rc -eq 0 ] && [ "$(build_calls)" = "v=$keep_version build encoder" ] && printf '%s' "$out" | grep -q 'Hinweis: .*--resource' && printf '%s' "$out" | grep -q 'DEPLOY_BUILD_CPU_WEIGHT=off'
+[ $rc -eq 0 ] && [ "$(build_calls)" = "v=$keep_version build encoder" ] && grep -q 'Hinweis: .*--resource' <<< "$out" && grep -q 'DEPLOY_BUILD_CPU_WEIGHT=off' <<< "$out"
 report $? "ein docker ohne --resource baut ohne gewicht weiter und meldet das" "$(build_calls; echo "$out" | head -4)"
 out="$(MOCK_FAIL='build --resource' weight_run deploy 9.9.9)"; rc=$?
-[ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'ließ sich nicht bauen' && ! grep -qE 'pg_dump|migrate|up -d' "$WORK/calls.log"
+[ $rc -ne 0 ] && grep -q 'ließ sich nicht bauen' <<< "$out" && ! grep -qE 'pg_dump|migrate|up -d' "$WORK/calls.log"
 report $? "fehlgeschlagener bau mit gewicht bricht vor jeder änderung ab" "$out"
 for bad in 1 262145 viel 0128; do
   out="$(DEPLOY_BUILD_CPU_WEIGHT=$bad weight_run status)"; rc=$?
-  [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CPU_WEIGHT muss" && printf '%s' "$out" | grep -qF "„$bad“"
+  [ $rc -ne 0 ] && grep -q "DEPLOY_BUILD_CPU_WEIGHT muss" <<< "$out" && grep -qF "„$bad“" <<< "$out"
   report $? "DEPLOY_BUILD_CPU_WEIGHT=$bad wird mit meldung abgelehnt" "$out"
 done
 
@@ -272,10 +272,10 @@ out="$(DEPLOY_UPDATE_BASE_IMAGES=ja run status 2>&1)"; rc=$?
 report $? "DEPLOY_UPDATE_BASE_IMAGES=ja wird mit meldung abgelehnt" "$out"
 
 out="$(DEPLOY_BUILD_CACHE_MAX=viel run status 2>&1)"; rc=$?
-[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_BUILD_CACHE_MAX muss 0"
+[ $rc -ne 0 ] && grep -q "DEPLOY_BUILD_CACHE_MAX muss 0" <<< "$out"
 report $? "DEPLOY_BUILD_CACHE_MAX=viel wird mit meldung abgelehnt" "$out"
 out="$(MOCK_IMAGE_TAGS="0.1.0 0.2.0 0.3.0" MOCK_FAIL="image rm" run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && printf '%s' "$out" | grep -q "ließ sich nicht entfernen"
+[ $rc -eq 0 ] && grep -q "ließ sich nicht entfernen" <<< "$out"
 report $? "fehlgeschlagenes entfernen hält das ausrollen nicht an" "$out"
 rm -rf "$WORK/state" && mv "$WORK/state.saved" "$WORK/state"
 
@@ -292,24 +292,24 @@ fresh; out="$(MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run
 report $? "icecast startet mit dem digest seines abbilds" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
 [ "$(pinned 'pull')" = tag ] && [ "$(pinned 'build encoder')" = tag ]
 report $? "geholt wird das abbild über das tag der version" "$(grep -E ' pull| build' "$WORK/calls.log.pins")"
-printf '%s' "$out" | grep -q "Das Abbild von Icecast ist in Version 0.3.0 unverändert: Icecast läuft weiter und die Hörer bleiben verbunden"
+grep -q "Das Abbild von Icecast ist in Version 0.3.0 unverändert: Icecast läuft weiter und die Hörer bleiben verbunden" <<< "$out"
 report $? "gleicher digest: meldung, dass icecast weiterläuft" "$out"
 [ "$(pinned 'ps --format')" = "$ICE@sha256:$D1" ]
 report $? "die gesundheitsprüfung sieht dieselbe angabe wie der start" "$(grep 'ps --format' "$WORK/calls.log.pins" | tail -2)"
 fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ] \
-  && printf '%s' "$out" | grep -q "Das Abbild von Icecast hat sich mit Version 0.3.0 geändert: Icecast startet neu"
+  && grep -q "Das Abbild von Icecast hat sich mit Version 0.3.0 geändert: Icecast startet neu" <<< "$out"
 report $? "anderer digest: neues abbild und meldung zum neustart" "$out"
 fresh; out="$(MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE:0.2.0" run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && printf '%s' "$out" | grep -q "hat sich mit Version 0.3.0 geändert"
+[ $rc -eq 0 ] && grep -q "hat sich mit Version 0.3.0 geändert" <<< "$out"
 report $? "erster lauf mit digest: der container lief noch mit dem tag und startet einmal neu" "$out"
 # Zwei Versionen kurz nacheinander gebaut: gleicher Inhalt (Kennung im Label), verschiedene Digests. Icecast läuft
 # aus diesem Inhalt schon, sein Abbild bleibt die Angabe und der Container bleibt stehen.
 fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D1" ] && printf '%s' "$out" | grep -q "ist in Version 0.3.0 unverändert"
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D1" ] && grep -q "ist in Version 0.3.0 unverändert" <<< "$out"
 report $? "gleicher inhalt, anderer digest: das laufende abbild bleibt" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
 fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-b MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" MOCK_RUNNING_CONTENT=inhalt-a run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ] && printf '%s' "$out" | grep -q "hat sich mit Version 0.3.0 geändert"
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ] && grep -q "hat sich mit Version 0.3.0 geändert" <<< "$out"
 report $? "anderer inhalt: das neue abbild gilt" "$(grep 'up -d' "$WORK/calls.log.pins"; echo "$out")"
 fresh; out="$(MOCK_ICECAST_DIGEST=$D2 MOCK_ICECAST_CONTENT=inhalt-a MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
 [ $rc -eq 0 ] && [ "$(pinned 'up -d')" = "$ICE@sha256:$D2" ]
@@ -329,14 +329,14 @@ grep -qF "CONTENT_LABEL=radio-platform.content-id" "$SCRIPT" \
 report $? "deploy.sh und images.yml nennen dasselbe label für die kennung des inhalts"
 # Ein selbst gebautes Abbild hat keinen Digest: Es gilt das Tag der Version, wie bisher.
 fresh; out="$(run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! printf '%s' "$out" | grep -q "Abbild von Icecast"
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q "Abbild von Icecast" <<< "$out"
 report $? "ohne digest gilt das tag der version" "$out"
 # Rückweg: DEPLOY_KEEP_ICECAST=0 nennt immer das Tag und fragt den Digest gar nicht erst ab.
 fresh; out="$(DEPLOY_KEEP_ICECAST=0 MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q 'image inspect' "$WORK/calls.log" && ! printf '%s' "$out" | grep -q "Abbild von Icecast"
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q 'image inspect' "$WORK/calls.log" && ! grep -q "Abbild von Icecast" <<< "$out"
 report $? "DEPLOY_KEEP_ICECAST=0 startet icecast mit dem tag der version" "$out"
 out="$(DEPLOY_KEEP_ICECAST=ja run status 2>&1)"; rc=$?
-[ $rc -ne 0 ] && printf '%s' "$out" | grep -q "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 .* sein, ist aber „ja“"
+[ $rc -ne 0 ] && grep -q "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 .* sein, ist aber „ja“" <<< "$out"
 report $? "DEPLOY_KEEP_ICECAST=ja wird mit meldung abgelehnt" "$out"
 # Auch der Rückweg nennt den Digest: Die vorige Version startet Icecast sonst wegen der anderen Angabe neu.
 fresh; out="$(MOCK_UNHEALTHY=0.3.0 MOCK_ICECAST_DIGEST=$D1 run deploy 0.3.0 2>&1)"; rc=$?
@@ -379,22 +379,22 @@ order="$(grep -oE 'pg_dump|stop control|pg_restore -U|up -d' "$WORK/calls.log" |
 report $? "restore sichert zuerst, hält an, stellt her, startet" "$order $out"
 
 # Falsche Eingaben mit verständlicher Meldung.
-out="$(run deploy latest 2>&1)"; printf '%s' "$out" | grep -q "MAJOR.MINOR.PATCH"
+out="$(run deploy latest 2>&1)"; grep -q "MAJOR.MINOR.PATCH" <<< "$out"
 report $? "version ohne nummer wird erklärt" "$out"
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=8150/' "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "Bereich der Sendeprogramme"
+out="$(run render 2>&1)"; grep -q "Bereich der Sendeprogramme" <<< "$out"
 report $? "altport im encoder-bereich wird abgelehnt" "$out"
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=443/' "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "schon belegt"
+out="$(run render 2>&1)"; grep -q "schon belegt" <<< "$out"
 report $? "altport 443 wird abgelehnt" "$out"
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
 run render > /dev/null 2>&1 && ! grep -q '"80[04]0:' "$WORK/ports.yaml" && grep -q '"8010:8010"' "$WORK/ports.yaml"
 report $? "ohne altports gibt traefik nur die zuspielung ohne tls frei" "$(cat "$WORK/ports.yaml")"
 echo 'ENCODER_SOURCE=https://git.example/radio.git#main' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein"
+out="$(run render 2>&1)"; grep -q "ENCODER_SOURCE muss die Adresse eines Git-Repositorys sein" <<< "$out"
 report $? "encoder-quelle mit # wird abgelehnt" "$out"
 echo 'ENCODER_SOURCE=/srv/quelltext' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_SOURCE muss"
+out="$(run render 2>&1)"; grep -q "ENCODER_SOURCE muss" <<< "$out"
 report $? "encoder-quelle ohne git-adresse wird abgelehnt" "$out"
 echo 'ENCODER_SOURCE=ssh://git.example/radio.git' >> "$WORK/.env"
 run render > /dev/null 2>&1
@@ -408,15 +408,15 @@ printf '%s\n' CONTROL_WORKERS=0 CONTROL_WORKER_MAX_REQUESTS=0 DATABASE_IDLE_CHEC
 run render > /dev/null 2>&1
 report $? "0 schaltet worker-betrieb, neustart und verbindungsprüfung ab"
 echo 'CONTROL_WORKERS=65' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "CONTROL_WORKERS muss eine ganze Zahl von 0 bis 64 sein"
+out="$(run render 2>&1)"; grep -q "CONTROL_WORKERS muss eine ganze Zahl von 0 bis 64 sein" <<< "$out"
 report $? "zu viele worker werden erklärt" "$out"
 echo 'CONTROL_WORKERS=4' >> "$WORK/.env"
 echo 'CONTROL_WORKER_MAX_REQUESTS=oft' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "CONTROL_WORKER_MAX_REQUESTS muss eine ganze Zahl von 0 bis 1000000 sein"
+out="$(run render 2>&1)"; grep -q "CONTROL_WORKER_MAX_REQUESTS muss eine ganze Zahl von 0 bis 1000000 sein" <<< "$out"
 report $? "neustart ohne zahl wird erklärt" "$out"
 echo 'CONTROL_WORKER_MAX_REQUESTS=500' >> "$WORK/.env"
 echo 'DATABASE_IDLE_CHECK_SECONDS=3601' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "DATABASE_IDLE_CHECK_SECONDS muss eine ganze Zahl von 0 bis 3600 sein"
+out="$(run render 2>&1)"; grep -q "DATABASE_IDLE_CHECK_SECONDS muss eine ganze Zahl von 0 bis 3600 sein" <<< "$out"
 report $? "zu lange ruhezeit wird erklärt" "$out"
 echo 'DATABASE_IDLE_CHECK_SECONDS=2' >> "$WORK/.env"
 # Verbindung der Sitzungen (Issue 141): dauerhaft als Vorgabe, 0 als Rückweg, alles andere wird erklärt.
@@ -424,7 +424,7 @@ echo 'SESSION_DB_PERSISTENT=0' >> "$WORK/.env"
 run render > /dev/null 2>&1
 report $? "SESSION_DB_PERSISTENT=0 wird angenommen (neue verbindung je anfrage)"
 echo 'SESSION_DB_PERSISTENT=ja' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "SESSION_DB_PERSISTENT muss 1 (Verbindung der Sitzungen bleibt bestehen) oder 0 (neue Verbindung je Anfrage) sein, ist aber „ja“"
+out="$(run render 2>&1)"; grep -q "SESSION_DB_PERSISTENT muss 1 (Verbindung der Sitzungen bleibt bestehen) oder 0 (neue Verbindung je Anfrage) sein, ist aber „ja“" <<< "$out"
 report $? "SESSION_DB_PERSISTENT=ja wird erklärt" "$out"
 echo 'SESSION_DB_PERSISTENT=1' >> "$WORK/.env"
 for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECONDS SESSION_DB_PERSISTENT; do
@@ -459,15 +459,15 @@ printf '%s\n' LOG_ROTATE_INTERVAL=600 LOG_RETENTION_DAYS=3 VECTOR_BUFFER_MAX_BYT
 run render > /dev/null 2>&1
 report $? "eigene werte für rotation, aufbewahrung und vector werden angenommen"
 echo 'LOG_RETENTION_DAYS=0' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "LOG_RETENTION_DAYS muss eine ganze Zahl von 1 bis 90 sein"
+out="$(run render 2>&1)"; grep -q "LOG_RETENTION_DAYS muss eine ganze Zahl von 1 bis 90 sein" <<< "$out"
 report $? "aufbewahrung 0 wird erklärt" "$out"
 echo 'LOG_RETENTION_DAYS=7' >> "$WORK/.env"
 echo 'VECTOR_BATCH_MAX_EVENTS=6000' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "VECTOR_BATCH_MAX_EVENTS muss eine ganze Zahl von 1 bis 5000 sein"
+out="$(run render 2>&1)"; grep -q "VECTOR_BATCH_MAX_EVENTS muss eine ganze Zahl von 1 bis 5000 sein" <<< "$out"
 report $? "zu große lieferung wird erklärt" "$out"
 echo 'VECTOR_BATCH_MAX_EVENTS=1000' >> "$WORK/.env"
 echo 'INGEST_TOKEN=kurz' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen"
+out="$(run render 2>&1)"; grep -q "INGEST_TOKEN fehlt oder ist kürzer als 32 Zeichen" <<< "$out"
 report $? "zu kurzes ingest-token wird erklärt" "$out"
 
 echo "INGEST_TOKEN=0123456789abcdef0123456789abcdef" >> "$WORK/.env"
@@ -478,7 +478,7 @@ run render > /dev/null 2>&1
 sed -n '/^  encoder:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q '"8100-8299:8100-8299"'
 report $? "encoder-ports mit ENCODER_PORTS_PUBLIC=1 offen" "$(cat "$WORK/ports.yaml")"
 echo 'ENCODER_PORTS_PUBLIC=ja' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ENCODER_PORTS_PUBLIC muss 0"
+out="$(run render 2>&1)"; grep -q "ENCODER_PORTS_PUBLIC muss 0" <<< "$out"
 report $? "ungültiger schalter für encoder-ports wird erklärt" "$out"
 echo 'ENCODER_PORTS_PUBLIC=0' >> "$WORK/.env"
 # Zone für Zertifikate eigener Domains über DNS-Alias.
@@ -486,10 +486,10 @@ echo 'ACME_ALIAS_DOMAIN=acme.radio.test' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?
 report $rc "ACME_ALIAS_DOMAIN unter PLATFORM_DOMAIN wird angenommen" "$out"
 echo 'ACME_ALIAS_DOMAIN=foo' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "ACME_ALIAS_DOMAIN „foo“ ist kein gültiger Domainname"
+out="$(run render 2>&1)"; grep -q "ACME_ALIAS_DOMAIN „foo“ ist kein gültiger Domainname" <<< "$out"
 report $? "ungültige alias-zone wird erklärt" "$out"
 echo 'ACME_ALIAS_DOMAIN=acme.example.net' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "liegt nicht unter PLATFORM_DOMAIN (radio.test)"
+out="$(run render 2>&1)"; grep -q "liegt nicht unter PLATFORM_DOMAIN (radio.test)" <<< "$out"
 report $? "fremde alias-zone braucht die ausdrückliche freigabe" "$out"
 echo 'ACME_ALIAS_DOMAIN_EXTERNAL=1' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?
@@ -501,7 +501,7 @@ sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=8040/' "$WORK/.env"
 for bad in 443 8150 8300 8040 abc; do
   echo "INGEST_LEGACY_PORT=$bad" >> "$WORK/.env"
   out="$(run render 2>&1)"; rc=$?
-  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "INGEST_LEGACY_PORT"
+  [ "$rc" -ne 0 ] && grep -q "INGEST_LEGACY_PORT" <<< "$out"
   report $? "INGEST_LEGACY_PORT $bad wird abgelehnt" "$out"
 done
 sed -i 's/^LEGACY_LISTENER_PORTS=.*/LEGACY_LISTENER_PORTS=/' "$WORK/.env"
@@ -523,10 +523,10 @@ run render > /dev/null 2>&1
 sed -n '/^  traefik:/,/^  [a-z]/p' "$WORK/ports.yaml" | grep -q '"8040:8040"' && ! grep -q '^      \[\]$' "$WORK/ports.yaml"
 report $? "altports bleiben hinter dem proxy frei" "$(cat "$WORK/ports.yaml")"
 echo 'FRONT_PROXY_TRUSTED_IPS=' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "FRONT_PROXY_TRUSTED_IPS fehlt"
+out="$(run render 2>&1)"; grep -q "FRONT_PROXY_TRUSTED_IPS fehlt" <<< "$out"
 report $? "proxy ohne vertraute adressen wird erklärt" "$out"
 printf '%s\n' 'FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32' 'FRONT_PROXY_NETWORK=netz mit leerzeichen' >> "$WORK/.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q "FRONT_PROXY_NETWORK muss der Name eines Docker-Netzes sein"
+out="$(run render 2>&1)"; grep -q "FRONT_PROXY_NETWORK muss der Name eines Docker-Netzes sein" <<< "$out"
 report $? "ungültiger netzname wird erklärt" "$out"
 printf '%s\n' FRONT_PROXY_NETWORK= LEGACY_LISTENER_PORTS= >> "$WORK/.env"
 run render > /dev/null 2>&1
@@ -555,7 +555,7 @@ report $? "grenzen für traefik und balancer neben proxy und altports" "$(cat "$
 report $? "jeder dienst steht nur einmal in der datei" "$(cat "$WORK/ports.yaml")"
 printf '%s\n' FRONT_PROXY_NETWORK= LEGACY_LISTENER_PORTS= 'SERVICE_MEMORY_LIMITS=encoder=1g,encoder=2g' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?
-[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "nennt encoder zweimal"
+[ "$rc" -ne 0 ] && grep -q "nennt encoder zweimal" <<< "$out"
 report $? "doppelter dienst bricht ab" "$out"
 # Jeder Dienst bekommt seine Grenze genau einmal, auch worker und migrate.
 echo 'SERVICE_MEMORY_LIMITS=traefik=1g,postgres=1g,control=1g,worker=1g,icecast=1g,encoder=1g,balancer=1g,logrotate=1g,vector=1g,migrate=1g' >> "$WORK/.env"
@@ -566,34 +566,34 @@ report $? "alle dienste mit grenze stehen je einmal in der datei" "doppelt: $dup
 # render lässt compose die Dateien prüfen; lehnt compose sie ab, bricht render mit dessen Meldung ab.
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
 out="$(MOCK_FAIL='config --quiet' run render 2>&1)"; rc=$?
-[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "compose kann die Einstellungen nicht lesen"
+[ "$rc" -ne 0 ] && grep -q "compose kann die Einstellungen nicht lesen" <<< "$out"
 report $? "abgelehnte compose-dateien brechen render ab" "$out"
 grep -q 'v=0.0.0 config --quiet' "$WORK/calls.log" || grep -q 'config --quiet' "$WORK/calls.log"
 report $? "render ruft die prüfung von compose auf" "$(tail -3 "$WORK/calls.log")"
 echo 'SERVICE_MEMORY_LIMITS=datenbank=1g' >> "$WORK/.env"
-out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "SERVICE_MEMORY_LIMITS enthält „datenbank=1g“" <<< "$out"
 report $? "unbekannter dienst bei speichergrenzen wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=encoder=viel' >> "$WORK/.env"
-out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Die Grenze für encoder"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "Die Grenze für encoder" <<< "$out"
 report $? "ungültige speichergrenze wird erklärt" "$out"
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"
 
 # Zugangsdaten für Zertifikate (Issue 42): Ohne traefik.env erklärt render, was das bedeutet, und läuft weiter.
 out="$(run render 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'traefik.env'
+[ "$rc" -eq 0 ] && ! grep -q 'traefik.env' <<< "$out"
 report $? "mit traefik.env bleibt render ohne hinweis" "$out"
 mv "$WORK/traefik.env" "$WORK/traefik.env.weg"
 out="$(run render 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt' \
-  && printf '%s' "$out" | grep -q 'keine Zertifikate' && printf '%s' "$out" | grep -q 'selbst erzeugten Zertifikat'
+[ "$rc" -eq 0 ] && grep -q 'Hinweis: .*traefik.env fehlt' <<< "$out" \
+  && grep -q 'keine Zertifikate' <<< "$out" && grep -q 'selbst erzeugten Zertifikat' <<< "$out"
 report $? "ohne traefik.env und ohne proxy warnt render vor fehlenden zertifikaten" "$out"
 printf '%s\n' 'FRONT_PROXY_NETWORK=root_netbird' 'FRONT_PROXY_TRUSTED_IPS=172.30.0.10/32' >> "$WORK/.env"
 out="$(run render 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt' \
-  && printf '%s' "$out" | grep -q 'vorgelagerte Proxy' && printf '%s' "$out" | grep -q 'in.radio.test'
+[ "$rc" -eq 0 ] && grep -q 'Hinweis: .*traefik.env fehlt' <<< "$out" \
+  && grep -q 'vorgelagerte Proxy' <<< "$out" && grep -q 'in.radio.test' <<< "$out"
 report $? "ohne traefik.env hinter dem proxy nennt render die folge für die zuspielung mit tls" "$out"
 printf '# nur ein Kommentar\n\n' > "$WORK/traefik.env"
-out="$(run render 2>&1)"; printf '%s' "$out" | grep -q 'Hinweis: .*traefik.env fehlt oder enthält keinen Wert'
+out="$(run render 2>&1)"; grep -q 'Hinweis: .*traefik.env fehlt oder enthält keinen Wert' <<< "$out"
 report $? "eine traefik.env ohne wert zählt wie eine fehlende" "$out"
 mv "$WORK/traefik.env.weg" "$WORK/traefik.env"
 echo 'FRONT_PROXY_NETWORK=' >> "$WORK/.env"
@@ -606,7 +606,7 @@ run render > /dev/null 2>&1
 report $? "ein anderer wert für ENCODER_OCAMLRUNPARAM wird angenommen"
 for value in 'o=5' 'o=999' 'v=0x400' 'viel'; do
   echo "ENCODER_OCAMLRUNPARAM=$value" >> "$WORK/.env"
-  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "ENCODER_OCAMLRUNPARAM muss die Form o=<Zahl von 10 bis 200> haben" && printf '%s' "$out" | grep -qF "„$value“"
+  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "ENCODER_OCAMLRUNPARAM muss die Form o=<Zahl von 10 bis 200> haben" <<< "$out" && grep -qF "„$value“" <<< "$out"
   report $? "ENCODER_OCAMLRUNPARAM=$value wird erklärt" "$out"
 done
 echo 'ENCODER_OCAMLRUNPARAM=o=60' >> "$WORK/.env"
@@ -635,15 +635,15 @@ run render > /dev/null 2>&1
 [ "$(grep -v '^#' "$WORK/ports.yaml")" = "services: {}" ]
 report $? "off schaltet die cpu-gewichte ab" "$(cat "$WORK/ports.yaml")"
 echo 'SERVICE_CPU_WEIGHTS=datenbank=10' >> "$WORK/.env"
-out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_CPU_WEIGHTS enthält „datenbank=10“"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "SERVICE_CPU_WEIGHTS enthält „datenbank=10“" <<< "$out"
 report $? "unbekannter dienst bei cpu-gewichten wird erklärt" "$out"
 for value in 1 300000 viel; do
   echo "SERVICE_CPU_WEIGHTS=encoder=$value" >> "$WORK/.env"
-  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "Das Gewicht für encoder in SERVICE_CPU_WEIGHTS ist „$value“"
+  out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "Das Gewicht für encoder in SERVICE_CPU_WEIGHTS ist „$value“" <<< "$out"
   report $? "cpu-gewicht $value wird mit den grenzen erklärt" "$out"
 done
 echo 'SERVICE_CPU_WEIGHTS=encoder=10,encoder=20' >> "$WORK/.env"
-out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "SERVICE_CPU_WEIGHTS nennt encoder zweimal"
+out="$(run render 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && grep -q "SERVICE_CPU_WEIGHTS nennt encoder zweimal" <<< "$out"
 report $? "doppelter dienst bei cpu-gewichten bricht ab" "$out"
 echo 'SERVICE_CPU_WEIGHTS=off' >> "$WORK/.env"
 
