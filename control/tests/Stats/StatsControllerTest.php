@@ -110,6 +110,50 @@ final class StatsControllerTest extends ApiTestCase
         }
     }
 
+    /**
+     * Wer gerade zuhört, steht noch nicht in der Statistik. Vom früheren Zeitraum zählen deshalb nur Sitzungen, die zur
+     * selben Uhrzeit schon beendet waren; sonst zeigt der Vergleich bei gleichen Hörern ein Minus (Issue 218).
+     */
+    public function testComparisonLeavesOutSessionsThatWereStillRunningAtTheSameTime(): void
+    {
+        $day = function (string $date, bool $finished): void {
+            foreach (['a', 'b'] as $listener) {
+                $this->session($this->station, $listener, $date.' 09:00:00', $date.' 09:30:00', 'mp3', 'web', 'Hamburg', 'VLC');
+            }
+            // Zu Ende nach der letzten vollen Stunde, aber vor jetzt: zählt an beiden Tagen mit dem Teil bis 13 Uhr.
+            $this->session($this->station, 'c', $date.' 12:30:00', $date.' 13:10:00', 'mp3', 'web', 'Hamburg', 'VLC');
+            if ($finished) {
+                foreach (['d', 'e', 'f'] as $listener) {
+                    $this->session($this->station, $listener, $date.' 08:00:00', $date.' 18:00:00', 'mp3', 'web', 'Hamburg', 'VLC');
+                }
+                $this->session($this->station, 'g', $date.' 11:00:00', $date.' 19:00:00', 'mp3', 'app', 'Hamburg', 'VLC');
+            }
+        };
+        $day('2026-12-07', true);
+        $day('2026-12-08', false);
+        $aggregator = $this->service(Aggregator::class);
+        $aggregator->markRange($this->station->id()->toRfc4122(), new \DateTimeImmutable('2026-12-07'), new \DateTimeImmutable('2026-12-08 14:00'));
+        while ($aggregator->run() > 0) {
+        }
+        $this->login($this->createUser());
+        $figures = static fn (array $t): array => array_intersect_key($t, array_flip(['sessions', 'listening_seconds', 'average_duration_seconds', 'average_concurrent', 'peak_concurrent']));
+        try {
+            Clock::set(new MockClock('2026-12-08 13:20:00', 'Europe/Berlin'));
+            foreach (['', '&channel=web', '&stream=mp3'] as $filter) {
+                $today = $this->json('GET', '/api/stations/visador/stats?from=2026-12-08&to=2026-12-08'.$filter);
+                $this->assertStatus(200);
+                self::assertSame([3, 2 * 1800 + 1800, 2], [$today['compared']['sessions'], $today['compared']['listening_seconds'], $today['compared']['peak_concurrent']], $filter);
+                self::assertSame($figures($today['compared']), $figures($today['previous']), 'Gleiche Hörer, keine Veränderung '.$filter);
+            }
+
+            // Endet der frühere Tag ganz im Zeitraum, zählt er vollständig.
+            $yesterday = $this->json('GET', '/api/stations/visador/stats?from=2026-12-07&to=2026-12-07')['totals'];
+            self::assertSame([7, 5], [$yesterday['sessions'], $yesterday['peak_concurrent']]);
+        } finally {
+            Clock::set(new NativeClock());
+        }
+    }
+
     public function testInvalidInputIsExplained(): void
     {
         $this->login($this->createUser());

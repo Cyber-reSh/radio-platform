@@ -230,7 +230,7 @@ onMounted(async () => {
           </div>
         </div>
         <p v-if="noComparison" class="rp-hint" data-testid="stats-no-comparison">Kein Vergleich mit dem Vorzeitraum: Die Erfassung begann am {{ noComparison }}.</p>
-        <p v-if="comparedUntil" class="rp-hint" data-testid="stats-compared-until">Der Zeitraum läuft noch. Verglichen wird bis heute, {{ comparedUntil }} Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit.</p>
+        <p v-if="comparedUntil" class="rp-hint" data-testid="stats-compared-until">Der Zeitraum läuft noch. Verglichen wird bis heute, {{ comparedUntil }} Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit. Dort fehlen die Sitzungen, die damals noch liefen, denn wer heute gerade zuhört, kommt erst am Ende der Verbindung dazu.</p>
         <details class="rp-guide rp-stats__definitions">
           <summary>So wird gezählt</summary>
           <ul>

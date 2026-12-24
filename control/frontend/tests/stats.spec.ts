@@ -125,7 +125,7 @@ describe('Statistik', () => {
     const kpi = (key: string) => wrapper.get(`[data-testid="kpi-${key}"]`)
     expect(kpi('sessions').get('.bc-kpi__value').text()).toBe('13')
     expect(kpi('sessions').text()).toContain('±0,0 %')
-    expect(wrapper.get('[data-testid="stats-compared-until"]').text()).toBe('Der Zeitraum läuft noch. Verglichen wird bis heute, 12:00 Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit.')
+    expect(wrapper.get('[data-testid="stats-compared-until"]').text()).toBe('Der Zeitraum läuft noch. Verglichen wird bis heute, 12:00 Uhr, mit dem früheren Zeitraum bis zur selben Uhrzeit. Dort fehlen die Sitzungen, die damals noch liefen, denn wer heute gerade zuhört, kommt erst am Ende der Verbindung dazu.')
     expect(kpi('listeners_day').text()).toContain('±0,0 %')
     expect(kpi('listeners_week').text()).toContain('läuft noch')
     expect(kpi('listeners_week').text()).not.toContain('%')
