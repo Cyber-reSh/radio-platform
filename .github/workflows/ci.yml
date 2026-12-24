@@ -139,7 +139,7 @@ jobs:
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
-          extensions: pdo_pgsql, intl, mbstring, ctype, iconv
+          extensions: gd, pdo_pgsql, intl, mbstring, ctype, iconv
           coverage: none
           tools: composer:v2
       - name: Abhängigkeiten installieren
