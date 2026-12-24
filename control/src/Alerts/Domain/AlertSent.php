@@ -43,8 +43,9 @@ class AlertSent
         private \DateTimeImmutable $sentAt,
         #[ORM\Column(type: Types::JSON, options: ['jsonb' => true])]
         private array $recipients,
+        ?Uuid $id = null,
     ) {
-        $this->id = Uuid::v7();
+        $this->id = $id ?? Uuid::v7();
     }
 
     public function kind(): string

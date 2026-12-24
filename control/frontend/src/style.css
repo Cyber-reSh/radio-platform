@@ -51,7 +51,8 @@
 
 /* Formulare außerhalb des Rasters (Anmeldung, kleine Karten). */
 .rp-stack { display: grid; gap: 16px; }
-.rp-stack label, .rp-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--bc-text-loud); }
+/* Der Schalter ist selbst ein label und behält seinen eigenen Aufbau, sonst verschwindet seine Schiene. */
+.rp-stack label:where(:not(.bc-switch)), .rp-label { display: block; margin-bottom: 6px; font-weight: 700; color: var(--bc-text-loud); }
 .rp-hint { margin: 6px 0 0; color: var(--bc-text-quiet); font-size: 13px; text-wrap: pretty; }
 .rp-duration { margin-top: 4px; }
 

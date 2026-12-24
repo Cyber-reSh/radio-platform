@@ -111,6 +111,12 @@ services:
         arguments:
             $token: '%env(INTERNAL_TOKEN_ENCODER)%'
 
+    # Alarmkanäle: Token stehen in den Adressen. Ein eigener Client ohne Protokoll hält sie aus den Logs heraus.
+    app.alert_http_client:
+        class: Symfony\Contracts\HttpClient\HttpClientInterface
+        factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
+        autoconfigure: false
+
     App\Delivery\Application\TraefikConfig:
         arguments:
             $balancerService: '%env(TRAEFIK_BALANCER_SERVICE)%'
@@ -126,3 +132,5 @@ when@test:
             class: App\Tests\Support\FakeDnsResolver
         App\Sound\Application\SoundAgent:
             class: App\Tests\Support\FakeSoundAgent
+        app.alert_http_client:
+            class: App\Tests\Support\FakeAlertHttpClient

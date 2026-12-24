@@ -13,11 +13,14 @@ use App\Shared\Mail\Mailer;
 use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\Uid\Uuid;
+use Twig\Environment;
 
 /**
  * Alarm, wenn die Quelle eines Senders länger getrennt bleibt oder nur Stille sendet, Erinnerungen im Abstand von
  * `alerts.reminder_interval_minutes`, solange das anhält, und Entwarnung, sobald sie danach zurück ist. Je Sender und Art
- * geht innerhalb von `alerts.repeat_interval_seconds` höchstens ein Alarm raus, auch wenn die Quelle flackert.
+ * geht innerhalb von `alerts.repeat_interval_seconds` höchstens ein Alarm raus, auch wenn die Quelle flackert. Jede Meldung
+ * geht als Mail raus und zusätzlich über die Kanäle des Senders (AlertChannels).
  */
 final readonly class SourceDownCheck
 {
@@ -27,6 +30,8 @@ final readonly class SourceDownCheck
         private SettingsRegistry $settings,
         private ClockInterface $clock,
         private SourceState $source,
+        private AlertChannels $channels,
+        private Environment $twig,
     ) {
     }
 
@@ -226,17 +231,37 @@ final readonly class SourceDownCheck
         return $minutes === 0 ? null : max($minutes * 60, $this->settings->int('alerts.repeat_interval_seconds'));
     }
 
-    /** @param array<string, mixed> $extra */
+    /**
+     * Gibt zurück, ob der Versand per E-Mail gelang. Sonst zählt der Alarm erst, wenn er über einen Kanal ankam; das
+     * entscheidet sich im Worker, bis dahin bleibt er für den Aufrufer offen.
+     *
+     * @param array<string, mixed> $extra
+     */
     private function send(Station $station, string $kind, string $subject, string $template, array $extra): bool
     {
         $recipients = $this->recipients($station);
-        if ($recipients === [] || !$this->mailer->send($recipients, $subject, $template, $this->context($station, $extra))) {
-            return false;
+        $context = $this->context($station, $extra);
+        $mailed = $recipients !== [] && $this->mailer->send($recipients, $subject, $template, $context);
+        $id = Uuid::v7();
+        if ($mailed) {
+            $this->em->persist(new AlertSent($station, $kind, $this->clock->now(), $recipients, $id));
+            $this->em->flush();
         }
-        $this->em->persist(new AlertSent($station, $kind, $this->clock->now(), $recipients));
-        $this->em->flush();
+        $this->channels->announce($station, $id, $this->notice($kind, $subject, $context), $mailed);
 
-        return true;
+        return $mailed;
+    }
+
+    /** Testalarm für einen Kanal. */
+    public function testNotice(Station $station): AlertNotice
+    {
+        return $this->notice(AlertNotice::TEST, \sprintf('%s: Testalarm', $station->name()), $this->context($station, []));
+    }
+
+    /** @param array<string, mixed> $context */
+    private function notice(string $kind, string $title, array $context): AlertNotice
+    {
+        return new AlertNotice($kind, $title, trim($this->twig->render('alert/short.txt.twig', $context + ['kind' => $kind])), $this->clock->now());
     }
 
     /**

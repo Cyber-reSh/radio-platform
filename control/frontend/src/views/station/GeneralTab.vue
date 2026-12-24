@@ -70,7 +70,7 @@ async function save(): Promise<void> {
         <div>
           <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" :aria-describedby="describedBy(fields.alert_emails, 'station-alerts', 'station-alerts-hint')"></textarea>
           <FieldError for-id="station-alerts" :message="fields.alert_emails" />
-          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Zuspielung ausfällt oder nur Stille sendet und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.</p>
+          <p id="station-alerts-hint" class="rp-hint">Eine E-Mail-Adresse je Zeile. Diese Adressen erfahren, wenn die Zuspielung ausfällt oder nur Stille sendet und wenn sie wieder läuft. Ohne Eintrag gehen die Mails an die Sender-Admins.{{ manage ? ' Kanäle fürs Handy richtest du weiter unten ein.' : '' }}</p>
           <div v-if="manage" class="rp-inline-action">
             <button class="bc-button bc-button--secondary" type="button" :disabled="testForm.busy.value" data-testid="alert-test" @click="sendTestAlert">Testalarm schicken</button>
             <p class="rp-hint">Schickt eine Testmail an die gespeicherten Kontakte. Speichere neue Adressen vorher.</p>

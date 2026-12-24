@@ -27,20 +27,50 @@ final readonly class TargetGuard
     /** Meldung, warum der Host als Ziel nicht erlaubt ist, sonst null. */
     public function problem(string $host): ?string
     {
+        return $this->inspect($host)[0];
+    }
+
+    /**
+     * Prüft den Host unmittelbar vor einer Verbindung, die control selbst aufbaut. Wer genau die zurückgegebene Adresse
+     * anwählt, landet auch dann im geprüften Ziel, wenn sich DNS dazwischen ändert.
+     *
+     * @return array{0: ?string, 1: ?string} Meldung, warum das Ziel ausscheidet, sonst null; dazu die Adresse. Ohne
+     *                                       Adresse ist das Ziel eine IP-Adresse oder vom Betrieb freigegeben.
+     */
+    public function connection(string $host): array
+    {
+        [$problem, $addresses] = $this->inspect($host);
+        if ($problem !== null) {
+            return [$problem, null];
+        }
+        if ($addresses === null) {
+            return [null, null];
+        }
+        if ($addresses === []) {
+            return [\sprintf('Der Server „%s“ ist im DNS nicht zu finden.', $host), null];
+        }
+        $ipv4 = array_filter($addresses, static fn (string $a): bool => filter_var($a, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false);
+
+        return [null, array_values($ipv4)[0] ?? $addresses[0]];
+    }
+
+    /** @return array{0: ?string, 1: list<string>|null} Meldung oder null; Adressen aus dem DNS, null ohne DNS-Abfrage */
+    private function inspect(string $host): array
+    {
         $host = mb_strtolower(rtrim(trim($host, " []\t"), '.'));
         $allowed = $this->settings->list('security.allowed_targets');
         if (\in_array($host, $allowed, true)) {
-            return null;
+            return [null, null];
         }
         $refused = \sprintf('„%s“ %s', $host, self::REFUSAL);
 
         if (filter_var($host, \FILTER_VALIDATE_IP) !== false) {
-            return $this->blocked($host, $allowed) ? $refused : null;
+            return [$this->blocked($host, $allowed) ? $refused : null, null];
         }
         $labels = explode('.', $host);
         // Ein Name ohne Punkt ist ein Dienst im eigenen Netz; endet er auf eine Zahl, ist es eine Adresse in anderer Schreibweise.
         if (\count($labels) < 2 || preg_match('~^(\d+|0x[0-9a-f]+)$~', $labels[\count($labels) - 1]) === 1) {
-            return $refused;
+            return [$refused, null];
         }
         try {
             $addresses = $this->dns->addresses($host);
@@ -50,11 +80,11 @@ final readonly class TargetGuard
         }
         foreach ($addresses as $address) {
             if ($this->blocked($address, $allowed)) {
-                return $refused;
+                return [$refused, null];
             }
         }
 
-        return null;
+        return [null, $addresses];
     }
 
     /** Wie problem(), für eine vollständige http(s)-Adresse. */
