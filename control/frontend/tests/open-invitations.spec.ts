@@ -30,12 +30,13 @@ describe('Offene Einladungen', () => {
     respond({ 'GET /api/invitations?station=visador': () => ({ body: { invitations: [open, expired] } }) })
     const wrapper = mount(OpenInvitations, { props: { station: 'visador' } })
     await flushPromises()
+    // Die Uhrzeit folgt der Zeitzone des Browsers, der Test vergleicht deshalb nur den Tag.
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.text()).toContain('neu@example.org')
     expect(rows[0]!.text()).toContain('Sender-Team')
-    expect(rows[0]!.text()).toContain('gilt bis 27.12.2026, 10:00')
-    expect(rows[1]!.text()).toContain('abgelaufen am 01.12.2026, 10:00')
+    expect(rows[0]!.text()).toContain('gilt bis 27.12.2026')
+    expect(rows[1]!.text()).toContain('abgelaufen am 01.12.2026')
     expect(rows[1]!.find('.rp-status--warn').exists()).toBe(true)
   })
 
