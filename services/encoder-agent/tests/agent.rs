@@ -20,6 +20,7 @@ struct Log {
     spawns: Vec<String>,
     stops: Vec<String>,
     crash: Vec<String>,
+    exit_code: Option<i32>,
 }
 
 #[derive(Clone, Default)]
@@ -63,7 +64,7 @@ impl RunningProcess for FakeProcess {
         if let Some(index) = log.crash.iter().position(|s| *s == self.station) {
             log.crash.remove(index);
             return Ok(Some(Exit {
-                code: Some(1),
+                code: log.exit_code.or(Some(1)),
                 signal: None,
             }));
         }
@@ -261,6 +262,155 @@ fn stable_process_resets_backoff() {
     agent.supervise(later);
     agent.supervise(later + Duration::from_secs(1));
     assert_eq!(agent.runner().spawns("wismar"), 3);
+}
+
+const PROVEN_AFTER: Duration = Duration::from_secs(60);
+
+fn rollback_agent(dir: &Path, attempts: u32) -> Agent<FakeRunner> {
+    agent(&dir.join("run"), Duration::from_secs(8)).with_rollback(
+        PROVEN_AFTER,
+        attempts,
+        dir.join("data/proven-scripts.json"),
+    )
+}
+
+/// Startet „alt“, lässt es bewährt laufen und wechselt dann auf „neu“. Gibt die Zeit des Wechsels zurück.
+fn prove_and_change(agent: &mut Agent<FakeRunner>, start: Instant) -> Instant {
+    agent.reconcile(vec![script("wismar", "alt")], start);
+    agent.supervise(start + PROVEN_AFTER);
+    let changed = start + PROVEN_AFTER + Duration::from_secs(1);
+    agent.reconcile(vec![script("wismar", "neu")], changed);
+    changed
+}
+
+/// Lässt den Prozess `times` Mal sofort enden und jeweils neu starten.
+fn exit_early(agent: &mut Agent<FakeRunner>, mut now: Instant, times: u32) -> Instant {
+    for _ in 0..times {
+        agent.runner().crash("wismar");
+        agent.supervise(now);
+        now += Duration::from_secs(8);
+        agent.supervise(now);
+    }
+    now
+}
+
+fn running_script(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("run/wismar.liq")).unwrap()
+}
+
+#[test]
+fn starts_the_proven_script_when_the_new_one_keeps_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = rollback_agent(dir.path(), 3);
+    let changed = prove_and_change(&mut agent, Instant::now());
+
+    let now = exit_early(&mut agent, changed, 2);
+    assert_eq!(running_script(dir.path()), "# wismar neu\n");
+    assert_eq!(agent.status()[0].fallback, None);
+
+    let now = exit_early(&mut agent, now, 1);
+    assert_eq!(running_script(dir.path()), "# wismar alt\n");
+    let status = &agent.status()[0];
+    assert_eq!(status.fallback.as_deref(), Some("beendet mit Exit-Code 1"));
+    assert_eq!(
+        (status.state, status.hash.as_str()),
+        (State::Running, "neu")
+    );
+
+    // Der Abgleich liefert weiter das neue Skript: Der Sender bleibt auf der alten Fassung.
+    let spawns = agent.runner().spawns("wismar");
+    agent.reconcile(vec![script("wismar", "neu")], now);
+    agent.supervise(now + PROVEN_AFTER * 2);
+    assert_eq!(agent.runner().spawns("wismar"), spawns);
+    assert!(agent.status()[0].fallback.is_some());
+}
+
+#[test]
+fn next_change_is_tried_again_and_a_reverted_one_keeps_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = rollback_agent(dir.path(), 2);
+    let changed = prove_and_change(&mut agent, Instant::now());
+    let now = exit_early(&mut agent, changed, 2);
+    assert!(agent.status()[0].fallback.is_some());
+
+    // Zurückgenommen: Das bewährte Skript läuft schon, ein Neustart wäre unnötig.
+    let spawns = agent.runner().spawns("wismar");
+    agent.reconcile(vec![script("wismar", "alt")], now);
+    assert_eq!(agent.runner().spawns("wismar"), spawns);
+    let status = &agent.status()[0];
+    assert_eq!((status.hash.as_str(), &status.fallback), ("alt", &None));
+    assert!(status.proven);
+
+    // Eine neue Fassung bekommt wieder ihre Versuche.
+    agent.reconcile(vec![script("wismar", "besser")], now);
+    assert_eq!(running_script(dir.path()), "# wismar besser\n");
+    let now = exit_early(&mut agent, now, 1);
+    assert_eq!(running_script(dir.path()), "# wismar besser\n");
+    assert!(!agent.status()[0].proven);
+    agent.supervise(now + PROVEN_AFTER);
+    let status = &agent.status()[0];
+    assert_eq!((status.proven, &status.fallback), (true, &None));
+}
+
+#[test]
+fn proven_script_survives_a_restart_of_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = rollback_agent(dir.path(), 2);
+    prove_and_change(&mut first, Instant::now());
+    drop(first);
+
+    let mut second = rollback_agent(dir.path(), 2);
+    let start = Instant::now();
+    second.reconcile(vec![script("wismar", "neu")], start);
+    exit_early(&mut second, start, 2);
+    assert_eq!(running_script(dir.path()), "# wismar alt\n");
+    assert!(second.status()[0].fallback.is_some());
+}
+
+#[test]
+fn removed_station_forgets_its_proven_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = rollback_agent(dir.path(), 1);
+    let now = prove_and_change(&mut agent, Instant::now());
+    agent.reconcile(Vec::new(), now);
+    let stored = std::fs::read_to_string(dir.path().join("data/proven-scripts.json")).unwrap();
+    assert_eq!(stored, "{}");
+}
+
+#[test]
+fn keeps_the_script_without_a_reason_to_roll_back() {
+    // Ohne bewährtes Skript, abgeschaltet und bei einem Fehler im Datenstrom der Quelle (Exit-Code 75).
+    for (attempts, prove, code) in [(2, false, 1), (0, true, 1), (2, true, 75)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut agent = rollback_agent(dir.path(), attempts);
+        agent.runner().0.lock().unwrap().exit_code = Some(code);
+        let start = Instant::now();
+        let now = if prove {
+            prove_and_change(&mut agent, start)
+        } else {
+            agent.reconcile(vec![script("wismar", "neu")], start);
+            start
+        };
+        exit_early(&mut agent, now, 5);
+        assert_eq!(
+            running_script(dir.path()),
+            "# wismar neu\n",
+            "Versuche {attempts}, bewährt {prove}, Code {code}"
+        );
+        assert_eq!(agent.status()[0].fallback, None);
+    }
+}
+
+#[test]
+fn exits_far_apart_do_not_add_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = rollback_agent(dir.path(), 2);
+    let mut now = prove_and_change(&mut agent, Instant::now());
+    for _ in 0..4 {
+        now = exit_early(&mut agent, now, 1) + PROVEN_AFTER;
+        now = exit_early(&mut agent, now, 1);
+    }
+    assert_eq!(running_script(dir.path()), "# wismar neu\n");
 }
 
 struct FakeSource(Mutex<Result<Vec<StationScript>, ()>>);

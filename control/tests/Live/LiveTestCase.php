@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Live;
 
+use App\Alerts\Application\SourceDownCheck;
 use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
@@ -59,7 +60,7 @@ abstract class LiveTestCase extends ApiTestCase
         /** @var SettingsRegistry $settings */
         $settings = $this->service(SettingsRegistry::class);
 
-        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class));
+        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class), $this->service(SourceDownCheck::class));
     }
 
     protected function icecastFixture(): string

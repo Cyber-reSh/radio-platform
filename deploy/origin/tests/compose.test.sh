@@ -69,6 +69,9 @@ report $? "das volume standby: encoder schreibt, icecast liest, sonst niemand" "
 out="$(q '[.services.icecast.environment.ICECAST_STANDBY, .services.icecast.environment.ICECAST_MAX_SOURCES, .services.icecast.environment.ICECAST_STANDBY_RESTART_DELAY, .services.encoder.environment.AGENT_STANDBY_TIMEOUT, .services.encoder.environment.AGENT_STANDBY_RETRY] | join(",")')"
 [ "$out" = "1,400,5,120s,60s" ]
 report $? "vorgaben der überbrückung: an, 400 quellen, 5 s pause, 120 s zeitgrenze, 60 s bis zum neuen versuch" "$out"
+out="$(q '[.services.encoder.environment.AGENT_ROLLBACK_ATTEMPTS, .services.encoder.environment.AGENT_PROVEN_AFTER] | join(",")')"
+[ "$out" = "3,60s" ]
+report $? "vorgaben für die rückkehr zur vorherigen fassung: 3 versuche, bewährt nach 60 s" "$out"
 out="$(q '.services.icecast.environment | [has("STANDBY_TICK"), (.STANDBY_TICK // "leer")] | join(",")')"
 case "$out" in false,leer|true,leer) true ;; *) false ;; esac
 report $? "feinwerte des speisers ohne angabe: die vorgabe des speisers gilt" "$out"
@@ -86,11 +89,14 @@ else
   report 1 "protokoll, fristen und kontakt von icecast und der takt der hörer-abfrage kommen aus der .env an" "${other##*$'\n'}"
 fi
 # Andere Werte aus der .env erreichen beide Dienste.
-{ cat "$WORK/.env"; printf '%s\n' ICECAST_STANDBY=0 ICECAST_MAX_SOURCES=900 ICECAST_STANDBY_RESTART_DELAY=30 STANDBY_TICK=80ms STANDBY_MAX_MOUNTS=40 AGENT_STANDBY_TIMEOUT=45s AGENT_STANDBY_RETRY=10m; } > "$WORK/.env.other"
+{ cat "$WORK/.env"; printf '%s\n' ICECAST_STANDBY=0 ICECAST_MAX_SOURCES=900 ICECAST_STANDBY_RESTART_DELAY=30 STANDBY_TICK=80ms STANDBY_MAX_MOUNTS=40 AGENT_STANDBY_TIMEOUT=45s AGENT_STANDBY_RETRY=10m AGENT_ROLLBACK_ATTEMPTS=0 AGENT_PROVEN_AFTER=5m; } > "$WORK/.env.other"
 if other="$(docker compose --env-file "$WORK/.env.other" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1)"; then
   out="$(printf '%s' "$other" | jq -r '[.services.icecast.environment.ICECAST_STANDBY, .services.icecast.environment.ICECAST_MAX_SOURCES, .services.icecast.environment.ICECAST_STANDBY_RESTART_DELAY, .services.icecast.environment.STANDBY_TICK, .services.icecast.environment.STANDBY_MAX_MOUNTS, .services.encoder.environment.AGENT_STANDBY_TIMEOUT, .services.encoder.environment.AGENT_STANDBY_RETRY] | join(",")')"
   [ "$out" = "0,900,30,80ms,40,45s,10m" ]
   report $? "andere werte der überbrückung aus der .env gelten" "$out"
+  out="$(printf '%s' "$other" | jq -r '[.services.encoder.environment.AGENT_ROLLBACK_ATTEMPTS, .services.encoder.environment.AGENT_PROVEN_AFTER] | join(",")')"
+  [ "$out" = "0,5m" ]
+  report $? "andere werte für die rückkehr zur vorherigen fassung aus der .env gelten" "$out"
 else
   report 1 "andere werte der überbrückung aus der .env gelten" "${other##*$'\n'}"
 fi

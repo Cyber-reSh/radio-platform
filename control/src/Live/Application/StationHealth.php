@@ -45,6 +45,9 @@ final readonly class StationHealth
             LivePoller::ENCODER_RUNNING => null,
             default => $warnings[] = 'Zustand des Encoders unbekannt',
         };
+        if ($snapshot->encoderFallback !== null) {
+            $warnings[] = 'Letzte Änderung läuft nicht, vorherige Fassung auf Sendung';
+        }
         if ($snapshot->sourceFormatMismatch) {
             $warnings[] = 'Zuspielung kommt in einem anderen Format';
         }

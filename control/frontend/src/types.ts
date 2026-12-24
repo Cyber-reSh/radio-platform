@@ -149,7 +149,7 @@ export type State = 'ok' | 'warn' | 'error' | 'off'
 
 export type EncoderState = 'running' | 'restarting' | 'stopped' | 'unknown'
 
-export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back' | 'host_missing'
+export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back' | 'host_missing' | 'encoder_fallback' | 'encoder_current'
 
 export interface LiveSnapshot {
   listeners: Record<string, number>
@@ -158,6 +158,8 @@ export interface LiveSnapshot {
   source_connected: boolean
   /** Die Quelle ist verbunden und sendet nur Stille. */
   source_silent?: boolean
+  /** Woran die aktuellen Einstellungen scheitern, solange der Encoder mit der vorherigen Fassung läuft. */
+  encoder_fallback?: string | null
   current_title: string | null
   detected_format: string | null
   source_format_mismatch: boolean

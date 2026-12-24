@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Live\Application;
 
+use App\Alerts\Application\SourceDownCheck;
 use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
@@ -39,6 +40,7 @@ final readonly class LivePoller
         private LoggerInterface $logger,
         private SettingsRegistry $settings,
         private SourceState $source,
+        private SourceDownCheck $alerts,
     ) {
     }
 
@@ -47,6 +49,7 @@ final readonly class LivePoller
         $now = $this->clock->now();
         $mounts = $this->icecastListeners();
         $agent = $this->agentStatus();
+        $openFallbacks = $agent !== null ? $this->alerts->openFallbacks() : [];
         $day = $now->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d');
         $errorHours = $this->settings->int('live.stream_error_window_hours');
         $errorsSince = $now->modify(sprintf('-%d hours', $errorHours));
@@ -75,7 +78,8 @@ final readonly class LivePoller
                 $updatedAt = $previous?->updatedAt;
             }
 
-            $encoder = $agent !== null ? ($agent[$station->slug()] ?? ['state' => self::ENCODER_STOPPED, 'restarts' => 0]) : null;
+            $encoder = $agent !== null ? ($agent[$station->slug()] ?? ['state' => self::ENCODER_STOPPED, 'restarts' => 0, 'fallback' => null, 'proven' => false]) : null;
+            $fallback = $encoder !== null ? $encoder['fallback'] : $previous?->encoderFallback;
 
             $snapshot = new LiveSnapshot(
                 $listeners,
@@ -90,12 +94,27 @@ final readonly class LivePoller
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
                 ...$this->streamErrors($station, $errorsSince, $errorHours),
-                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null],
+                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null, $fallback],
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());
             $this->cache->save($item);
+            // Zuletzt, damit der Stand auch dann im Cache steht, wenn der Mailversand hängt.
+            if ($encoder !== null && $station->isEnabled() && ($fallback !== null || ($encoder['proven'] && isset($openFallbacks[$station->id()->toRfc4122()])))) {
+                $this->reportFallback($station, $fallback);
+            }
         }
+    }
+
+    /** Alarm oder Entwarnung zur vorherigen Fassung; je Art höchstens ein Versuch innerhalb von `alerts.repeat_interval_seconds`. */
+    private function reportFallback(Station $station, ?string $reason): void
+    {
+        $attempt = $this->cache->getItem(self::KEY_PREFIX.'fallback.'.$station->slug().($reason === null ? '.current' : '.open'));
+        if ($attempt->isHit()) {
+            return;
+        }
+        $this->cache->save($attempt->set(true)->expiresAfter($this->settings->int('alerts.repeat_interval_seconds')));
+        $this->alerts->encoderFallback($station, $reason);
     }
 
     public function snapshot(string $slug): ?LiveSnapshot
@@ -142,7 +161,7 @@ final readonly class LivePoller
     /**
      * Zustand je Sender vom encoder-agent; null, wenn der Agent nicht antwortet.
      *
-     * @return array<string, array{state: string, restarts: int}>|null
+     * @return array<string, array{state: string, restarts: int, fallback: ?string, proven: bool}>|null
      */
     private function agentStatus(): ?array
     {
@@ -161,6 +180,8 @@ final readonly class LivePoller
                 $states[(string) $entry['station']] = [
                     'state' => \in_array($state, [self::ENCODER_RUNNING, self::ENCODER_RESTARTING, self::ENCODER_STOPPED], true) ? $state : self::ENCODER_UNKNOWN,
                     'restarts' => (int) ($entry['restarts'] ?? 0),
+                    'fallback' => \is_string($entry['fallback'] ?? null) && $entry['fallback'] !== '' ? $entry['fallback'] : null,
+                    'proven' => ($entry['proven'] ?? false) === true,
                 ];
             }
         }
