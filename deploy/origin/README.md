@@ -76,6 +76,7 @@ Mit dem Code legst du das erste Admin-Konto an. Danach ist die Einrichtung gesch
 ```bash
 ./deploy.sh login-link <e-mail>        # einmaliger Link, der dieses Konto direkt anmeldet
 ./deploy.sh login-link <e-mail> 1440   # derselbe Link, gültig für 1440 Minuten
+./deploy.sh login-link <e-mail> --unlock   # hebt dabei eine Sperre des Kontos auf
 ```
 
 Der Link gilt ein Mal und ohne Angabe so lange, wie `auth.login_link_ttl_minutes` in den Einstellungen sagt (Vorgabe
@@ -87,6 +88,23 @@ Anmeldeseite „Mit Passkey anmelden“ samt Fingerabdruck, Gesicht oder PIN. Da
 Passkeys hängen am Namen der Oberfläche (`APP_HOST`, abweichend `PASSKEY_ORIGIN`). Zieht sie auf einen anderen Namen um,
 richten alle Konten neue Passkeys ein. Wie viele ein Konto haben darf und wie lange das Gerät Zeit für die Bestätigung hat,
 steht in den Einstellungen unter „Anmeldung und Konten“.
+
+### Zweiter Faktor, gesperrte Konten und der Weg zurück
+
+Den zweiten Faktor richtet jede Person unter „Mein Konto“ ein. Die Einstellung „Zweiter Faktor für Betreiber Pflicht“
+verlangt ihn von allen Betreibern: Wer noch keinen hat, kommt nach dem Anmelden nur zu „Mein Konto“ und richtet ihn dort ein.
+Eine Anmeldung mit Passkey gilt bereits als zweiter Faktor.
+
+| Lage | Weg |
+|---|---|
+| Telefon weg, Wiederherstellungscodes da | auf der Anmeldeseite „Telefon nicht zur Hand?“ und einen der Codes eingeben |
+| Telefon und Codes weg | ein Betreiber setzt den zweiten Faktor unter „Konten“ zurück; danach genügt das Passwort |
+| Einziger Betreiber, Telefon und Codes weg | `./deploy.sh login-link <e-mail>`: Der Link meldet ohne Code an, ausschalten geht dann unter „Mein Konto“ |
+| Konto gesperrt, kein anderer Betreiber da | `./deploy.sh login-link <e-mail> --unlock`: hebt die Sperre auf und erzeugt den Link |
+
+Die Schlüssel der Authenticator-Apps liegen mit `APP_ENCRYPTION_KEY` verschlüsselt in der Datenbank, die
+Wiederherstellungscodes nur als Prüfsumme. Ändert sich `APP_ENCRYPTION_KEY`, gelten beim Anmelden nur noch die
+Wiederherstellungscodes; ein Betreiber setzt den zweiten Faktor dann je Konto zurück, und die Person richtet ihn neu ein.
 
 ### Icecast läuft über ein Ausrollen weiter
 

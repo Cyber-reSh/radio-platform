@@ -13,7 +13,7 @@ import type { CreationOptionsJson, Me, Passkey } from '../src/types'
 
 enableAutoUnmount(afterEach)
 
-const ME: Me = { id: '1', name: 'Mia', email: 'mia@example.org', is_operator: true, memberships: [] }
+const ME: Me = { id: '1', name: 'Mia', email: 'mia@example.org', is_operator: true, memberships: [], second_factor: { enabled: false, recovery_codes_left: 0, setup_required: false } }
 const TOKEN = 'ab'.repeat(32)
 const CREATION: CreationOptionsJson = {
   rp: { id: 'app.example.org', name: 'Funkhaus' }, user: { id: 'AAEC', name: 'mia@example.org', displayName: 'Mia' }, challenge: '_-8',

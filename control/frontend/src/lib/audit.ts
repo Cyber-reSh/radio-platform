@@ -8,6 +8,15 @@ export const ACTIONS: Record<string, string> = {
   'passkey.added': 'Passkey eingerichtet',
   'passkey.renamed': 'Passkey umbenannt',
   'passkey.removed': 'Passkey entfernt',
+  'account.renamed': 'Name geändert',
+  'account.sessions_ended': 'Andere Sitzungen beendet',
+  'account.locked': 'Konto gesperrt',
+  'account.unlocked': 'Konto entsperrt',
+  'account.second_factor_reset': 'Zweiter Faktor zurückgesetzt',
+  'second_factor.enabled': 'Zweiter Faktor eingeschaltet',
+  'second_factor.disabled': 'Zweiter Faktor ausgeschaltet',
+  'second_factor.recovery_codes_renewed': 'Wiederherstellungscodes erneuert',
+  'password.changed': 'Passwort geändert',
   'password.reset_requested': 'Link zum Zurücksetzen angefordert',
   'password.reset': 'Passwort neu gesetzt',
   'setting.changed': 'Einstellung geändert',
@@ -95,6 +104,7 @@ function text(value: unknown): string | null {
 }
 
 const LOGIN_METHODS: Record<string, string> = { password: 'mit Passwort', passkey: 'mit Passkey', link: 'über einen Anmeldelink' }
+const SECOND_FACTORS: Record<string, string> = { code: 'Code aus der App', recovery_code: 'Wiederherstellungscode' }
 
 /** Einzelheiten eines Eintrags in Worten: Domain, Adresse, Name oder E-Mail statt Kennungen. */
 export function details(entry: AuditEntry): string {
@@ -108,6 +118,8 @@ export function details(entry: AuditEntry): string {
   }
   const method = text(data.method)
   if (method) parts.push(LOGIN_METHODS[method] ?? method)
+  const factor = text(data.second_factor)
+  if (factor) parts.push(SECOND_FACTORS[factor] ?? factor)
   const role = text(data.role)
   if (role) parts.push(`Rolle ${role}`)
   if (typeof data.recipients === 'number') parts.push(`${data.recipients} Empfänger`)

@@ -34,6 +34,7 @@ final readonly class InvitationController
         private UserPasswordHasherInterface $hasher,
         private Security $security,
         private InvitationClaims $claims,
+        private UserPresenter $presenter,
     ) {
     }
 
@@ -105,7 +106,7 @@ final readonly class InvitationController
 
         $this->security->login($user, LoginAuthenticator::class, 'main');
 
-        return new JsonResponse(UserPresenter::me($user), 201);
+        return new JsonResponse($this->presenter->me($user), 201);
     }
 
     private function find(string $token): Invitation

@@ -131,11 +131,17 @@ report $? "vorige 0.1.0, aktuelle 0.2.0"
 
 # Anmeldelink: reicht Konto und Gültigkeit an control weiter; ohne Konto kommt ein Hinweis statt eines Aufrufs.
 : > "$WORK/calls.log"
-run login-link betrieb@example.org > /dev/null 2>&1 && run login-link betrieb@example.org 90 > /dev/null 2>&1
+run login-link betrieb@example.org > /dev/null 2>&1 && run login-link betrieb@example.org 90 > /dev/null 2>&1 \
+  && run login-link betrieb@example.org --unlock > /dev/null 2>&1
 rc=$?
 [ $rc -eq 0 ] && grep -q 'exec -T control php bin/console app:login-link -- betrieb@example.org$' "$WORK/calls.log" \
-  && grep -q 'exec -T control php bin/console app:login-link --minutes=90 -- betrieb@example.org$' "$WORK/calls.log"
-report $? "anmeldelink für ein konto, mit und ohne gültigkeit" "$(cat "$WORK/calls.log")"
+  && grep -q 'exec -T control php bin/console app:login-link --minutes=90 -- betrieb@example.org$' "$WORK/calls.log" \
+  && grep -q 'exec -T control php bin/console app:login-link --unlock -- betrieb@example.org$' "$WORK/calls.log"
+report $? "anmeldelink für ein konto, mit und ohne gültigkeit, mit freigabe" "$(cat "$WORK/calls.log")"
+: > "$WORK/calls.log"
+out="$(run login-link betrieb@example.org --entsperren 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -qF -- '--entsperren' <<< "$out" && ! grep -q 'login-link' "$WORK/calls.log"
+report $? "anmeldelink mit unbekannter angabe: verständlicher hinweis" "$out"
 : > "$WORK/calls.log"
 out="$(run login-link 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -qF 'E-Mail-Adresse des Kontos' <<< "$out" && ! grep -q 'login-link' "$WORK/calls.log"

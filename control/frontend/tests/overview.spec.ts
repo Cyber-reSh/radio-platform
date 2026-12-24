@@ -48,7 +48,7 @@ function respond(body: OverviewResponse) {
 }
 
 async function mountHome() {
-  session.user = { id: '1', name: 'Mia', email: 'mia@example.org', is_operator: true, memberships: [] }
+  session.user = { id: '1', name: 'Mia', email: 'mia@example.org', is_operator: true, memberships: [], second_factor: { enabled: false, recovery_codes_left: 0, setup_required: false } }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: HomeView }, { path: '/stations/:slug', component: { template: '<p/>' } }, { path: '/stations', component: { template: '<p/>' } }] })
   await router.push('/')
   const wrapper = mount(HomeView, { global: { plugins: [router] } })

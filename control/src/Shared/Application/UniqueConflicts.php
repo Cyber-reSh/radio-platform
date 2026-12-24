@@ -26,6 +26,7 @@ final class UniqueConflicts
         'player_widgets_station_src_key' => ['src_taken', 'Einen Player mit dieser Kennung gibt es bei diesem Sender schon. Wähle eine andere, damit die Statistik beide trennen kann.'.self::RESUBMITTED],
         'users_email_key' => ['user_exists', 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.'],
         'passkeys_credential_key' => ['passkey_exists', 'Diesen Passkey kennt die Plattform schon. Nimm ein anderes Gerät oder melde dich mit dem vorhandenen Passkey an.'],
+        'second_factors_user_key' => ['second_factor_active', 'Der zweite Faktor ist für dein Konto schon eingeschaltet. Lade die Seite neu, dann siehst du den aktuellen Stand.'],
         'memberships_user_station_key' => ['already_member', 'Diese Person gehört schon zum Team des Senders. Lade die Seite neu, um die aktuelle Liste zu sehen.'],
         'stats_report_versions_unique' => ['version_exists', 'Im selben Moment ist schon eine neue Fassung dieses Monats entstanden. Lade die Seite neu, um sie zu sehen.'],
         'uniq_3ec1151721bdb235' => ['saved_meanwhile', 'Der Klang dieses Senders wurde im selben Moment schon einmal gespeichert. Lade die Seite neu und prüfe die Werte.'],

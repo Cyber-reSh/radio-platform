@@ -16,7 +16,7 @@ function respondOverview(disturbed: number): void {
 async function mountShell(isOperator: boolean) {
   session.loaded = true
   session.meta = { spam_folder_notice: 'Spam', version: '1.2.3', platform_name: 'Funkhaus Nord', platform_host: 'stream.example.org', ingest_host: 'ingest.example.org' }
-  session.user = { id: '1', name: 'mia', email: 'mia@example.org', is_operator: isOperator, memberships: [] }
+  session.user = { id: '1', name: 'mia', email: 'mia@example.org', is_operator: isOperator, memberships: [], second_factor: { enabled: false, recovery_codes_left: 0, setup_required: false } }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: Shell, children: [{ path: '', component: { template: '<p>Inhalt</p>' }, meta: { title: 'Übersicht' } }, { path: 'settings', component: { template: '<p/>' } }] }],
