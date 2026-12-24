@@ -9,6 +9,7 @@ use App\Alerts\Infrastructure\CheckSilenceMessage;
 use App\Alerts\Infrastructure\CheckSourceDownMessage;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
+use App\Player\Application\CoverRequests;
 use App\Shared\Application\ApiException;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\AuditRecorder;
@@ -35,6 +36,7 @@ final readonly class EventHandler
         private SettingsRegistry $settings,
         private SourceDownCheck $alerts,
         private SourceState $source,
+        private CoverRequests $covers,
     ) {
     }
 
@@ -151,7 +153,9 @@ final readonly class EventHandler
             }
             $extra[$key] = self::clean($value);
         }
-        $this->em->persist(new TrackPlay($station, $at, $raw, $artist !== '' ? $artist : null, $title !== '' ? $title : null, $extra));
+        $play = new TrackPlay($station, $at, $raw, $artist !== '' ? $artist : null, $title !== '' ? $title : null, $extra);
+        $this->em->persist($play);
+        $this->covers->titleStarted($play);
     }
 
     /** @param array<string, string> $headers */

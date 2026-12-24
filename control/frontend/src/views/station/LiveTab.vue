@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import CoverThumb from '@/components/CoverThumb.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
@@ -161,7 +162,10 @@ const number = new Intl.NumberFormat('de-DE')
         <dt>Format der Zuspielung</dt>
         <dd>{{ live.detected_format ?? 'noch nicht erkannt' }}</dd>
         <dt>Aktueller Titel</dt>
-        <dd class="rp-title">{{ live.current_title ?? 'kein Titel gemeldet' }}</dd>
+        <dd v-if="live.current_title" class="rp-playing" data-testid="live-title">
+          <CoverThumb :url="live.current_cover_url" size="large" /><span class="rp-title">{{ live.current_title }}</span>
+        </dd>
+        <dd v-else>kein Titel gemeldet</dd>
         <dt>Stand</dt>
         <dd>{{ age === null ? 'Icecast hat noch nicht geantwortet' : ageText(age) }}</dd>
       </dl>

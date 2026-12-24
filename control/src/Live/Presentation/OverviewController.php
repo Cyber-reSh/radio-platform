@@ -61,6 +61,7 @@ final readonly class OverviewController
                 'source_connected' => $snapshot?->sourceConnected,
                 'encoder_state' => $snapshot?->encoderState,
                 'current_title' => $snapshot?->currentTitle,
+                'current_cover_url' => $snapshot?->currentCoverUrl,
                 'updated_at' => $snapshot?->updatedAt?->format(\DATE_ATOM),
                 'last_alert' => $alert instanceof AlertSent ? ['kind' => $alert->kind(), 'sent_at' => $alert->sentAt()->format(\DATE_ATOM)] : null,
             ];

@@ -26,6 +26,7 @@ final readonly class NowPlaying
         private SoundAgent $sound,
         private CacheItemPoolInterface $cache,
         private ClockInterface $clock,
+        private TitleFilter $titles,
     ) {
     }
 
@@ -43,13 +44,13 @@ final readonly class NowPlaying
             $plays = $this->plays($station, $offset, min($page, $scan - $offset));
             foreach ($plays as $index => $play) {
                 $running = $offset === 0 && $index === 0 && $play->endedAt() === null;
-                if ($this->ignored($play)) {
+                if ($this->titles->hides($play->display())) {
                     continue;
                 }
                 if ($running) {
-                    $track = $this->track($play, true);
+                    $track = $this->track($play);
                 } elseif (\count($history) < $historyLength) {
-                    $history[] = $this->track($play, false);
+                    $history[] = $this->track($play);
                 }
             }
             if (\count($history) >= $historyLength || \count($plays) < $page) {
@@ -115,23 +116,8 @@ final readonly class NowPlaying
         return $levels;
     }
 
-    private function ignored(TrackPlay $play): bool
-    {
-        $text = mb_strtolower($play->display());
-        if (trim($text) === '') {
-            return true;
-        }
-        foreach ($this->settings->list('player.title_ignore_patterns') as $pattern) {
-            if ($pattern !== '' && str_contains($text, mb_strtolower((string) $pattern))) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /** @return array<string, mixed> */
-    private function track(TrackPlay $play, bool $lookup): array
+    private function track(TrackPlay $play): array
     {
         $artist = $play->artist();
         $title = $play->title() ?? $play->rawTitle();
@@ -139,7 +125,7 @@ final readonly class NowPlaying
         return [
             'artist' => $artist,
             'title' => $title,
-            'cover_url' => $lookup ? $this->covers->find($artist, $play->title()) : $this->covers->cached($artist, $play->title()),
+            'cover_url' => $this->covers->cached($artist, $play->title()),
             'started_at' => $play->startedAt()->format(\DATE_ATOM),
         ];
     }

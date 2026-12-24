@@ -6,6 +6,7 @@ namespace App\Tests\Player;
 
 use App\Encoder\Domain\TrackPlay;
 use App\Player\Application\NowPlaying;
+use App\Player\Application\TitleFilter;
 use App\Settings\Application\SettingsRegistry;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
@@ -38,7 +39,7 @@ final class NowPlayingTest extends ApiTestCase
         /** @var CacheItemPoolInterface $cache */
         $cache = $this->service(CacheItemPoolInterface::class);
 
-        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger(), $cache), $sound, $cache, $clock);
+        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger(), $cache), $sound, $cache, $clock, new TitleFilter($settings));
     }
 
     /** @param list<array{string, string}> $titles */

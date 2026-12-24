@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import PageTitle from '@/components/PageTitle.vue'
+import CoverThumb from '@/components/CoverThumb.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import IngestPanel from '@/components/IngestPanel.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
@@ -68,7 +69,10 @@ function listeners(value: number | null): string {
               </td>
               <td class="bc-hide-narrow"><StatusIcon :state="station.state" :label="stateLabel(station)" show-label /></td>
               <td class="bc-num bc-hide-narrow">{{ listeners(station.listeners_total) }}</td>
-              <td class="bc-hide-narrow rp-title">{{ station.current_title ?? '–' }}</td>
+              <td class="bc-hide-narrow">
+                <span v-if="station.current_title" class="rp-playing"><CoverThumb :url="station.current_cover_url" /><span class="rp-title">{{ station.current_title }}</span></span>
+                <template v-else>–</template>
+              </td>
               <td class="bc-hide-narrow">{{ alertText(station.last_alert) }}</td>
             </tr>
           </tbody>
