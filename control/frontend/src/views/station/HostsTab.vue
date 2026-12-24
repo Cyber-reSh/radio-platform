@@ -73,14 +73,19 @@ async function changeTls(host: CustomHost, method: TlsMethod): Promise<void> {
 }
 
 async function removeHost(host: CustomHost): Promise<void> {
+  const players = host.players ?? []
   const ok = await confirmAction({
     title: `${host.host} entfernen?`,
-    lines: ['Hörer, die den Sender über diese Domain aufrufen, erreichen ihn danach nicht mehr. Apps und Verzeichnisse mit dieser Adresse brauchen dann eine andere.'],
+    lines: [
+      'Hörer, die den Sender über diese Domain aufrufen, erreichen ihn danach nicht mehr. Apps und Verzeichnisse mit dieser Adresse brauchen dann eine andere.',
+      ...(players.length ? ['Diese Player laufen über die Domain. Kopiere danach im Baukasten den neuen Code und tausche ihn auf deinen Websites aus:'] : []),
+    ],
+    items: players,
     confirmLabel: 'Domain entfernen',
     tone: 'danger',
   })
   if (!ok) return
-  const result = await hostAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/hosts/${host.id}`))
+  const result = await hostAction.run(() => api<{ message: string }>('DELETE', `/api/stations/${props.station.slug}/hosts/${host.id}${players.length ? '?confirm_players=1' : ''}`))
   if (!result) return
   messageTone.value = 'ok'
   message.value = result.message

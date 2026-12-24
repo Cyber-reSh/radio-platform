@@ -29,9 +29,10 @@ final class ApiException extends \RuntimeException
         return new self(403, 'forbidden', $message);
     }
 
-    public static function conflict(string $code, string $message): self
+    /** @param array<string, mixed> $details */
+    public static function conflict(string $code, string $message, array $details = []): self
     {
-        return new self(409, $code, $message);
+        return new self(409, $code, $message, $details);
     }
 
     /** @param array<string, string> $fields Meldung je Feld */

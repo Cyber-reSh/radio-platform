@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PlayersTab from '../src/views/station/PlayersTab.vue'
-import { contrastWarning, embedCodes } from '../src/lib/players'
+import { contrastWarning, embedCodes, targetWarnings } from '../src/lib/players'
 import type { RadioPlayer } from '../src/player/element'
 import type { PlayerOptions } from '../src/player/types'
 import type { PlayersResponse, PlayerWidget, StationDetail } from '../src/types'
@@ -117,10 +117,45 @@ describe('Baukasten für Player', () => {
     expect(codes.pinned).toContain('src="https://visador.out.radio.test/player-0.9.0.js"')
     expect(codes.pinned).toContain('integrity="sha384-abc" crossorigin="anonymous"')
     expect(codes.popup).toContain(`href="https://visador.out.radio.test/player/${player.id}"`)
-    const own = embedCodes({ ...player, options: { ...player.options, host: 'listen.visador.example', button_text: 'Hör <rein>' } }, embed)
+    const own = embedCodes({ ...player, options: { ...player.options, host: 'listen.visador.example', button_text: 'Hör <rein>' } }, { ...embed, hosts: ['listen.visador.example'] })
     expect(own.current).toContain('https://listen.visador.example/player.js')
     expect(own.popup).toContain('Hör &lt;rein&gt;')
     expect(embedCodes(player, { ...embed, integrity: null }).pinned).toBeNull()
+  })
+
+  it('nimmt für den Code die Hörer-Adresse, wenn die Domain des Players entfernt ist', () => {
+    const lost = { ...player, options: { ...player.options, host: 'listen.visador.example' } }
+    expect(embedCodes(lost, embed).current).toContain('src="https://visador.out.radio.test/player.js"')
+  })
+
+  it('sagt, was gilt, wenn Domain oder Stream des Players fehlen', () => {
+    const running = [{ template: 'mp3' }, { template: 'aac-high' }]
+    expect(targetWarnings(defaults, embed, running)).toEqual([])
+    const [domain] = targetWarnings({ ...defaults, host: 'listen.visador.example' }, embed, running)
+    expect(domain).toContain('Die Domain listen.visador.example ist entfernt oder gerade nicht bereit.')
+    expect(domain).toContain('Hörer-Adresse visador.out.radio.test')
+    expect(targetWarnings({ ...defaults, host: 'listen.visador.example' }, { ...embed, hosts: ['listen.visador.example'] }, running)).toEqual([])
+    expect(targetWarnings(defaults, embed, [{ template: 'mp3' }])[0]).toContain('Der Stream aac-high ist abgeschaltet. Der Player spielt solange einen anderen Stream')
+    expect(targetWarnings(defaults, embed, [])[0]).toContain('Die Streams aac-high und mp3 sind abgeschaltet. Der Player bleibt stumm')
+  })
+
+  it('zeigt eine entfernte Domain im Formular und lässt andere Felder speichern', async () => {
+    const calls: Call[] = []
+    const lost = { ...player, options: { ...player.options, host: 'listen.visador.example' } }
+    respond({
+      '/api/stations/visador/players': { body: list([lost]) },
+      '/api/stations/visador/streams': { body: streams },
+      [`PATCH /api/stations/visador/players/${player.id}`]: { body: { ...lost, name: 'Fußzeile' } },
+    }, calls)
+    const wrapper = mount(PlayersTab, { props: { station, manage: true }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="player-targets"]').text()).toContain('listen.visador.example')
+    expect(wrapper.get('#player-host').text()).toContain('listen.visador.example (nicht erreichbar)')
+    await wrapper.get('#player-name').setValue('Fußzeile')
+    await wrapper.get('form.rp-builder').trigger('submit')
+    await flushPromises()
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ name: 'Fußzeile' })
+    wrapper.unmount()
   })
 
   it('warnt bei zu wenig Kontrast mit Wert und Mindestwert', () => {

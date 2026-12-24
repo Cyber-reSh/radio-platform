@@ -11,9 +11,24 @@ export const cornerLabels: Record<PlayerOptions['corner'], string> = { 'bottom-r
 export const themeLabels: Record<PlayerOptions['theme'], string> = { auto: 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }
 export const meterLabels: Record<PlayerOptions['meter'], string> = { level: 'Pegel', spectrum: 'Spektrum', off: 'Aus' }
 
-/** Basisadresse für den Einbettungscode: eigene Domain, sonst die Hörer-Adresse des Senders. */
+/** Basisadresse für den Einbettungscode: eigene Domain, solange sie bereit ist, sonst die Hörer-Adresse des Senders. */
 export function playerBase(embed: PlayersResponse['embed'], options: PlayerOptions): string {
-  return options.host ? `https://${options.host}` : embed.base_url
+  return options.host && embed.hosts.includes(options.host) ? `https://${options.host}` : embed.base_url
+}
+
+/** Hinweise, wenn die gespeicherte Domain oder ein gespeicherter Stream gerade nicht erreichbar ist. */
+export function targetWarnings(options: PlayerOptions, embed: PlayersResponse['embed'], running: Pick<StationStream, 'template'>[]): string[] {
+  const out: string[] = []
+  if (options.host && !embed.hosts.includes(options.host)) {
+    out.push(`Die Domain ${options.host} ist entfernt oder gerade nicht bereit. Der Player läuft solange über die Hörer-Adresse ${embed.base_url.replace('https://', '')}. Websites, deren Code die Domain nennt, brauchen den Code von unten.`)
+  }
+  const missing = [options.stream, options.fallback_stream].filter((slug): slug is string => !!slug && !running.some((s) => s.template === slug))
+  if (missing.length) {
+    const rest = running.length ? 'Der Player spielt solange einen anderen Stream, der läuft.' : 'Der Player bleibt stumm, denn kein Stream des Senders läuft.'
+    out.push(`${missing.length === 1 ? `Der Stream ${missing[0]} ist` : `Die Streams ${missing.join(' und ')} sind`} abgeschaltet. ${rest} Wähle einen anderen oder schalte ihn unter „Hörer-Streams“ ein.`)
+  }
+
+  return out
 }
 
 export interface EmbedCodes { current: string; pinned: string | null; popup: string }

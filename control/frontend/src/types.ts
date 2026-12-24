@@ -57,6 +57,8 @@ export interface StationStream {
   shoutcast: boolean
   shoutcast_urls: ShoutcastUrls | null
   urls: StreamUrl[]
+  /** Namen der eingeschalteten Player, die diesen Stream gerade spielen. */
+  players?: string[]
 }
 
 /** Adressen eines Shoutcast-kompatiblen Streams; sid ist die Stream-Nummer bei Shoutcast. */
@@ -242,6 +244,8 @@ export interface CustomHost {
   ownership_message?: string | null
   ready: boolean
   records: DnsRecord[]
+  /** Namen der eingeschalteten Player, die über diese Domain laufen. */
+  players?: string[]
 }
 
 export type StatusFormat = 'shoutcast-7' | 'shoutcast-stats' | 'currentsong' | 'icecast-json' | 'played-html'
