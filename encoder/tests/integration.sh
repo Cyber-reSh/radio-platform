@@ -99,6 +99,9 @@ for volume in work fallback scripts sock; do docker volume create --label "rp-it
 tools sh -c '
   set -e
   cp /opt/it/fixtures/*.liq /scripts/
+  # Derselbe Sender unter anderem Namen, ohne Ersatzprogramm und mit einem Abgleich je Sekunde.
+  sed -e "s/station_slug = \"test\"/station_slug = \"late\"/" -e "s#mount=\"/test/#mount=\"/late/#" -e "s#mount=\"/relay/#mount=\"/late-relay/#" \
+    -e "s/delay=30\\., every=30\\., reload_on_change/delay=1., every=1., reload_on_change/" /opt/it/fixtures/push-mp3.liq > /scripts/late.liq
   ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=60:c=pink:a=0.2:seed=42" -f lavfi -i "sine=frequency=330:duration=60" \
     -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -c:a libmp3lame -b:a 112k \
     -write_xing 0 -id3v2_version 0 /work/source-112k.mp3
@@ -290,6 +293,23 @@ wait_for 45 reported_more_than test silence_ended "$sound_reports"
 report $? "ende der stille ist gemeldet"
 wait_for 10 switched_again test "$switches_before"
 report $? "mit dem ersten ton steht die sendung wieder auf der quelle"
+
+# Ein Sender ohne Ersatzprogramm: Der Encoder schweigt dazu, übernimmt eine viel später hochgeladene Datei ohne Neustart
+# und geht nach dem Entfernen auf Stille zurück (Issue 238). Der Abgleich läuft hier jede Sekunde, damit mehr als zehn
+# Versuche vor dem Hochladen liegen; nach so vielen gab die alte Fassung auf.
+encoder late late
+wait_for 30 mount_listed /late/aac-high
+report $? "sender ohne ersatzprogramm läuft"
+sleep 12
+[ "$(docker logs "$RUN-late" 2>&1 | grep -ciE 'ersatz.*(reload|read playlist)|ill-formed URI')" -eq 0 ]
+report $? "ohne ersatzprogramm bleibt das protokoll still"
+tools sh -c 'mkdir -p /fallback/late && cp /fallback/test/fallback.wav /fallback/late/.new && mv /fallback/late/.new /fallback/late/fallback.wav && chmod -R a+rX /fallback/late'
+wait_for 15 logs_contain late "Neues Ersatzprogramm übernommen"
+report $? "spät hochgeladenes ersatzprogramm ist übernommen"
+check audible http://icecast:8000/late/aac-high 4
+tools rm /fallback/late/fallback.wav
+wait_for 15 logs_contain late "Das Ersatzprogramm ist entfernt"
+report $? "entferntes ersatzprogramm ist bemerkt"
 
 # Neu starten durfte nur der Encoder mit der gestörten Quelle, und nur einmal.
 for name in "${ENCODERS[@]}"; do

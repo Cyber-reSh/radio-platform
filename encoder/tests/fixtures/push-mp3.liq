@@ -243,8 +243,32 @@ end
 thread.run(every=1., check_silence)
 
 # Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/test, sonst Stille. Neue Dateien zählen ohne Neustart.
+# Das Skript sieht selbst nach und lädt nur bei einer Änderung neu. playlist() gäbe nach zehn erfolglosen Versuchen für
+# immer auf, und ohne Ersatzprogramm gibt es den Ordner noch nicht (Issue 238).
+fallback_path = fallback_dir ^ "/" ^ station_slug
+def fallback_state() =
+  try
+    paths = if file.is_directory(fallback_path) then file.ls(absolute=true, recursive=true, sorted=true, fallback_path) else [] end
+    paths = list.filter(fun (entry) -> not file.is_directory(entry), paths)
+    list.map(fun (entry) -> (entry, (file.size(entry), file.mtime(entry))), paths)
+  catch err do
+    # Die Datei wurde während des Lesens ersetzt oder entfernt; der nächste Abgleich sieht den neuen Stand.
+    log.info(label="ersatz", "Der Ordner des Ersatzprogramms ließ sich gerade nicht lesen (" ^ error.message(err) ^ "). Der nächste Abgleich folgt.")
+    null
+  end
+end
 def make_fallback(suffix) =
-  fallback_file = playlist(id="ersatzdatei" ^ suffix, mode="normal", reload_mode="seconds", reload=30, fallback_dir ^ "/" ^ station_slug)
+  known = ref(fallback_state() ?? [])
+  fallback_file = playlist.list(id="ersatzdatei" ^ suffix, mode="normal", list.map(fst, known()))
+  def reload_on_change() =
+    current = fallback_state() ?? known()
+    if current != known() then
+      known := current
+      log.important(label="ersatz" ^ suffix, if current == [] then "Das Ersatzprogramm ist entfernt. Fällt die Quelle aus, läuft Stille." else "Neues Ersatzprogramm übernommen." end)
+      fallback_file.reload(list.map(fst, current))
+    end
+  end
+  thread.run(delay=30., every=30., reload_on_change)
   fallback(id="ersatz" ^ suffix, track_sensitive=false, [fallback_file, blank(id="stille" ^ suffix)])
 end
 main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")])
