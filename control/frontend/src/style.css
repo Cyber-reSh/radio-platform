@@ -401,10 +401,13 @@
 .rp-streams { display: grid; gap: 16px; }
 
 /* Eigene Domains: nötige DNS-Einträge und Weg zum Zertifikat */
-.rp-records { margin-top: 8px; }
-.rp-records__list { display: grid; grid-template-columns: minmax(0, max-content) 1fr; gap: 4px 12px; margin: 4px 0 0; }
+.bc .rp-row--open td { border-bottom: 0; }
+.bc td.rp-records { padding-top: 0; }
+/* Name über Wert: Nebeneinander nähme ein langer Name dem Wert den Platz, und der muss fehlerfrei zum Anbieter. */
+.rp-records__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0 0; }
 .rp-records__list dt { overflow-wrap: anywhere; }
-.rp-records__list dd { margin: 0; overflow-wrap: anywhere; }
+.rp-records__list dt .rp-label { display: inline; }
+.rp-records__list dd { margin: 0 0 8px; }
 .rp-tls-choice { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .rp-tls-choice .bc-input { width: auto; }
 

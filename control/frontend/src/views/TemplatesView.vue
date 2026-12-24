@@ -9,6 +9,7 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import SwitchField from '@/components/SwitchField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { useFormFocus } from '@/lib/formFocus'
 import { confirmAction, listenersSentence, reconnectSentence } from '@/lib/confirm'
 import type { OverviewResponse, StreamTemplate } from '@/types'
 
@@ -32,6 +33,9 @@ const mp3Bitrates = ref<Record<number, number[]>>({})
 const loadError = ref<string | null>(null)
 const editing = ref<string | null>(null)
 const draft = ref<Draft | null>(null)
+const draftForm = ref<HTMLElement | null>(null)
+const createButton = ref<HTMLElement | null>(null)
+useFormFocus(() => draft.value, draftForm, createButton)
 const saved = ref<string | null>(null)
 const { busy, error, fields, run } = useForm()
 const original = ref<StreamTemplate | null>(null)
@@ -143,7 +147,7 @@ onMounted(load)
 
   <section v-if="draft" class="bc-panel">
     <div class="bc-panel__head"><h2 class="bc-panel__title">{{ editing ? 'Format bearbeiten' : 'Neues Format' }}</h2></div>
-    <form @submit.prevent="save">
+    <form ref="draftForm" @submit.prevent="save">
       <div class="bc-panel__body">
         <ErrorAlert title="Nicht gespeichert" :message="error" />
         <div class="bc-formgrid">
@@ -209,7 +213,7 @@ onMounted(load)
   <section class="bc-panel">
     <div class="bc-panel__head">
       <h2 class="bc-panel__title">Formate</h2>
-      <button v-if="!draft" class="bc-button" type="button" @click="edit(null)">Neues Format</button>
+      <button v-if="!draft" ref="createButton" class="bc-button" type="button" @click="edit(null)">Neues Format</button>
     </div>
     <p v-if="!templates && !loadError" class="rp-loading bc-panel__body" role="status">Lade die Formate …</p>
     <p v-else-if="templates && templates.length === 0" class="rp-empty">Noch kein Format. Mit „Neues Format“ legst du das erste an; jeder Sender bekommt daraus einen Hörer-Stream.</p>

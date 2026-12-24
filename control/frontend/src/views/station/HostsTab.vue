@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RefreshCw, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
+import CopyField from '@/components/CopyField.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
@@ -125,6 +126,11 @@ async function removeAlias(alias: HostAlias): Promise<void> {
   await load()
 }
 
+/** Die nötigen Einträge stehen da, bis die Domain läuft, und wieder, sobald ein Eintrag fehlt. */
+function showRecords(host: CustomHost): boolean {
+  return (!host.ready || leaving(host)) && host.records.length > 0
+}
+
 onMounted(load)
 </script>
 
@@ -148,38 +154,42 @@ onMounted(load)
             <tr><th class="rp-col-wide">Domain</th><th class="bc-hide-narrow">DNS-Prüfung</th><th><span class="bc-sr">Aktionen</span></th></tr>
           </thead>
           <tbody>
-            <tr v-for="host in data.hosts" :key="host.id">
-              <td>
-                <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <HostText :text="host.host" /></span>
-                <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"> · {{ host.tls_message }}</template></span>
-                <div v-if="(!host.ready || leaving(host)) && host.records.length" class="rp-records" :data-testid="`records-${host.id}`">
+            <template v-for="host in data.hosts" :key="host.id">
+              <tr :class="{ 'rp-row--open': showRecords(host) }">
+                <td>
+                  <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <HostText :text="host.host" /></span>
+                  <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"> · {{ host.tls_message }}</template></span>
+                  <div v-if="manage && data.tls_methods.length > 1" class="rp-tls-choice">
+                    <label :for="`tls-${host.id}`">Zertifikat</label>
+                    <select :id="`tls-${host.id}`" class="bc-input" :value="host.tls_method" :disabled="hostAction.busy.value" @change="changeTls(host, ($event.target as HTMLSelectElement).value as TlsMethod)">
+                      <option v-for="method in data.tls_methods" :key="method" :value="method">{{ tlsMethodLabels[method] }}</option>
+                    </select>
+                  </div>
+                </td>
+                <td class="bc-hide-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"><br>{{ host.tls_message }}</template></td>
+                <td class="rp-row-actions">
+                  <template v-if="manage">
+                    <button class="bc-button bc-button--icon" type="button" :title="`DNS von ${host.host} neu prüfen`" :disabled="hostAction.busy.value" @click="check(host)">
+                      <RefreshCw aria-hidden="true" /><span class="bc-sr">DNS von {{ host.host }} neu prüfen</span>
+                    </button>
+                    <button class="bc-button bc-button--icon" type="button" :title="`${host.host} entfernen`" :disabled="hostAction.busy.value" @click="removeHost(host)">
+                      <Trash2 aria-hidden="true" /><span class="bc-sr">{{ host.host }} entfernen</span>
+                    </button>
+                  </template>
+                </td>
+              </tr>
+              <tr v-if="showRecords(host)">
+                <td colspan="3" class="rp-records" :data-testid="`records-${host.id}`">
                   <p class="rp-hint">Diese Einträge beim Anbieter der Domain anlegen:</p>
                   <dl class="rp-records__list">
                     <template v-for="record in host.records" :key="record.name">
-                      <dt class="rp-mono">{{ record.name }}</dt>
-                      <dd>{{ record.type }} <code class="rp-mono">{{ record.value }}</code></dd>
+                      <dt><span class="rp-label">{{ record.type }}</span> <span class="rp-mono">{{ record.name }}</span></dt>
+                      <dd><CopyField :value="record.value" :label="`${record.type}-Wert für ${record.name}`" /></dd>
                     </template>
                   </dl>
-                </div>
-                <div v-if="manage && data.tls_methods.length > 1" class="rp-tls-choice">
-                  <label :for="`tls-${host.id}`">Zertifikat</label>
-                  <select :id="`tls-${host.id}`" class="bc-input" :value="host.tls_method" :disabled="hostAction.busy.value" @change="changeTls(host, ($event.target as HTMLSelectElement).value as TlsMethod)">
-                    <option v-for="method in data.tls_methods" :key="method" :value="method">{{ tlsMethodLabels[method] }}</option>
-                  </select>
-                </div>
-              </td>
-              <td class="bc-hide-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"><br>{{ host.tls_message }}</template></td>
-              <td class="rp-row-actions">
-                <template v-if="manage">
-                  <button class="bc-button bc-button--icon" type="button" :title="`DNS von ${host.host} neu prüfen`" :disabled="hostAction.busy.value" @click="check(host)">
-                    <RefreshCw aria-hidden="true" /><span class="bc-sr">DNS von {{ host.host }} neu prüfen</span>
-                  </button>
-                  <button class="bc-button bc-button--icon" type="button" :title="`${host.host} entfernen`" :disabled="hostAction.busy.value" @click="removeHost(host)">
-                    <Trash2 aria-hidden="true" /><span class="bc-sr">{{ host.host }} entfernen</span>
-                  </button>
-                </template>
-              </td>
-            </tr>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
         <p v-else class="rp-hint">Noch keine eigene Domain eingetragen.</p>

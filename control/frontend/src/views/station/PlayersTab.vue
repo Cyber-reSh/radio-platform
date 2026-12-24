@@ -8,6 +8,7 @@ import SwitchField from '@/components/SwitchField.vue'
 import PlayerEmbedCode from '@/components/PlayerEmbedCode.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { focusFirstField } from '@/lib/formFocus'
 import { confirmAction } from '@/lib/confirm'
 import { describedBy } from '@/lib/fieldError'
 import { changedOptions, contrastWarning, cornerLabels, formLabels, meterLabels, previewConfig, styleLabels, targetWarnings, themeLabels } from '@/lib/players'
@@ -28,6 +29,7 @@ const pageTone = ref<'light' | 'dark'>('light')
 const copied = ref<string | null>(null)
 const preview = ref<RadioPlayer | null>(null)
 const createForm = useForm()
+const builder = ref<HTMLElement | null>(null)
 const saveForm = useForm()
 
 const selected = computed(() => data.value?.players.find((p) => p.id === selectedId.value) ?? null)
@@ -80,6 +82,8 @@ async function create(): Promise<void> {
   data.value.players.push(result)
   select(result)
   message.value = 'Der Player ist angelegt. Passe ihn an, speichere und kopiere den Code in deine Website.'
+  await nextTick()
+  focusFirstField(builder.value)
 }
 
 async function save(): Promise<void> {
@@ -188,7 +192,7 @@ function streamLabel(s: StationStream): string {
 
       <div v-if="message" class="bc-alert bc-alert--ok" role="status" data-testid="players-message"><p>{{ message }}</p></div>
 
-      <form v-if="draft && selected" class="rp-builder" @submit.prevent="save">
+      <form v-if="draft && selected" ref="builder" class="rp-builder" @submit.prevent="save">
         <div class="rp-builder__form rp-stack">
           <ErrorAlert title="Nicht gespeichert" :message="saveForm.error.value" />
 

@@ -4,6 +4,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import FieldError from '@/components/FieldError.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { useReturnFocus } from '@/lib/formFocus'
 import { describedBy } from '@/lib/fieldError'
 import { describeSuggestion, localInputIn, localInputToIso, type PlanMode, type SoundChange, type Suggestion } from '@/lib/sound'
 import { listenersSentence, reconnectSentence } from '@/lib/confirm'
@@ -20,6 +21,7 @@ const earlyWhenEmpty = ref(true)
 const suggestion = ref<Suggestion | null>(null)
 const suggestionText = ref('')
 const { busy, error, fields, run } = useForm()
+useReturnFocus()
 
 const title = computed(() => (props.target ? 'Bearbeitung einschalten' : 'Bearbeitung ausschalten'))
 const consequence = computed(() => {
