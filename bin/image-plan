@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Bauplan der öffentlichen Abbilder für .github/workflows/images.yml, als Zeilen für GITHUB_OUTPUT:
+#   images=[…]   je Abbild: name, image (Adresse), content (Kennung des Inhalts), reuse (liegt schon in der Registry), platforms (Anzahl)
+#   builds=[…]   je Abbild und Plattform, die noch zu bauen ist: dazu file, platform, arch und runner
+#
+#   bin/image-plan <Registry> <Plattformen>      zum Beispiel: bin/image-plan ghcr.io/konto linux/amd64,linux/arm64
+#
+# Beim Icecast-Abbild zählt der Inhalt: Bleibt er von einer Version zur nächsten gleich, bekommt das vorhandene Abbild die
+# Tags der neuen Version. Sein Digest bleibt gleich, deploy.sh lässt Icecast beim Ausrollen weiterlaufen, und die Hörer
+# bleiben verbunden. Die Kennung steht auch im Label radio-platform.content-id: Daran erkennt deploy.sh gleichen Inhalt,
+# wenn zwei Versionen so dicht aufeinander folgen, dass beide ihr Abbild selbst bauen.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[ "$#" -eq 2 ] || { echo "Nutzung: bin/image-plan <Registry> <Plattformen>, zum Beispiel ghcr.io/konto linux/amd64,linux/arm64" >&2; exit 64; }
+registry="$1"; platform_list="$2"
+
+# Jede Plattform baut auf einem Rechner mit demselben Prozessor.
+runner_of() {
+  case "$1" in
+    linux/amd64) echo ubuntu-latest ;;
+    linux/arm64) echo ubuntu-24.04-arm ;;
+    *) echo "Für die Plattform „$1“ ist kein Rechner hinterlegt. Möglich sind linux/amd64 und linux/arm64 (Repo-Variable IMAGE_PLATFORMS)." >&2; return 1 ;;
+  esac
+}
+IFS=, read -r -a platforms <<< "${platform_list// /}"
+[ "${#platforms[@]}" -gt 0 ] || { echo "Es fehlt eine Plattform, zum Beispiel linux/amd64 (Repo-Variable IMAGE_PLATFORMS)." >&2; exit 1; }
+
+images='[]'; builds='[]'
+plan() { # plan <Name> <Dockerfile> [<Pfade, aus denen das Abbild entsteht> …]
+  local name="$1" file="$2" image="$registry/radio-platform-$1" content='' reuse=false platform runner; shift 2
+  if [ "$#" -gt 0 ]; then
+    content="$(bash bin/content-id "$platform_list" "$@")"
+    if docker buildx imagetools inspect "$image:c-$content" > /dev/null 2>&1; then reuse=true; fi
+    echo "$name: Kennung $content, $([ "$reuse" = true ] && echo 'liegt schon in der Registry und bekommt die Tags der neuen Version' || echo 'wird gebaut')." >&2
+  fi
+  images="$(jq -c --arg name "$name" --arg image "$image" --arg content "$content" --argjson reuse "$reuse" --argjson platforms "${#platforms[@]}" '. + [{$name, $image, $content, $reuse, $platforms}]' <<< "$images")"
+  [ "$reuse" = false ] || return 0
+  for platform in "${platforms[@]}"; do
+    runner="$(runner_of "$platform")"
+    builds="$(jq -c --arg name "$name" --arg image "$image" --arg content "$content" --arg file "$file" --arg platform "$platform" --arg arch "${platform#linux/}" --arg runner "$runner" \
+      '. + [{$name, $image, $content, $file, $platform, $arch, $runner}]' <<< "$builds")"
+  done
+}
+plan control control/docker/Dockerfile
+plan icecast icecast/Dockerfile icecast services .dockerignore
+plan balancer balancer/Dockerfile
+plan backup backup/Dockerfile
+printf 'images=%s\nbuilds=%s\n' "$images" "$builds"

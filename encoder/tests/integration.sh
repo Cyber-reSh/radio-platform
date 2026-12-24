@@ -14,14 +14,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && { pwd -W 2>/dev/null || pwd
 ENCODER_IMAGE="${ENCODER_IMAGE:-radio-platform-encoder:liquidsoap}"
 ICECAST_IMAGE="${ICECAST_IMAGE:-radio-platform-icecast:test}"
 TOOLS_IMAGE="${TOOLS_IMAGE:-radio-platform-encoder-tools:test}"
-RUN="rp-it-$(date +%s)-$$"
+RUN="rp-it-$(date +%s)-$$-$RANDOM"
 SOURCE_PASSWORD=fixture-source-password   # Quellpasswort der Testsender (Golden Files)
 ICECAST_PASSWORD=fixture-relay-password   # Quellpasswort des Prüf-Icecast, zugleich Ziel der Weitergabe
 TOKEN=integration-token
 FAILURES=0
 ENCODERS=()
 
+RESULTS="$(mktemp -d)"
 cleanup() {
+  rm -rf "$RESULTS"
   if [ "$FAILURES" -gt 0 ]; then
     for name in "${ENCODERS[@]}"; do
       echo "--- Protokoll $name (Ende)"
@@ -49,6 +51,35 @@ check() {
   if [ $rc -eq 0 ]; then printf '%s\n' "$out" | tail -n 1; else printf '%s\n' "$out"; FAILURES=$((FAILURES + 1)); fi
 }
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+# Messungen, die einander nicht stören, laufen gleichzeitig: je Zeile der Eingabe die Angaben für checks.py. Gemeldet
+# werden sie in der Reihenfolge der Zeilen.
+checks() {
+  local -a args pids=()
+  local dir i rc
+  dir="$(mktemp -d "$RESULTS/checks.XXXXXX")"
+  while read -r -a args; do
+    [ "${#args[@]}" -gt 0 ] || continue
+    i="${#pids[@]}"
+    tools python3 /opt/it/checks.py "${args[@]}" > "$dir/$i" 2>&1 < /dev/null &
+    pids+=("$!")
+  done
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}"; rc=$?
+    if [ $rc -eq 0 ]; then tail -n 1 "$dir/$i"; else cat "$dir/$i"; FAILURES=$((FAILURES + 1)); fi
+  done
+}
+# Abschnitte, die nebeneinander laufen, je eine Funktion <name>_part. Ihre Ausgabe erscheint am Ende der Reihe nach. Ein
+# Abschnitt ohne Ergebnis ist abgebrochen und zählt als gescheitert.
+parts() {
+  local part count
+  for part in "$@"; do ( FAILURES=0; "${part}_part"; echo "$FAILURES" > "$RESULTS/$part.count" ) > "$RESULTS/$part.out" 2>&1 < /dev/null & done
+  wait
+  for part in "$@"; do
+    echo "--- $part"; cat "$RESULTS/$part.out"
+    count="$(cat "$RESULTS/$part.count" 2>/dev/null)" || { echo "FEHLER Der Abschnitt $part ist abgebrochen."; count=1; }
+    FAILURES=$((FAILURES + count))
+  done
+}
 # Wartet bis zu $1 Sekunden, bis der Befehl dahinter gelingt.
 wait_for() { local limit="$1"; shift; for _ in $(seq 1 "$limit"); do "$@" && return 0; sleep 1; done; return 1; }
 # grep liest das ganze Protokoll: Mit „grep -q“ endet grep beim ersten Treffer, docker logs stirbt an SIGPIPE, und
@@ -166,66 +197,69 @@ for name in test shout; do
   report $? "keine falsche stille bei $name" "$count Mal gemeldet"
 done
 
-check mount http://icecast:8000/test/aac-low aac HE-AACv2 48
-check mount http://icecast:8000/test/aac-high aac LC 128
-check mount http://icecast:8000/test/mp3 mp3 - 112
-check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
-check mount http://icecast:8000/shout/aac-high aac LC 128
-check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+checks <<'LIST'
+mount http://icecast:8000/test/aac-low aac HE-AACv2 48
+mount http://icecast:8000/test/aac-high aac LC 128
+mount http://icecast:8000/test/mp3 mp3 - 112
+passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
+mount http://icecast:8000/shout/aac-high aac LC 128
+passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+mount http://icecast:8000/relay/aac-high aac LC 128
+LIST
 for name in test shout; do
   count="$(dropouts "$name")"
   [ "$count" -eq 0 ]
   report $? "sendung $name ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 done
-check mount http://icecast:8000/relay/aac-high aac LC 128
+
+# Zwei weitere Encoder: „pull“ holt seine Quelle bei test ab, „late“ hat kein Ersatzprogramm. Danach laufen vier
+# Abschnitte nebeneinander, jeder an seinem eigenen Encoder.
+encoder pull pull
+encoder late late
 
 # Klang: Werte über den Steuer-Socket, Pegel, Vorhören mit Token. Die Sendung läuft dabei ohne Aussetzer weiter,
 # auch wenn ein Hörer des Vorhörens hängt oder Werte außerhalb der Grenzen kommen.
-sound_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-check sound_meters /sock/test.sock aus
-check sound_apply /sock/test.sock an
-sleep 2
-check sound_meters /sock/test.sock an
-check audible http://icecast:8000/test/aac-high 4
-check sound_apply /sock/test.sock grenzen
-check sound_meters /sock/test.sock an
-check preview /sock/test.sock http://encoder-test:28100/preview "$TOKEN"
-# Das Vorhören läuft noch: Eingang und Sendung dürfen dabei weder verstummen noch falsch gemessen werden. add mit
-# Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen; ohne eigene Kopie verstummte so die Sendung.
-check sound_meters /sock/test.sock an
-check audible http://icecast:8000/test/aac-high 4
-check mount http://icecast:8000/test/aac-high aac LC 128
-check sound_apply /sock/test.sock aus
-sleep 2
-check sound_meters /sock/test.sock aus
-check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
-count="$(dropouts test "$sound_since")"
-[ "$count" -eq 0 ]
-report $? "sendung test beim umstellen des klangs ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
-# Kette, Vorhören und Messung dürfen den Takt des Senders nicht überlasten. Rechnet die Kette zu teuer, meldet
-# Liquidsoap „Latency is too high“; die Sendung läuft dann langsamer als Echtzeit, und die Mounts hungern aus.
-# Weitergaben haben hinter ihrem Puffer einen eigenen Takt; der zur absichtlich fehlenden Weitergabe hinkt immer.
-count="$(docker logs --since "$sound_since" "$RUN-test" 2>&1 | grep 'Latency is too high' | grep -vc '\[clock\.[a-z0-9_]*_relay_[0-9]*:')"
-[ "$count" -eq 0 ]
-report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem Takt"
+sound_part() {
+  local sound_since count
+  sound_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  check sound_meters /sock/test.sock aus
+  check sound_apply /sock/test.sock an
+  sleep 2
+  check sound_meters /sock/test.sock an
+  check audible http://icecast:8000/test/aac-high 4
+  check sound_apply /sock/test.sock grenzen
+  check sound_meters /sock/test.sock an
+  check preview /sock/test.sock http://encoder-test:28100/preview "$TOKEN"
+  # Das Vorhören läuft noch: Eingang und Sendung dürfen dabei weder verstummen noch falsch gemessen werden. add mit
+  # Gewichten rechnet in Liquidsoap 2.4.7 auf dem Puffer seiner Quellen; ohne eigene Kopie verstummte so die Sendung.
+  check sound_meters /sock/test.sock an
+  check audible http://icecast:8000/test/aac-high 4
+  check mount http://icecast:8000/test/aac-high aac LC 128
+  check sound_apply /sock/test.sock aus
+  sleep 2
+  check sound_meters /sock/test.sock aus
+  check passthrough http://icecast:8000/test/mp3 /work/source-112k.mp3
+  count="$(dropouts test "$sound_since")"
+  [ "$count" -eq 0 ]
+  report $? "sendung test beim umstellen des klangs ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+  # Kette, Vorhören und Messung dürfen den Takt des Senders nicht überlasten. Rechnet die Kette zu teuer, meldet
+  # Liquidsoap „Latency is too high“; die Sendung läuft dann langsamer als Echtzeit, und die Mounts hungern aus.
+  # Weitergaben haben hinter ihrem Puffer einen eigenen Takt; der zur absichtlich fehlenden Weitergabe hinkt immer.
+  count="$(docker logs --since "$sound_since" "$RUN-test" 2>&1 | grep 'Latency is too high' | grep -vc '\[clock\.[a-z0-9_]*_relay_[0-9]*:')"
+  [ "$count" -eq 0 ]
+  report $? "takt test mit klang und vorhören ohne verzug" "$count Mal hinter dem Takt"
+}
 
-encoder pull pull
-wait_for 60 switched_again pull 0
-report $? "durchleitung pull steht auf der quelle"
-# Auch die abgeholte Quelle meldet das Verbinden; daran hängen Zustand und Warnungen des Senders (Issue 144).
-check event pull source_connected
-sleep 4
-check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
-check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
+pull_part() {
+  wait_for 60 switched_again pull 0
+  report $? "durchleitung pull steht auf der quelle"
+  # Auch die abgeholte Quelle meldet das Verbinden; daran hängen Zustand und Warnungen des Senders (Issue 144).
+  check event pull source_connected
+  sleep 4
+  check mount http://icecast:8000/pull/aac-low aac HE-AACv2 48
+  check passthrough http://icecast:8000/pull/mp3 /work/source-112k.mp3
+}
 
-# Kaputte Daten der Quelle: Der Encoder meldet den Fehler und startet neu, die Quelle verbindet sich wieder, und die
-# Sendung läuft danach ohne Aussetzer weiter. Die Störung erreicht den Decoder erst nach dem Puffer der Quelle.
-switches_before="$(source_switches shout)"
-tools touch /work/glitch-shout
-wait_for 45 logs_contain shout "Fehler im Datenstrom der Quelle"
-report $? "kaputtes paket der quelle erkannt"
-wait_for 30 restarted_at_least shout 1
-report $? "encoder shout startet nach dem fehler neu"
 # Die Steuerung erfährt von der Störung, bevor der Prozess endet (Issue 3).
 stream_error_reported() {
   tools python3 -c 'import json, sys
@@ -235,20 +269,51 @@ data = (hits[-1].get("data") or {}) if hits else {}
 data = data if isinstance(data, dict) else dict(data)
 sys.exit(0 if hits and data.get("kind") and data.get("message") else 1)' "$1"
 }
-wait_for 10 stream_error_reported shout
-report $? "störung im datenstrom kommt als meldung stream_error bei der steuerung an"
-# Auf eine neue Umschaltung warten: Die Startzeit des Containers ist direkt nach dem Neustart noch die alte, und eine
-# Suche ab dieser Zeit findet dann die Meldung des vorigen Laufs.
-wait_for 60 switched_again shout "$switches_before"
-report $? "sendung shout läuft nach dem neustart wieder"
-recovered="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-wait_for 30 mount_listed /shout/mp3
-report $? "mount /shout/mp3 nach dem neustart wieder bei icecast"
-check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
-sleep 10
-count="$(dropouts shout "$recovered")"
-[ "$count" -eq 0 ]
-report $? "sendung shout nach dem neustart ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+# Kaputte Daten der Quelle: Der Encoder meldet den Fehler und startet neu, die Quelle verbindet sich wieder, und die
+# Sendung läuft danach ohne Aussetzer weiter. Die Störung erreicht den Decoder erst nach dem Puffer der Quelle.
+broken_part() {
+  local switches_before recovered count
+  switches_before="$(source_switches shout)"
+  tools touch /work/glitch-shout
+  wait_for 45 logs_contain shout "Fehler im Datenstrom der Quelle"
+  report $? "kaputtes paket der quelle erkannt"
+  wait_for 30 restarted_at_least shout 1
+  report $? "encoder shout startet nach dem fehler neu"
+  wait_for 10 stream_error_reported shout
+  report $? "störung im datenstrom kommt als meldung stream_error bei der steuerung an"
+  # Auf eine neue Umschaltung warten: Die Startzeit des Containers ist direkt nach dem Neustart noch die alte, und eine
+  # Suche ab dieser Zeit findet dann die Meldung des vorigen Laufs.
+  wait_for 60 switched_again shout "$switches_before"
+  report $? "sendung shout läuft nach dem neustart wieder"
+  recovered="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  wait_for 30 mount_listed /shout/mp3
+  report $? "mount /shout/mp3 nach dem neustart wieder bei icecast"
+  check passthrough http://icecast:8000/shout/mp3 /work/source-112k.mp3
+  sleep 10
+  count="$(dropouts shout "$recovered")"
+  [ "$count" -eq 0 ]
+  report $? "sendung shout nach dem neustart ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
+}
+
+# Ein Sender ohne Ersatzprogramm: Der Encoder schweigt dazu, übernimmt eine viel später hochgeladene Datei ohne Neustart
+# und geht nach dem Entfernen auf Stille zurück (Issue 238). Der Abgleich läuft hier jede Sekunde, damit mehr als zehn
+# Versuche vor dem Hochladen liegen; nach so vielen gab die alte Fassung auf.
+late_part() {
+  wait_for 30 mount_listed /late/aac-high
+  report $? "sender ohne ersatzprogramm läuft"
+  sleep 12
+  [ "$(docker logs "$RUN-late" 2>&1 | grep -ciE 'ersatz.*(reload|read playlist)|ill-formed URI')" -eq 0 ]
+  report $? "ohne ersatzprogramm bleibt das protokoll still"
+  tools sh -c 'mkdir -p /fallback/late && cp /fallback/test/fallback.wav /fallback/late/.new && mv /fallback/late/.new /fallback/late/fallback.wav && chmod -R a+rX /fallback/late'
+  wait_for 15 logs_contain late "Neues Ersatzprogramm übernommen"
+  report $? "spät hochgeladenes ersatzprogramm ist übernommen"
+  check audible http://icecast:8000/late/aac-high 4
+  tools rm /fallback/late/fallback.wav
+  wait_for 15 logs_contain late "Das Ersatzprogramm ist entfernt"
+  report $? "entferntes ersatzprogramm ist bemerkt"
+}
+
+parts sound pull broken late
 
 # Quelle fällt aus, während die Steuerung neu startet: Ersatzdatei auf allen Streams, auch auf dem durchgereichten. Die
 # Meldung wartet im Encoder und kommt mit ihrem ursprünglichen Zeitpunkt an, sobald die Steuerung antwortet (Issue 182).
@@ -272,9 +337,11 @@ sys.exit(0 if len(hits) == 1 and hits[0]["at"] < float(sys.argv[3]) else 1)' "$1
 }
 reported_before test source_disconnected "$control_back"
 report $? "die nachgemeldete trennung kommt einmal und trägt ihren eigenen zeitpunkt"
-check audible http://icecast:8000/test/aac-high 5
-check audible http://icecast:8000/test/mp3 5
-check mount http://icecast:8000/test/mp3 mp3 - 112
+checks <<'LIST'
+audible http://icecast:8000/test/aac-high 5
+audible http://icecast:8000/test/mp3 5
+mount http://icecast:8000/test/mp3 mp3 - 112
+LIST
 
 # Eine verbundene Quelle sendet nur Stille: Der Encoder meldet es, und die Hörer hören das Ersatzprogramm. Kommt in
 # derselben Verbindung Ton, meldet er das Ende und schaltet zurück.
@@ -293,23 +360,6 @@ wait_for 45 reported_more_than test silence_ended "$sound_reports"
 report $? "ende der stille ist gemeldet"
 wait_for 10 switched_again test "$switches_before"
 report $? "mit dem ersten ton steht die sendung wieder auf der quelle"
-
-# Ein Sender ohne Ersatzprogramm: Der Encoder schweigt dazu, übernimmt eine viel später hochgeladene Datei ohne Neustart
-# und geht nach dem Entfernen auf Stille zurück (Issue 238). Der Abgleich läuft hier jede Sekunde, damit mehr als zehn
-# Versuche vor dem Hochladen liegen; nach so vielen gab die alte Fassung auf.
-encoder late late
-wait_for 30 mount_listed /late/aac-high
-report $? "sender ohne ersatzprogramm läuft"
-sleep 12
-[ "$(docker logs "$RUN-late" 2>&1 | grep -ciE 'ersatz.*(reload|read playlist)|ill-formed URI')" -eq 0 ]
-report $? "ohne ersatzprogramm bleibt das protokoll still"
-tools sh -c 'mkdir -p /fallback/late && cp /fallback/test/fallback.wav /fallback/late/.new && mv /fallback/late/.new /fallback/late/fallback.wav && chmod -R a+rX /fallback/late'
-wait_for 15 logs_contain late "Neues Ersatzprogramm übernommen"
-report $? "spät hochgeladenes ersatzprogramm ist übernommen"
-check audible http://icecast:8000/late/aac-high 4
-tools rm /fallback/late/fallback.wav
-wait_for 15 logs_contain late "Das Ersatzprogramm ist entfernt"
-report $? "entferntes ersatzprogramm ist bemerkt"
 
 # Neu starten durfte nur der Encoder mit der gestörten Quelle, und nur einmal.
 for name in "${ENCODERS[@]}"; do

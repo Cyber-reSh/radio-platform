@@ -101,6 +101,7 @@ seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
 | Tests der Steuerung gegen PostgreSQL 17 | `php bin/phpunit` | `control/` |
 | Statische Analyse | `vendor/bin/phpstan analyse` | `control/` |
 | Oberfläche | `npm test` und `npm run typecheck` | `control/frontend/` |
+| control vollständig wie in der CI, in gleichzeitigen Teilen (`DATABASE_URL` nennt ein PostgreSQL) | `bash tests/ci/control-tests.sh` | Wurzel |
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
 | Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
 | Kennung für den Inhalt eines Abbilds (gleicher Inhalt behält sein Abbild) | `bash tests/content-id.sh` | Wurzel |
@@ -118,6 +119,10 @@ alle Seiten angemeldet unter der Richtlinie aus `deploy/origin/compose.yaml` (`T
 eigenen (`tests/e2e/csp-check.mjs`). Danach meldet er sich dort über einen Anmeldelink an, richtet einen Passkey ein und kommt damit
 wieder herein (`tests/e2e/passkey-check.mjs`). Dafür braucht der Rechner des Laufs Node 22 oder neuer und Chrome, Chromium oder Edge.
 Fehlt eines davon, meldet der Lauf die Prüfung als übersprungen; mit `CSP_CHECK=required` zählt das als Fehler, so läuft sie in der CI.
+
+In der CI (`.github/workflows/ci.yml`) laufen unabhängige Prüfungen gleichzeitig (`tests/ci/parallel.sh`), die Abbilder eines Jobs
+entstehen zusammen (`tests/ci/images.hcl`). Die Repo-Variable `CI_RUNNER` schickt die Jobs auf eigene Runner; Aufbau, Grenzen und
+Rückweg stehen in `ci/runner/README.md`. Ohne sie laufen alle Jobs auf Rechnern von GitHub.
 
 ## Version und Tag
 

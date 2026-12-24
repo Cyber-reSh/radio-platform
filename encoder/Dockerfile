@@ -67,11 +67,17 @@ CMD ["liquidsoap", "--version"]
 FROM ${RUST_IMAGE} AS agent-build
 WORKDIR /src
 COPY services/ ./
-RUN cargo build --release --locked -p encoder-agent
+# Geladene Pakete und Übersetztes bleiben im Zwischenspeicher des Baus, den alle Rust-Abbilder teilen (je Prozessorart
+# einer). cargo erkennt Änderungen nur an der Zeit der Dateien. Deshalb hat immer ein Bau allein Zugriff (locked) und
+# setzt die Zeiten des eigenen Quelltexts neu: Die eigenen Programme entstehen jedes Mal frisch, fremde Pakete nur einmal.
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-target-${TARGETARCH},target=/src/target,sharing=locked \
+    find . -path ./target -prune -o -type f -exec touch {} + && cargo build --release --locked -p encoder-agent && install -D target/release/encoder-agent /out/encoder-agent
 
 FROM liquidsoap-runtime AS runtime
 USER root
-COPY --from=agent-build /src/target/release/encoder-agent /usr/local/bin/encoder-agent
+COPY --from=agent-build /out/encoder-agent /usr/local/bin/encoder-agent
 # /standby nimmt die Stille für die Überbrückung auf; ein neues Volume übernimmt Besitzer und Rechte von hier, und der
 # Icecast-Container liest es unter einem anderen Nutzer.
 RUN mkdir -p /run/encoder /data /fallback /standby && chown encoder:encoder /run/encoder /data /standby && chmod 0755 /standby

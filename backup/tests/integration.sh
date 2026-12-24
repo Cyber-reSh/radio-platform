@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKUP_IMAGE="${BACKUP_IMAGE:-radio-platform-backup:test}"
 S3_IMAGE="${S3_IMAGE:-versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:17-alpine}"
-RUN="rp-bt-$(date +%s)-$$"
+RUN="rp-bt-$(date +%s)-$$-$RANDOM"
 PASSWORD=integration-password-0123456789
 FAILURES=0
 

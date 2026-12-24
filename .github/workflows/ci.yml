@@ -1,11 +1,17 @@
-# Prüfungen für jeden Pull Request nach main. Das Repository ist öffentlich, die Jobs laufen auf GitHub-eigenen Rechnern.
-# Die Repo-Variable CI_RUNNER schaltet auf andere Runner um.
+# Prüfungen für jeden Pull Request nach main. Die Repo-Variable CI_RUNNER nennt das Label eigener Runner (ci/runner/);
+# ohne sie laufen alle Jobs auf Rechnern von GitHub. Pull Requests aus Forks und von Dependabot laufen immer dort, weil sie
+# fremden Code mitbringen. Schritte mit „runner.environment == 'github-hosted'“ richten nur dort Werkzeuge ein, die eigene
+# Runner schon im Abbild haben.
 name: CI
 
 on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Label des Runners für diesen Lauf, zum Beispiel ubuntu-latest (leer = wie bei Pull Requests)
+        required: false
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -16,44 +22,43 @@ permissions:
 
 jobs:
   version-script:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: &runner ${{ inputs.runner || (github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]') && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Versionsrechnung prüfen
-        run: bash tests/next-version.sh
-      - name: Eintragen der Version prüfen
-        run: bash tests/write-version.sh
-      - name: Vergabe der Version bei gleichzeitigen Merges prüfen
-        run: bash tests/assign-version.sh
-      - name: Kennung für den Inhalt eines Abbilds prüfen
-        run: bash tests/content-id.sh
-      - name: Auswertung von cargo audit prüfen
-        run: bash tests/cargo-audit.test.sh
-      - name: Wächter für feste Basisabbilder prüfen
-        run: bash tests/base-images-pinned.test.sh
-      - name: Wächter für fest eingetragene opam-Pfade prüfen
-        run: bash tests/opam-switch-path.test.sh
-      - name: Paketinstallation mit Zeitgrenze und Wiederholung prüfen
-        run: bash tests/apt-install.test.sh
-      - name: Wächter für Pipes in „grep -q“ prüfen
-        run: bash tests/no-early-exit-pipe.test.sh
-      - name: Startbefehl des Icecast-Abbilds prüfen (Speiser der Überbrückung)
-        run: bash icecast/tests/entrypoint.test.sh
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Gleichzeitigen Lauf der Prüfungen prüfen
+        run: bash tests/parallel.test.sh
+      - name: Skripte und Wächter prüfen
+        run: |
+          bash tests/ci/parallel.sh \
+            'Versionsrechnung' 'bash tests/next-version.sh' \
+            'Eintragen der Version' 'bash tests/write-version.sh' \
+            'Vergabe der Version bei gleichzeitigen Merges' 'bash tests/assign-version.sh' \
+            'Kennung für den Inhalt eines Abbilds' 'bash tests/content-id.sh' \
+            'Bauplan der öffentlichen Abbilder' 'bash tests/image-plan.test.sh' \
+            'Wächter gegen das Hochladen des Encoders' 'bash tests/encoder-not-published.test.sh' \
+            'Auswertung von cargo audit' 'bash tests/cargo-audit.test.sh' \
+            'Wächter für feste Basisabbilder' 'bash tests/base-images-pinned.test.sh' \
+            'Wächter für fest eingetragene opam-Pfade' 'bash tests/opam-switch-path.test.sh' \
+            'Paketinstallation mit Zeitgrenze und Wiederholung' 'bash tests/apt-install.test.sh' \
+            'Wächter für Pipes in „grep -q“' 'bash tests/no-early-exit-pipe.test.sh' \
+            'Startbefehl des Icecast-Abbilds (Speiser der Überbrückung)' 'bash icecast/tests/entrypoint.test.sh'
 
   deploy:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: deploy.sh mit Attrappe prüfen
-        run: bash deploy/origin/tests/deploy.test.sh
-      - name: Traefik mit Altports und Zugriffsprotokoll prüfen
-        run: bash deploy/origin/tests/traefik.test.sh
-      - name: Netztrennung und Härtung in compose.yaml prüfen
-        run: bash deploy/origin/tests/compose.test.sh
-      - name: Zugriffsprotokoll, Vector und Drehen prüfen
-        run: bash deploy/origin/vector/tests/vector.test.sh
+      - *checkout
+      - name: Regeln des Repositorys prüfen
+        run: |
+          bash tests/ci/parallel.sh \
+            'Kein Workflow lädt das Encoder-Abbild hoch' 'bash tests/guards/encoder-not-published.sh' \
+            'Skripte mit #! sind ausführbar' 'bash tests/guards/scripts-executable.sh' \
+            'Basisabbilder stehen mit Tag und Digest fest' 'bash tests/guards/base-images-pinned.sh' \
+            'Kein Dockerfile nennt einen opam-Switch als festen Pfad' 'bash tests/guards/opam-switch-path.sh' \
+            'Kein Skript prüft einen Text über eine Pipe in „grep -q“' 'bash tests/guards/no-early-exit-pipe.sh' \
+            'Vector bekommt überall alle Werte, die seine Konfiguration liest' 'bash tests/guards/vector-environment.sh'
       - name: Compose-Datei mit der Vorlage prüfen
         working-directory: deploy/origin
         run: |
@@ -72,46 +77,57 @@ jobs:
           printf '%s\n' BACKUP_REPOSITORY=s3:https://s3.example.org/radio/origin "BACKUP_PASSWORD=$(openssl rand -hex 32)" BACKUP_S3_ACCESS_KEY=x BACKUP_S3_SECRET_KEY=x >> "$RUNNER_TEMP/.env"
           DEPLOY_ENV_FILE="$RUNNER_TEMP/.env" DEPLOY_PORTS_FILE="$RUNNER_TEMP/ports.yaml" bash deploy.sh render
           compose -f compose.backup.yaml config --quiet
-      - name: Kein Workflow lädt das Encoder-Abbild hoch
-        run: bash tests/guards/encoder-not-published.sh
-      - name: Skripte mit #! sind ausführbar
-        run: bash tests/guards/scripts-executable.sh
-      - name: Basisabbilder stehen mit Tag und Digest fest
-        run: bash tests/guards/base-images-pinned.sh
-      - name: Kein Dockerfile nennt einen opam-Switch als festen Pfad
-        run: bash tests/guards/opam-switch-path.sh
-      - name: Kein Skript prüft einen Text über eine Pipe in „grep -q“
-        run: bash tests/guards/no-early-exit-pipe.sh
-      - name: Vector bekommt überall alle Werte, die seine Konfiguration liest
-        run: bash tests/guards/vector-environment.sh
+      - name: Ausrollen, Traefik, Netztrennung und Zugriffsprotokoll prüfen
+        run: |
+          bash tests/ci/parallel.sh \
+            'deploy.sh mit Attrappe' 'bash deploy/origin/tests/deploy.test.sh' \
+            'Traefik mit Altports und Zugriffsprotokoll' 'bash deploy/origin/tests/traefik.test.sh' \
+            'Netztrennung und Härtung in compose.yaml' 'bash deploy/origin/tests/compose.test.sh' \
+            'Zugriffsprotokoll, Vector und Drehen' 'bash deploy/origin/vector/tests/vector.test.sh'
 
   # Tägliche Sicherung auf einem anderen Server: das Abbild gegen echtes PostgreSQL, S3 und SFTP, dazu Einrichten,
   # Zurückholen und Rückweg über deploy.sh mit echtem Docker Compose.
   backup:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 20
     env:
-      BACKUP_IMAGE: radio-platform-backup:test
+      TAG: backup-${{ github.run_id }}
+      TARGETS: backup
+      BACKUP_IMAGE: radio-platform-backup:backup-${{ github.run_id }}
       BUILD: '0'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - name: Abbild der Sicherung bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - *checkout
+      # Die Abbilder aus tests/ci/images.hcl: auf GitHub mit dessen Zwischenspeicher, sonst mit dem des eigenen Docker.
+      - &buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: runner.environment == 'github-hosted'
+      - &bake-github
+        name: Abbilder bauen (GitHub)
+        if: runner.environment == 'github-hosted'
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          CACHE: gha
         with:
-          context: .
-          file: backup/Dockerfile
-          tags: radio-platform-backup:test
+          source: .
+          files: tests/ci/images.hcl
+          targets: ${{ env.TARGETS }}
           load: true
-          cache-from: type=gha,scope=backup
-          cache-to: type=gha,scope=backup,mode=max
-      - name: Sichern, Prüfen, Aufräumen und Zurücklesen über S3 und SFTP
-        run: bash backup/tests/integration.sh
-      - name: Einrichten, Zurückholen und Rückweg über deploy.sh
-        run: bash deploy/origin/tests/remote-backup.test.sh
+      - &bake-own
+        name: Abbilder bauen (eigener Runner)
+        if: runner.environment != 'github-hosted'
+        run: docker buildx bake --file tests/ci/images.hcl --load --progress plain "$TARGETS"
+      - name: Sicherung und Rückweg prüfen
+        run: |
+          bash tests/ci/parallel.sh \
+            'Sichern, Prüfen, Aufräumen und Zurücklesen über S3 und SFTP' 'bash backup/tests/integration.sh' \
+            'Einrichten, Zurückholen und Rückweg über deploy.sh' 'bash deploy/origin/tests/remote-backup.test.sh'
+      - &remove-images
+        name: Abbilder des Laufs entfernen
+        if: always() && runner.environment != 'github-hosted'
+        run: bash tests/ci/remove-images.sh
 
   control:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 20
     services:
       postgres:
@@ -120,23 +136,26 @@ jobs:
           POSTGRES_USER: radio
           POSTGRES_PASSWORD: radio-ci
           POSTGRES_DB: radio
-        ports: ['5432:5432']
+        # Den Anschluss auf dem Runner wählt Docker, damit mehrere Läufe nebeneinander Platz haben. Die Daten liegen im
+        # Arbeitsspeicher: Jeder Lauf beginnt leer.
+        ports: ['5432']
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U radio"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 20
-    env:
-      DATABASE_URL: postgresql://radio:radio-ci@127.0.0.1:5432/radio?serverVersion=17&charset=utf8
+          --health-retries 60
     defaults:
       run:
         working-directory: control
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - *checkout
       - name: ffmpeg für die Ersatzdateien installieren
+        if: runner.environment == 'github-hosted'
         # Mit Zeitgrenze je Versuch und Wiederholung: Ein langsamer Paketspiegel kostet sonst die Zeit des ganzen Jobs.
         run: bash "$GITHUB_WORKSPACE/tests/ci/apt-install.sh" ffmpeg
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        if: runner.environment == 'github-hosted'
         with:
           php-version: '8.4'
           extensions: gd, pdo_pgsql, intl, mbstring, ctype, iconv
@@ -144,124 +163,84 @@ jobs:
           tools: composer:v2
       - name: Abhängigkeiten installieren
         run: composer install --no-interaction --no-progress --prefer-dist
-      # Bekannte Sicherheitslücken in den Paketen aus composer.lock lassen den Lauf scheitern (Issue 19).
-      - name: Pakete auf Sicherheitshinweise prüfen
-        run: composer audit --locked --no-interaction
-      - name: Container prüfen
-        run: php bin/console lint:container --env=prod
+      # Sicherheitshinweise, Container, Schema, statische Analyse und alle Tests gegen PostgreSQL 17, gleichzeitig.
+      - name: Prüfen und testen
+        run: bash ../tests/ci/control-tests.sh
         env:
-          APP_SECRET: ci-only-secret
-      - name: Startbefehl des Abbilds prüfen (Worker-Betrieb)
-        run: bash docker/tests/entrypoint.test.sh
-      - name: Schema gegen Migrationen prüfen
-        run: |
-          php bin/console doctrine:database:create --if-not-exists
-          php bin/console doctrine:migrations:migrate --no-interaction
-          php bin/console doctrine:schema:validate
-      - name: Statische Analyse
-        run: |
-          php bin/console cache:warmup --env=dev
-          vendor/bin/phpstan analyse --no-progress --memory-limit=1G
-      - name: Tests gegen PostgreSQL 17
-        run: php bin/phpunit
-      # Mit Debug werden zwischen zwei Anfragen mehr Dienste aufgeräumt als im Betrieb. Fehler durch Reste der vorigen
-      # Anfrage zeigen sich deshalb erst ohne Debug (Issue 215).
-      - name: Tests wie im Betrieb (ohne Debug)
-        run: php bin/phpunit
-        env:
-          APP_DEBUG: '0'
+          DATABASE_URL: postgresql://radio:radio-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/radio?serverVersion=17&charset=utf8
 
   frontend:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 15
     defaults:
       run:
         working-directory: control/frontend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - *checkout
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: runner.environment == 'github-hosted'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: control/frontend/package-lock.json
       - name: Abhängigkeiten installieren
-        run: npm ci
-      - name: Sicherheitshinweise der ausgelieferten Pakete
-        run: node scripts/check-audit.mjs
-      - name: Typen prüfen
-        run: npm run typecheck
-      - name: Tests
-        run: npm test
-      - name: Bauen
-        run: npx vite build
-      - name: Player bauen und Größe prüfen
-        run: npx vite build --config vite.player.config.ts && node scripts/size-player.mjs
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Prüfen, testen und bauen
+        run: |
+          bash "$GITHUB_WORKSPACE/tests/ci/parallel.sh" \
+            'Sicherheitshinweise der ausgelieferten Pakete' 'node scripts/check-audit.mjs' \
+            'Typen' 'npm run typecheck' \
+            'Tests' 'npm test' \
+            'Oberfläche bauen' 'npx vite build' \
+            'Player bauen und Größe prüfen' 'npx vite build --config vite.player.config.ts && node scripts/size-player.mjs'
 
   rust:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 20
     defaults:
       run:
         working-directory: services
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - *checkout
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: runner.environment == 'github-hosted'
         with:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: services
-      - name: Formatierung
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests
-        run: cargo test --locked
-      - name: Sicherheitshinweise der Rust-Pakete
+      - name: cargo audit installieren
+        if: runner.environment == 'github-hosted'
+        run: cargo install cargo-audit --locked
+      # Clippy und die Tests teilen sich die übersetzten Pakete und laufen deshalb nacheinander.
+      - name: Prüfen und testen
         run: |
-          cargo install cargo-audit --locked
-          bash "$GITHUB_WORKSPACE/tests/guards/cargo-audit.sh"
+          bash "$GITHUB_WORKSPACE/tests/ci/parallel.sh" \
+            'Formatierung' 'cargo fmt --all --check' \
+            'Clippy und Tests' 'cargo clippy --all-targets --locked -- -D warnings && cargo test --locked' \
+            'Sicherheitshinweise der Rust-Pakete' 'bash "$GITHUB_WORKSPACE/tests/guards/cargo-audit.sh"'
 
+  # Das Abbild mit FDK-AAC bleibt in dieser CI; es wird hier weder veröffentlicht noch hochgeladen.
   encoder:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 90
+    env:
+      TAG: encoder-${{ github.run_id }}
+      TARGETS: encoder-check
+      ENCODER_IMAGE: radio-platform-liquidsoap:encoder-${{ github.run_id }}
+      ICECAST_IMAGE: radio-platform-icecast:encoder-${{ github.run_id }}
+      TOOLS_IMAGE: radio-platform-encoder-tools:encoder-${{ github.run_id }}
+      BUILD: '0'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      # Das Abbild mit FDK-AAC bleibt in dieser CI; es wird hier weder veröffentlicht noch hochgeladen.
-      - name: Encoder-Abbild bauen (Liquidsoap mit FDK-AAC)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: encoder/Dockerfile
-          target: liquidsoap-runtime
-          tags: radio-platform-encoder:liquidsoap
-          load: true
-          cache-from: type=gha,scope=encoder-liquidsoap
-          cache-to: type=gha,scope=encoder-liquidsoap,mode=max
-      - name: Icecast-Abbild bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: icecast/Dockerfile
-          tags: radio-platform-icecast:test
-          load: true
-          cache-from: type=gha,scope=icecast
-          cache-to: type=gha,scope=icecast,mode=max
-      - name: Hilfsabbild für die Prüfung bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: encoder/tests/tools.Dockerfile
-          tags: radio-platform-encoder-tools:test
-          load: true
-          cache-from: type=gha,scope=encoder-tools
-          cache-to: type=gha,scope=encoder-tools,mode=max
+      - *checkout
+      - *buildx
+      - *bake-github
+      - *bake-own
       - name: Prüfung im Lauf
         run: bash encoder/tests/integration.sh
         env:
-          BUILD: '0'
           IT_LOG_DIR: ${{ runner.temp }}/encoder-logs
       # Scheitert eine Prüfung, liegen die vollständigen Protokolle der Encoder als Anhang am Lauf.
       - name: Protokolle der Encoder sichern
@@ -272,62 +251,29 @@ jobs:
           path: ${{ runner.temp }}/encoder-logs
           if-no-files-found: ignore
           retention-days: 14
+      - *remove-images
 
   # Gesamtlauf aller Dienste: control, Worker, encoder-agent mit Liquidsoap, Icecast und balancer.
   e2e:
-    needs: [encoder]
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *runner
     timeout-minutes: 90
+    env:
+      TAG: e2e-${{ github.run_id }}
+      TARGETS: e2e
+      CONTROL_IMAGE: radio-platform-control:e2e-${{ github.run_id }}
+      ENCODER_IMAGE: radio-platform-encoder:e2e-${{ github.run_id }}
+      ICECAST_IMAGE: radio-platform-icecast:e2e-${{ github.run_id }}
+      BALANCER_IMAGE: radio-platform-balancer:e2e-${{ github.run_id }}
+      TOOLS_IMAGE: radio-platform-encoder-tools:e2e-${{ github.run_id }}
+      BUILD: '0'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - name: control-Abbild bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: control/docker/Dockerfile
-          tags: radio-platform-control:test
-          load: true
-          cache-from: type=gha,scope=control
-          cache-to: type=gha,scope=control,mode=max
-      - name: Encoder-Abbild mit Agent bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: encoder/Dockerfile
-          tags: radio-platform-encoder:test
-          load: true
-          cache-from: |
-            type=gha,scope=encoder-liquidsoap
-            type=gha,scope=encoder-runtime
-          cache-to: type=gha,scope=encoder-runtime,mode=max
-      - name: Icecast-Abbild bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: icecast/Dockerfile
-          tags: radio-platform-icecast:test
-          load: true
-          cache-from: type=gha,scope=icecast
-      - name: balancer-Abbild bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: balancer/Dockerfile
-          tags: radio-platform-balancer:test
-          load: true
-          cache-from: type=gha,scope=balancer
-          cache-to: type=gha,scope=balancer,mode=max
-      - name: Hilfsabbild bauen
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: encoder/tests/tools.Dockerfile
-          tags: radio-platform-encoder-tools:test
-          load: true
-          cache-from: type=gha,scope=encoder-tools
+      - *checkout
+      - *buildx
+      - *bake-github
+      - *bake-own
       # Der Gesamtlauf prüft die Oberfläche in einem Browser (tests/e2e/csp-check.mjs, braucht Node 22 oder neuer und Chrome).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: runner.environment == 'github-hosted'
         with:
           node-version: '24'
       - name: Hilfen des Browser-Prüfers testen
@@ -336,4 +282,4 @@ jobs:
         run: bash tests/e2e/streams.sh
         env:
           CSP_CHECK: required
-          BUILD: '0'
+      - *remove-images

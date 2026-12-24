@@ -8,8 +8,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_IMAGE="${BACKUP_IMAGE:-radio-platform-backup:test}"
 S3_IMAGE="${S3_IMAGE:-versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:17-alpine}"
-export COMPOSE_PROJECT_NAME="rp-rb-$$"
-REGISTRY="rp-rb-$$.invalid"
+export COMPOSE_PROJECT_NAME="rp-rb-$$-$RANDOM"
+REGISTRY="$COMPOSE_PROJECT_NAME.invalid"
 FAILURES=0
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
 
