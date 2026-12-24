@@ -147,7 +147,7 @@ export type State = 'ok' | 'warn' | 'error' | 'off'
 
 export type EncoderState = 'running' | 'restarting' | 'stopped' | 'unknown'
 
-export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back'
+export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back' | 'host_missing'
 
 export interface LiveSnapshot {
   listeners: Record<string, number>
@@ -231,6 +231,8 @@ export interface CustomHost {
   host: string
   dns_ok: boolean | null
   dns_message: string | null
+  /** So viele Prüfungen in Folge fehlte ein Eintrag; die Domain ist noch erreichbar, solange sie „ready“ ist. */
+  dns_misses?: number
   dns_checked_at: string | null
   tls_method: TlsMethod
   tls_ok: boolean | null

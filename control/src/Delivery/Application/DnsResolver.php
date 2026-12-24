@@ -6,6 +6,8 @@ namespace App\Delivery\Application;
 
 /**
  * Fragt DNS-Einträge ab. Eigene Schnittstelle, damit Tests ohne echtes DNS auskommen.
+ *
+ * Eine leere Liste heißt: Den Eintrag gibt es nicht. Kommt die Abfrage nicht durch, wirft jede Methode DnsQueryFailed.
  */
 interface DnsResolver
 {

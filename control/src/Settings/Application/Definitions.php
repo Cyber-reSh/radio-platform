@@ -118,6 +118,8 @@ final class Definitions
                 'In diesem Abstand prüft die Plattform, ob die Sicherung überfällig ist. Ein neuer Wert gilt, sobald der Worker neu startet, spätestens nach WORKER_TIME_LIMIT.', 5, 1440, 'Minuten'),
             new SettingDefinition('delivery.dns_recheck_interval_seconds', 'Neue DNS-Prüfung eigener Domains', SettingDefinition::TYPE_INT, 900,
                 'In diesem Abstand prüft die Plattform die DNS-Einträge eigener Domains erneut. Erst nach bestandener Prüfung bekommt eine Domain ihr Zertifikat.', 60, 86400, 'Sekunden'),
+            new SettingDefinition('delivery.dns_misses_before_offline', 'Fehlende DNS-Einträge bis zum Abschalten', SettingDefinition::TYPE_INT, \App\Delivery\Application\DnsCheck::DEFAULT_MISSES_BEFORE_OFFLINE,
+                'Erst wenn der Eintrag einer eigenen Domain bei so vielen regelmäßigen Prüfungen in Folge fehlt, geht sie vom Netz. Eine Prüfung vorher bekommt der Sender eine Mail. Antwortet DNS gar nicht, bleibt alles, wie es ist.', 1, 100, 'Prüfungen'),
             new SettingDefinition('sound.meter_interval_ms', 'Abstand der Pegelanzeigen', SettingDefinition::TYPE_INT, 1000,
                 'In diesem Abstand holt der Reiter Klang neue Messwerte, solange er offen ist. Die Spitzenanzeige misst über denselben Zeitraum.', 250, 5000, 'ms'),
             new SettingDefinition('sound.draft_debounce_ms', 'Wartezeit nach einer Reglerbewegung', SettingDefinition::TYPE_INT, 150,

@@ -15,7 +15,20 @@ final readonly class DnsCheckResult
         public string $message,
         public array $cnames,
         public array $addresses,
+        /** Die Prüfung kam zu keinem Ergebnis, etwa weil DNS nicht antwortet. Der bisherige Stand gilt dann weiter. */
+        public bool $undetermined = false,
     ) {
+    }
+
+    public static function undetermined(string $message): self
+    {
+        return new self(false, $message, [], [], true);
+    }
+
+    /** Der Eintrag fehlt oder zeigt woandershin. */
+    public function missing(): bool
+    {
+        return !$this->ok && !$this->undetermined;
     }
 
     /** @return array<string, mixed> */

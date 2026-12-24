@@ -8,16 +8,22 @@ export const statusFormatLabels: Record<StatusFormat, string> = {
   'played-html': 'Zuletzt gespielt (played.html)',
 }
 
+/** Die Domain ist erreichbar, ihr Eintrag fehlte aber bei den letzten Prüfungen; bald geht sie vom Netz. */
+export function leaving(host: CustomHost): boolean {
+  return host.ready && (host.dns_misses ?? 0) > 0
+}
+
 /** Ein fehlender DNS-Eintrag ist der Normalfall nach dem Eintragen: Die Domain wartet, bis der Anbieter den CNAME setzt. */
 export function dnsState(host: CustomHost): State {
   if (host.dns_ok === null) return 'off'
-  return host.ready ? 'ok' : 'warn'
+  return host.ready && !leaving(host) ? 'ok' : 'warn'
 }
 
 export function dnsLabel(host: CustomHost): string {
   if (host.dns_ok === null) return 'DNS noch nicht geprüft'
   if (host.ownership_ok === false) return 'Wartet auf den Besitznachweis (TXT-Eintrag)'
   if (!host.dns_ok) return 'Wartet auf DNS'
+  if (leaving(host)) return 'Eintrag fehlt, Domain noch erreichbar'
   return host.ready ? 'DNS zeigt auf die Plattform' : 'Wartet auf den Eintrag für das Zertifikat'
 }
 

@@ -17,6 +17,9 @@ final readonly class DnsCheck
     /** Vorgabe der Einstellung „delivery.ownership_record_prefix“. */
     public const DEFAULT_OWNERSHIP_PREFIX = '_radio-verify';
 
+    /** Vorgabe der Einstellung „delivery.dns_misses_before_offline“. */
+    public const DEFAULT_MISSES_BEFORE_OFFLINE = 3;
+
     public function __construct(private DnsResolver $resolver, private PlatformConfig $platform, private ?SettingsRegistry $settings = null)
     {
     }
@@ -34,7 +37,11 @@ final readonly class DnsCheck
     public function checkOwnership(CustomHost $host): DnsCheckResult
     {
         $name = $this->ownershipRecordName($host->host());
-        $values = $this->resolver->txt($name);
+        try {
+            $values = $this->resolver->txt($name);
+        } catch (DnsQueryFailed $e) {
+            return self::queryFailed($e);
+        }
         if (\in_array($host->verificationToken(), $values, true)) {
             return new DnsCheckResult(true, \sprintf('Der TXT-Eintrag %s belegt, dass die Domain zum Sender gehört.', $name), [], []);
         }
@@ -54,19 +61,25 @@ final readonly class DnsCheck
     {
         $host = mb_strtolower(rtrim($host, '.'));
         $target = $this->platform->platformHost;
-        $cnames = $this->resolver->cnames($host);
-        $addresses = $this->resolver->addresses($host);
-
-        if (\in_array($target, $cnames, true)) {
-            return new DnsCheckResult(true, \sprintf('%s zeigt per CNAME auf %s.', $host, $target), $cnames, $addresses);
+        $expected = $this->platform->platformPublicIps;
+        try {
+            $cnames = $this->resolver->cnames($host);
+            if (\in_array($target, $cnames, true)) {
+                return new DnsCheckResult(true, \sprintf('%s zeigt per CNAME auf %s.', $host, $target), $cnames, []);
+            }
+            $addresses = $this->resolver->addresses($host);
+            if ($addresses !== [] && $expected === []) {
+                $expected = $this->resolver->addresses($target);
+            }
+        } catch (DnsQueryFailed $e) {
+            return self::queryFailed($e);
         }
         if ($addresses === []) {
             return new DnsCheckResult(false, \sprintf('Für %s gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf %s an.', $host, $target), $cnames, $addresses);
         }
 
-        $expected = $this->platform->platformPublicIps !== [] ? $this->platform->platformPublicIps : $this->resolver->addresses($target);
         if ($expected === []) {
-            return new DnsCheckResult(false, \sprintf('Die Adressen der Plattform sind unbekannt, weil %s nicht aufgelöst wird und PLATFORM_PUBLIC_IPS leer ist. Frag den Betrieb der Plattform.', $target), $cnames, $addresses);
+            return DnsCheckResult::undetermined(\sprintf('Die Adressen der Plattform sind unbekannt, weil %s nicht aufgelöst wird und PLATFORM_PUBLIC_IPS leer ist. Frag den Betrieb der Plattform.', $target));
         }
 
         $expected = array_map(self::canonical(...), $expected);
@@ -84,18 +97,64 @@ final readonly class DnsCheck
         ), $cnames, $addresses);
     }
 
-    /** Beide Prüfungen einer eigenen Domain ausführen und festhalten: zeigt sie auf die Plattform, und ist der Weg zum Zertifikat bereit? */
-    public function refresh(CustomHost $host, \DateTimeImmutable $now): void
+    /**
+     * Beide Prüfungen einer eigenen Domain ausführen und festhalten: zeigt sie auf die Plattform, und ist der Weg zum
+     * Zertifikat bereit?
+     *
+     * Eine Domain, über die Hörer den Sender erreichen, bleibt am Netz, solange DNS nicht antwortet oder ein Eintrag erst
+     * kurz fehlt (Issue 191). Nur regelmäßige Prüfungen ($scheduled) zählen als Fehlversuch; wer selbst nachsieht, nimmt
+     * damit keine Domain vom Netz.
+     *
+     * @return DnsCheckResult|null das Ergebnis, das den fehlenden oder falschen Eintrag beschreibt
+     */
+    public function refresh(CustomHost $host, \DateTimeImmutable $now, bool $scheduled = false): ?DnsCheckResult
     {
-        $result = $this->check($host->host());
-        $host->recordDnsCheck($result->ok, $result->message, $now);
-        $tls = $this->checkTls($host->host(), $host->tlsMethod(), $result->ok);
-        $host->recordTlsCheck($tls->ok, $tls->message);
+        $dns = $this->check($host->host());
+        $tls = $this->checkTls($host->host(), $host->tlsMethod(), $dns->undetermined ? $host->dnsOk() === true : $dns->ok);
+        $missing = $dns->missing() ? $dns : ($tls->missing() ? $tls : null);
+        if ($dns->ok && $tls->ok) {
+            $host->clearDnsMisses();
+        } elseif ($host->isReady() && $missing !== null) {
+            if ($scheduled) {
+                $host->countDnsMiss();
+            }
+            $left = $this->missesBeforeOffline() - $host->dnsMisses();
+            if ($left > 0) {
+                $patience = ' '.$this->patience($left);
+                $host->keepDnsState($missing === $dns ? $dns->message.$patience : $dns->message, $now);
+                $host->keepTlsState($missing === $tls ? $tls->message.$patience : null);
+
+                return $missing;
+            }
+        }
+
+        $dns->undetermined ? $host->keepDnsState($dns->message, $now) : $host->recordDnsCheck($dns->ok, $dns->message, $now);
+        $tls->undetermined ? $host->keepTlsState($tls->message) : $host->recordTlsCheck($tls->ok, $tls->message);
         // Ein einmal erbrachter Nachweis bleibt gültig: Der TXT-Eintrag darf danach wieder weg.
         if ($host->ownershipOk() !== true) {
             $ownership = $this->checkOwnership($host);
-            $host->recordOwnershipCheck($ownership->ok, $ownership->message);
+            $ownership->undetermined ? $host->keepOwnershipState($ownership->message) : $host->recordOwnershipCheck($ownership->ok, $ownership->message);
         }
+
+        return $missing;
+    }
+
+    /** So viele Prüfungen in Folge muss ein Eintrag fehlen, bis die Domain vom Netz geht. */
+    public function missesBeforeOffline(): int
+    {
+        return $this->settings?->int('delivery.dns_misses_before_offline') ?? self::DEFAULT_MISSES_BEFORE_OFFLINE;
+    }
+
+    private function patience(int $left): string
+    {
+        return $left === 1
+            ? 'Die Domain bleibt vorerst erreichbar. Fehlt der Eintrag auch bei der nächsten regelmäßigen Prüfung, geht sie vom Netz.'
+            : \sprintf('Die Domain bleibt vorerst erreichbar. Fehlt der Eintrag noch %d Prüfungen lang, geht sie vom Netz.', $left);
+    }
+
+    private static function queryFailed(DnsQueryFailed $e): DnsCheckResult
+    {
+        return DnsCheckResult::undetermined(\sprintf('Die DNS-Abfrage für %s kam nicht durch. Der bisherige Stand gilt weiter, die Plattform prüft von selbst neu. Bleibt die Meldung stehen, frag den Betrieb der Plattform.', $e->host));
     }
 
     /** Prüft den gewählten Weg zum Zertifikat. */
@@ -112,7 +171,11 @@ final readonly class DnsCheck
             return new DnsCheckResult(false, 'Zertifikate über DNS-Alias sind auf dieser Plattform aus. Wähle HTTP oder frag den Betrieb der Plattform.', [], []);
         }
         $name = '_acme-challenge.'.$host;
-        $cnames = $this->resolver->cnames($name);
+        try {
+            $cnames = $this->resolver->cnames($name);
+        } catch (DnsQueryFailed $e) {
+            return self::queryFailed($e);
+        }
         if (\in_array($target, $cnames, true)) {
             return new DnsCheckResult(true, \sprintf('%s zeigt per CNAME auf %s. Das Zertifikat kommt über DNS.', $name, $target), $cnames, []);
         }

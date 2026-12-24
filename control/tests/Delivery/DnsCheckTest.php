@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Tests\Delivery;
 
 use App\Delivery\Application\DnsCheck;
+use App\Delivery\Application\DnsQueryFailed;
+use App\Delivery\Infrastructure\SystemDnsResolver;
 use App\Shared\Application\PlatformConfig;
 use App\Tests\Support\FakeDnsResolver;
 use PHPUnit\Framework\TestCase;
@@ -85,6 +87,34 @@ final class DnsCheckTest extends TestCase
         $result = $this->check()->check('listen.visador.example');
         self::assertFalse($result->ok);
         self::assertSame('Für listen.visador.example gibt es noch keinen DNS-Eintrag. Lege beim Anbieter der Domain einen CNAME auf stream.radio.example an.', $result->message);
+    }
+
+    public function testAnOutageOfTheResolverIsNoMissingRecord(): void
+    {
+        FakeDnsResolver::outage();
+        $result = $this->check()->check('listen.visador.example');
+        self::assertFalse($result->ok);
+        self::assertTrue($result->undetermined);
+        self::assertStringContainsString('Die DNS-Abfrage für listen.visador.example kam nicht durch.', $result->message);
+        self::assertStringNotContainsString('Lege', $result->message);
+        self::assertTrue($this->checkWithAlias('acme.radio.example')->checkTls('radio.kunde.de', 'dns-alias', true)->undetermined);
+    }
+
+    public function testUnknownPlatformAddressesAreNoFaultOfTheDomain(): void
+    {
+        FakeDnsResolver::address('listen.visador.example', ['192.0.2.44']);
+        $result = $this->check('')->check('listen.visador.example');
+        self::assertFalse($result->ok);
+        self::assertTrue($result->undetermined);
+        self::assertStringContainsString('Frag den Betrieb', $result->message);
+    }
+
+    /** PHP meldet eine Störung mit false und einen fehlenden Eintrag mit einer leeren Liste. */
+    public function testSystemResolverTellsOutageFromMissingRecord(): void
+    {
+        self::assertSame([], (new SystemDnsResolver(static fn (): array => []))->cnames('listen.visador.example'));
+        $this->expectException(DnsQueryFailed::class);
+        (new SystemDnsResolver(static fn (): false => false))->cnames('listen.visador.example');
     }
 
     public function testWithoutPublicIpsTheAddressesOfThePlatformHostCount(): void

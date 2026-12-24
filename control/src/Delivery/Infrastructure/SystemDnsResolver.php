@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace App\Delivery\Infrastructure;
 
+use App\Delivery\Application\DnsQueryFailed;
 use App\Delivery\Application\DnsResolver;
 
 /**
- * DNS über den Resolver des Systems. Ein Fehler bei der Abfrage zählt wie ein fehlender Eintrag.
+ * DNS über den Resolver des Systems.
  */
-final class SystemDnsResolver implements DnsResolver
+final readonly class SystemDnsResolver implements DnsResolver
 {
+    /** @param (\Closure(string, int): (list<array<string, mixed>>|false))|null $query Ersatz für dns_get_record in Tests */
+    public function __construct(private ?\Closure $query = null)
+    {
+    }
+
     public function cnames(string $host): array
     {
         $targets = [];
@@ -55,8 +61,12 @@ final class SystemDnsResolver implements DnsResolver
     /** @return list<array<string, mixed>> */
     private function records(string $host, int $type): array
     {
-        $records = @dns_get_record($host, $type);
+        // false meldet PHP bei einer Störung; ein fehlender Eintrag ergibt eine leere Liste.
+        $records = $this->query !== null ? ($this->query)($host, $type) : @dns_get_record($host, $type);
+        if (!\is_array($records)) {
+            throw new DnsQueryFailed($host);
+        }
 
-        return \is_array($records) ? $records : [];
+        return $records;
     }
 }

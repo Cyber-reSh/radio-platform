@@ -9,7 +9,7 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
-import { aliasAddress, dnsLabel, dnsState, nextHostMessage, statusFormatLabels, tlsMethodLabels } from '@/lib/hosts'
+import { aliasAddress, dnsLabel, dnsState, leaving, nextHostMessage, statusFormatLabels, tlsMethodLabels } from '@/lib/hosts'
 import type { CustomHost, HostAlias, HostsResponse, StationDetail, StationStream, TlsMethod } from '@/types'
 
 const props = defineProps<{ station: StationDetail; manage: boolean }>()
@@ -147,7 +147,7 @@ onMounted(load)
               <td>
                 <span class="bc-row-title"><StatusIcon :state="dnsState(host)" :label="dnsLabel(host)" /> <HostText :text="host.host" /></span>
                 <span class="bc-row-sub bc-only-narrow">{{ host.dns_message ?? dnsLabel(host) }}<template v-if="host.tls_message"> · {{ host.tls_message }}</template></span>
-                <div v-if="!host.ready && host.records.length" class="rp-records" :data-testid="`records-${host.id}`">
+                <div v-if="(!host.ready || leaving(host)) && host.records.length" class="rp-records" :data-testid="`records-${host.id}`">
                   <p class="rp-hint">Diese Einträge beim Anbieter der Domain anlegen:</p>
                   <dl class="rp-records__list">
                     <template v-for="record in host.records" :key="record.name">
