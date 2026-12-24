@@ -173,6 +173,8 @@ export interface LiveSnapshot {
   /** Woran die aktuellen Einstellungen scheitern, solange der Encoder mit der vorherigen Fassung läuft. */
   encoder_fallback?: string | null
   current_title: string | null
+  /** Cover des laufenden Titels; fehlt, solange keins gefunden ist. */
+  current_cover_url?: string | null
   detected_format: string | null
   source_format_mismatch: boolean
   encoder_state: EncoderState
@@ -209,6 +211,8 @@ export interface OverviewStation {
   source_connected: boolean | null
   encoder_state: EncoderState | null
   current_title: string | null
+  /** Cover des laufenden Titels; fehlt, solange keins gefunden ist. */
+  current_cover_url?: string | null
   updated_at: string | null
   last_alert: { kind: AlertKind; sent_at: string } | null
 }

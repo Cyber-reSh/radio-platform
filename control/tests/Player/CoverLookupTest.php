@@ -128,6 +128,37 @@ final class CoverLookupTest extends ApiTestCase
         self::assertSame('https://is1.example/x/300x300bb.jpg', $lookup->find('A', 'B'));
     }
 
+    /** Issue 237: Ohne Land sucht Apple im Katalog der USA, dort fehlen viele deutsche Titel. */
+    public function testItunesSearchNamesTheCatalogueCountry(): void
+    {
+        $lookup = $this->lookup([self::itunes('https://is1.example/de/100x100bb.jpg'), self::itunes('https://is1.example/at/100x100bb.jpg')], new MockClock());
+        $lookup->find('Unheilig', 'Wunderschön');
+        self::assertSame('DE', $this->requests[0][2]['query']['country']);
+
+        $this->service(SettingsRegistry::class)->set('player.cover_country', 'AT', null);
+        self::assertSame('https://is1.example/at/600x600bb.jpg', $lookup->find('Unheilig', 'Wunderschön'), 'Ein anderes Land gilt sofort, auch für schon gesuchte Titel.');
+        self::assertSame('AT', $this->requests[1][2]['query']['country']);
+    }
+
+    public function testCountryIsCheckedWithAReadableMessage(): void
+    {
+        $this->expectExceptionMessage('zum Beispiel DE');
+        $this->service(SettingsRegistry::class)->set('player.cover_country', 'Deutschland', null);
+    }
+
+    public function testOutageIsVisibleToTheCaller(): void
+    {
+        $this->service(SettingsRegistry::class)->set('player.cover_retry_seconds', 60, null);
+        $clock = new MockClock('2026-12-19 12:00:00');
+        $lookup = $this->lookup([new MockResponse('', ['error' => 'Idle timeout reached']), new MockResponse('{"results":[]}')], $clock);
+        $lookup->find('Fleetwood Mac', 'Dreams');
+        self::assertTrue($lookup->isPaused('Fleetwood Mac', 'Dreams'));
+        self::assertFalse($lookup->isPaused('Fleetwood Mac', 'Everywhere'));
+        $clock->modify('+61 seconds');
+        $lookup->find('Fleetwood Mac', 'Dreams');
+        self::assertFalse($lookup->isPaused('Fleetwood Mac', 'Dreams'), '„Kein Cover vorhanden“ ist eine Antwort und keine Störung.');
+    }
+
     public function testMusicbrainzUsesArchive(): void
     {
         $user = $this->createUser();

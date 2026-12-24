@@ -52,6 +52,29 @@ describe('LiveTab', () => {
     quiet.unmount()
   })
 
+  it('zeigt das Cover zum laufenden Titel, sonst ein Notensymbol an derselben Stelle', async () => {
+    respond(live({ current_cover_url: 'https://is1.example/b/600x600bb.jpg' }))
+    const wrapper = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    const line = wrapper.get('[data-testid="live-title"]')
+    expect(line.text()).toBe('Mötley Crüe - Dr. Feelgood')
+    const cover = line.get('[data-testid="cover"]')
+    expect(cover.attributes('src')).toBe('https://is1.example/b/600x600bb.jpg')
+    expect(cover.attributes('referrerpolicy')).toBe('no-referrer')
+
+    await cover.trigger('error')
+    expect(line.find('[data-testid="cover"]').exists()).toBe(false)
+    expect(line.find('[data-testid="cover-placeholder"]').exists()).toBe(true)
+    wrapper.unmount()
+
+    respond(live({ current_title: null }))
+    const quiet = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(quiet.text()).toContain('kein Titel gemeldet')
+    expect(quiet.find('[data-testid="cover-placeholder"]').exists()).toBe(false)
+    quiet.unmount()
+  })
+
   it('zeigt eine verbundene Quelle, die nur Stille sendet, als Störung mit nächstem Schritt', async () => {
     respond(live({ source_silent: true }))
     const push = mount(LiveTab, { props: { station, manage: true } })

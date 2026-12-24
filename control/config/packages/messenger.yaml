@@ -13,6 +13,7 @@ framework:
             App\Accounts\Infrastructure\SendPasswordResetMessage: async
             App\Alerts\Infrastructure\CheckSourceDownMessage: async
             App\Alerts\Infrastructure\CheckSilenceMessage: async
+            App\Player\Infrastructure\FindCoverMessage: async
             App\Stats\Infrastructure\ProcessIngestBatchMessage: async
             App\Stats\Infrastructure\AggregateStatsMessage: async
 

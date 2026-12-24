@@ -159,6 +159,19 @@ describe('Leitstand', () => {
     expect(wrapper.get('[data-testid="overview-stand"]').text()).toContain('neu alle 10 Sekunden')
   })
 
+  it('zeigt neben dem laufenden Titel das Cover und ohne Titel nur einen Strich', async () => {
+    respond(response([
+      station({ current_cover_url: 'https://is1.example/b/600x600bb.jpg' }),
+      station({ slug: 'wismar', name: 'wismar.fm' }),
+      station({ slug: 'radi8', name: 'radi8', current_title: null }),
+    ]))
+    const rows = (await mountHome()).findAll('[data-testid="overview-table"] tbody tr')
+    const row = (name: string) => rows.find((r) => r.text().includes(name))!
+    expect(row('Visador Radio').get('[data-testid="cover"]').attributes('src')).toBe('https://is1.example/b/600x600bb.jpg')
+    expect(row('wismar.fm').find('[data-testid="cover-placeholder"]').exists()).toBe(true)
+    expect(row('radi8').find('.rp-cover').exists()).toBe(false)
+  })
+
   it('zeigt einen Fehler mit Ursache, wenn der Leitstand nicht lädt', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
     const wrapper = await mountHome()

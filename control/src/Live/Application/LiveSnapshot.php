@@ -37,6 +37,8 @@ final readonly class LiveSnapshot
         public bool $sourceSilent = false,
         /** Woran die aktuellen Einstellungen scheitern, solange der Encoder mit der vorherigen Fassung läuft. */
         public ?string $encoderFallback = null,
+        /** Cover des laufenden Titels, sobald die Plattform eins gefunden hat. */
+        public ?string $currentCoverUrl = null,
     ) {
     }
 
@@ -50,6 +52,7 @@ final readonly class LiveSnapshot
             'peak_day' => $this->peakDay,
             'source_connected' => $this->sourceConnected,
             'current_title' => $this->currentTitle,
+            'current_cover_url' => $this->currentCoverUrl,
             'detected_format' => $this->detectedFormat,
             'source_format_mismatch' => $this->sourceFormatMismatch,
             'encoder_state' => $this->encoderState,
@@ -97,6 +100,7 @@ final readonly class LiveSnapshot
             isset($data['last_rejected_address']) && \is_string($data['last_rejected_address']) ? $data['last_rejected_address'] : null,
             (bool) ($data['source_silent'] ?? false),
             isset($data['encoder_fallback']) && \is_string($data['encoder_fallback']) ? $data['encoder_fallback'] : null,
+            isset($data['current_cover_url']) && \is_string($data['current_cover_url']) ? $data['current_cover_url'] : null,
         );
     }
 }

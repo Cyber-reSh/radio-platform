@@ -9,6 +9,7 @@ use App\Alerts\Domain\AlertSent;
 use App\Encoder\Domain\SourceEvent;
 use App\Live\Application\LiveSnapshot;
 use App\Live\Application\StationHealth;
+use App\Player\Domain\CoverArt;
 use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
@@ -50,6 +51,26 @@ final class OverviewTest extends LiveTestCase
         self::assertSame(['stations' => 1, 'enabled' => 1, 'disturbed' => 0, 'listeners' => 10], $body['totals']);
         self::assertSame(10, $body['refresh_seconds']);
         self::assertSame(30, $body['stale_after_seconds']);
+    }
+
+    /** Leitstand und Reiter „Live“ zeigen das Cover auch dann, wenn kein Player offen ist. */
+    public function testRunningTitleComesWithItsCover(): void
+    {
+        $station = $this->createStation('visador');
+        $this->connectSource($station);
+        $this->playTitles($station, [['09:00', 'Unheilig - Wunderschön'], ['09:04', 'Santiano - Frei wie der Wind']]);
+        $this->login($this->createUser());
+
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        $entry = $this->json('GET', '/api/overview')['stations'][0];
+        self::assertSame('Santiano - Frei wie der Wind', $entry['current_title']);
+        self::assertNull($entry['current_cover_url']);
+
+        $this->em()->persist(new CoverArt(sha1('santiano|frei wie der wind'), 'https://is1.example/b/600x600bb.jpg', 'itunes-DE', new \DateTimeImmutable()));
+        $this->em()->flush();
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        self::assertSame('https://is1.example/b/600x600bb.jpg', $this->json('GET', '/api/overview')['stations'][0]['current_cover_url']);
+        self::assertSame('https://is1.example/b/600x600bb.jpg', $this->json('GET', '/api/stations/visador/live')['live']['current_cover_url']);
     }
 
     /** Die Zustandsdatei liegt am Ort aus BACKUP_STATUS_FILE (.env.test); den Inhalt schreibt sonst der Dienst „backup“. */

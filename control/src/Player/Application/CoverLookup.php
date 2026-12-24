@@ -7,6 +7,7 @@ namespace App\Player\Application;
 use App\Player\Domain\CoverArt;
 use App\Settings\Application\SettingsRegistry;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -15,6 +16,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
  * Sucht das Cover zu einem Titel in einer Bilddatenbank (Einstellung player.cover_source) und speichert das Ergebnis.
+ * Den Anstoß gibt der Titelwechsel (CoverRequests), gleich ob ein Player offen ist; Player und Oberfläche lesen nur.
  * Die Suche hat eine harte Zeitgrenze. „Kein Cover vorhanden“ gilt für player.cover_miss_ttl Tage; nach einer Störung
  * der Bilddatenbank fragt die Plattform schon nach player.cover_retry_seconds erneut.
  */
@@ -40,39 +42,51 @@ final readonly class CoverLookup
         if ($source === 'off' || $key === null) {
             return null;
         }
+        $origin = $this->origin($source);
         $cached = $this->em->find(CoverArt::class, $key);
         $now = $this->clock->now();
-        if ($cached instanceof CoverArt && $cached->source() === $source) {
+        if ($cached instanceof CoverArt && $cached->source() === $origin) {
             $missTtl = $this->settings->int('player.cover_miss_ttl') * 86400;
             if ($cached->url() !== null || $now->getTimestamp() - $cached->lookedUpAt()->getTimestamp() < $missTtl) {
                 return $cached->url();
             }
         }
-        // Die Pause nach einer Störung prüft die Uhr selbst; der Zwischenspeicher räumt den Eintrag nur weg.
-        $pause = $this->cache->getItem('cover_retry_'.$source.'_'.$key);
-        if ($pause->isHit() && $now->getTimestamp() < (int) $pause->get()) {
+        if ($this->isPaused($artist, $title)) {
             return null;
         }
         try {
             $url = $this->search($source, (string) $artist, (string) $title);
         } catch (ExceptionInterface $e) {
             $retry = $this->settings->int('player.cover_retry_seconds');
-            $this->cache->save($pause->set($now->getTimestamp() + $retry)->expiresAfter($retry));
+            $this->cache->save($this->pause($origin, $key)->set($now->getTimestamp() + $retry)->expiresAfter($retry));
             $this->logger->info('Cover-Suche ohne Ergebnis: {source} antwortete nicht rechtzeitig oder mit Fehler ({reason}). Der Player zeigt das Logo; der nächste Versuch folgt frühestens in {retry} Sekunden.', ['source' => $source, 'reason' => $e->getMessage(), 'retry' => $retry]);
 
             return null;
         }
         if ($cached instanceof CoverArt) {
-            $cached->record($url, $source, $now);
+            $cached->record($url, $origin, $now);
         } else {
-            $this->em->persist(new CoverArt($key, $url, $source, $now));
+            $this->em->persist(new CoverArt($key, $url, $origin, $now));
         }
         $this->em->flush();
 
         return $url;
     }
 
-    /** Nur aus dem Zwischenspeicher, ohne Anfrage nach außen (für den Titelverlauf). */
+    /** Hat die Bilddatenbank zu diesem Titel zuletzt nicht geantwortet, und läuft die Pause danach noch? */
+    public function isPaused(?string $artist, ?string $title): bool
+    {
+        $key = self::key($artist, $title);
+        if ($key === null) {
+            return false;
+        }
+        // Die Pause prüft die Uhr selbst; der Zwischenspeicher räumt den Eintrag nur weg.
+        $pause = $this->pause($this->origin($this->settings->string('player.cover_source')), $key);
+
+        return $pause->isHit() && $this->clock->now()->getTimestamp() < (int) $pause->get();
+    }
+
+    /** Nur aus dem Zwischenspeicher, ohne Anfrage nach außen (für Player, Titelverlauf und Live-Stand). */
     public function cached(?string $artist, ?string $title): ?string
     {
         $key = self::key($artist, $title);
@@ -82,6 +96,17 @@ final readonly class CoverLookup
         $cached = $this->em->find(CoverArt::class, $key);
 
         return $cached instanceof CoverArt ? $cached->url() : null;
+    }
+
+    /** Quelle samt Katalogland. Ändert sich eines davon, sucht die Plattform schon gesuchte Titel neu. */
+    private function origin(string $source): string
+    {
+        return $source === 'itunes' ? $source.'-'.$this->settings->string('player.cover_country') : $source;
+    }
+
+    private function pause(string $origin, string $key): CacheItemInterface
+    {
+        return $this->cache->getItem('cover_retry_'.$origin.'_'.$key);
     }
 
     private static function key(?string $artist, ?string $title): ?string
@@ -106,7 +131,7 @@ final readonly class CoverLookup
         $size = $this->settings->int('player.cover_size');
         $options = ['timeout' => $timeout, 'max_duration' => $timeout, 'headers' => ['User-Agent' => 'radio-platform (cover lookup)', 'Accept' => 'application/json']];
         if ($source === 'itunes') {
-            $data = $this->http->request('GET', $this->settings->string('player.cover_itunes_url'), $options + ['query' => ['term' => $artist.' '.$title, 'entity' => 'song', 'limit' => 1]])->toArray();
+            $data = $this->http->request('GET', $this->settings->string('player.cover_itunes_url'), $options + ['query' => ['term' => $artist.' '.$title, 'country' => $this->settings->string('player.cover_country'), 'entity' => 'song', 'limit' => 1]])->toArray();
             $art = $data['results'][0]['artworkUrl100'] ?? null;
 
             return \is_string($art) ? str_replace('100x100', $size.'x'.$size, $art) : null;

@@ -77,8 +77,9 @@ Player, Verbreitungsweg oder Stream, für alle Tage, Montag bis Freitag oder das
 
 Die Pegelanzeige misst den laufenden Ton im Browser. Wo der Browser keine Tondaten liefert, etwa auf dem iPhone, zeigt
 sie die Messwerte des Encoders. Der Player setzt keine Cookies und speichert nur die Lautstärke im Browser. Cover
-sucht control serverseitig über die iTunes-Suche (oder MusicBrainz, Einstellung `player.cover_source`); der Browser
-der Hörer spricht dabei nur mit der Plattform und dem Bildserver der Cover.
+sucht control serverseitig bei jedem Titelwechsel, auch ohne offenen Player: über die iTunes-Suche (Land in
+`player.cover_country`) oder MusicBrainz (Einstellung `player.cover_source`). Leitstand und Reiter „Live“ zeigen sie
+ebenfalls. Der Browser spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 
 ## Fremde Bausteine
 

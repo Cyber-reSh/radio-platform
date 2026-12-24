@@ -9,6 +9,7 @@ use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Live\Application\LivePoller;
+use App\Player\Application\CoverLookup;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
@@ -60,7 +61,7 @@ abstract class LiveTestCase extends ApiTestCase
         /** @var SettingsRegistry $settings */
         $settings = $this->service(SettingsRegistry::class);
 
-        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class), $this->service(SourceDownCheck::class));
+        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class), $this->service(SourceDownCheck::class), $this->service(CoverLookup::class));
     }
 
     protected function icecastFixture(): string

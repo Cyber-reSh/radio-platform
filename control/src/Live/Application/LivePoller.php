@@ -8,6 +8,7 @@ use App\Alerts\Application\SourceDownCheck;
 use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
+use App\Player\Application\CoverLookup;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
@@ -41,6 +42,7 @@ final readonly class LivePoller
         private SettingsRegistry $settings,
         private SourceState $source,
         private SourceDownCheck $alerts,
+        private CoverLookup $covers,
     ) {
     }
 
@@ -81,20 +83,22 @@ final readonly class LivePoller
             $encoder = $agent !== null ? ($agent[$station->slug()] ?? ['state' => self::ENCODER_STOPPED, 'restarts' => 0, 'fallback' => null, 'proven' => false]) : null;
             $fallback = $encoder !== null ? $encoder['fallback'] : $previous?->encoderFallback;
 
+            $play = $this->currentPlay($station);
+
             $snapshot = new LiveSnapshot(
                 $listeners,
                 $total,
                 $peak,
                 $day,
                 $this->source->isConnected($station),
-                $this->currentTitle($station),
+                $play?->display(),
                 $station->detectedFormat(),
                 $station->sourceFormatMismatch(),
                 $encoder['state'] ?? $previous->encoderState ?? self::ENCODER_UNKNOWN,
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
                 ...$this->streamErrors($station, $errorsSince, $errorHours),
-                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null, $fallback],
+                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null, $fallback, $play !== null ? $this->covers->cached($play->artist(), $play->title()) : null],
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());
@@ -219,7 +223,7 @@ final readonly class LivePoller
         return [(int) $row['total'], $hours, \is_string($last) ? new \DateTimeImmutable($last) : ($last instanceof \DateTimeImmutable ? $last : null)];
     }
 
-    private function currentTitle(Station $station): ?string
+    private function currentPlay(Station $station): ?TrackPlay
     {
         $play = $this->em->createQueryBuilder()
             ->select('p')->from(TrackPlay::class, 'p')
@@ -228,6 +232,6 @@ final readonly class LivePoller
             ->orderBy('p.startedAt', \SortDirection::Descending)->setMaxResults(1)
             ->getQuery()->getOneOrNullResult();
 
-        return $play instanceof TrackPlay ? $play->display() : null;
+        return $play instanceof TrackPlay ? $play : null;
     }
 }

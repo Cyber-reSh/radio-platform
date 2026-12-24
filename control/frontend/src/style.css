@@ -151,6 +151,12 @@
 /* Live-Ansicht ----------------------------------------------------------- */
 .rp-live .bc-alert { margin-bottom: 16px; }
 .rp-title { overflow-wrap: anywhere; }
+.rp-playing { display: flex; align-items: center; gap: 12px; }
+.rp-cover { flex: none; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--bc-rule); border-radius: 8px; background: var(--bc-sunken); color: var(--bc-text-quiet); }
+.rp-cover--small { width: 36px; height: 36px; }
+.rp-cover--large { width: 72px; height: 72px; }
+.rp-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rp-cover svg { width: 45%; height: 45%; }
 .rp-inline-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
 .rp-inline-action .rp-hint { margin: 0; }
 .rp-section-title { margin: 0; }
