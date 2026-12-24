@@ -24,7 +24,7 @@ use Psr\Clock\ClockInterface;
  * - Einzelne Hörer: Durchschnitt über die Tage, Wochen und Monate mit Hörern, die im Zeitraum beginnen. Laufende zählen
  *   nicht mit, weil ihnen noch Hörer fehlen; gibt es nur einen laufenden, steht sein Stand da (listeners_running).
  * - Sendungen: Termine aus dem Sendeplan, gemessen direkt an den Sitzungen; Hörer je Termin im Durchschnitt.
- * - Player, Gerät und Stadt kommen aus den Sitzungen selbst (Aufbewahrung stats.session_retention), alles andere aus
+ * - Player, Gerät und Stadt kommen aus den Sitzungen selbst (Aufbewahrung retention.session_months), alles andere aus
  *   den Stundenwerten.
  */
 final readonly class KpiQuery

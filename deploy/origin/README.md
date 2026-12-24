@@ -405,6 +405,28 @@ Titel und Pegel, gemessen auf einem Server mit zwei Kernen (je 3000 Abfragen, 16
 
 Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antworteten mit 503 und einer Erklärung.
 
+## Wie lange Daten bleiben
+
+Der Worker räumt einmal am Tag auf. Die Fristen stehen in der Oberfläche unter Einstellungen, „Aufbewahrung“; hier die
+Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`.
+
+| Daten | Einstellung | Vorgabe |
+|---|---|---|
+| IP-Adressen abgelehnter Anmeldungen der Zuspielung | `retention.source_address_days` | 7 Tage |
+| Ereignisse der Zuspielung | `retention.source_event_days` | 90 Tage |
+| Gespielte Titel | `retention.track_play_days` | 760 Tage |
+| Einzelne Verbindungen der Hörer, ohne IP-Adresse | `retention.connection_days` | 90 Tage |
+| Sitzungen der Hörer | `retention.session_months` | 25 Monate |
+| Protokoll der Oberfläche | `retention.audit_days` | 730 Tage |
+| Verschickte Alarme | `retention.alert_days` | 365 Tage |
+| Abgelaufene Links zum Zurücksetzen des Passworts | `retention.password_reset_days` | 7 Tage |
+| Abgelaufene und angenommene Einladungen | `retention.invitation_days` | 30 Tage |
+| Gefundene Cover | `retention.cover_days` | 180 Tage |
+| Gescheiterte Hintergrundaufgaben | `retention.failed_message_days` | 30 Tage |
+
+Stundenwerte der Statistik und abgeschlossene Mediadaten bleiben; sie enthalten keine einzelnen Hörer. Die Dateien des
+Zugriffsprotokolls entfernt `logrotate` nach `LOG_RETENTION_DAYS`.
+
 ## Zugriffsprotokoll für die Statistik
 
 - Traefik schreibt je Hörerverbindung eine JSON-Zeile nach `/logs/access.log` (Volume `traefik-logs`), beim Ende der

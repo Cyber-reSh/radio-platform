@@ -17,4 +17,5 @@ export const SETTING_GROUPS: Record<string, string> = {
   programme: 'Sendeplan',
   player: 'Player zum Einbetten',
   reports: 'Mediadaten und Freigaben',
+  retention: 'Aufbewahrung',
 }

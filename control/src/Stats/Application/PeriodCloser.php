@@ -9,6 +9,7 @@ use App\Shared\Application\ApiException;
 use App\Stations\Domain\Station;
 use App\Stats\Domain\ListenerKeyPeriod;
 use App\Stats\Domain\ReportVersion;
+use App\Stats\Infrastructure\SessionPartitions;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
@@ -25,6 +26,7 @@ final readonly class PeriodCloser
         private Connection $db,
         private ReportFigures $figures,
         private Recount $recount,
+        private SessionPartitions $partitions,
         private KpiQuery $kpis,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
@@ -81,6 +83,10 @@ final readonly class PeriodCloser
         }
         if ($recount) {
             $from = ReportFigures::monthStart($period);
+            // Ein Monat in Ortszeit beginnt in der Ablage des UTC-Monats davor; fehlt sie, fehlen Sitzungen.
+            if (!\in_array(SessionPartitions::name($from), $this->partitions->names(), true)) {
+                throw ApiException::conflict('sessions_deleted', \sprintf('Die einzelnen Sitzungen aus %s sind nach der Aufbewahrungsfrist gelöscht (Einstellung „retention.session_months“), neu zählen geht deshalb nicht mehr. Leg die Fassung ohne „Nach aktuellen Regeln neu zählen“ an.', $period));
+            }
             $this->recount->run($station->id()->toRfc4122(), $from, $from->modify('+1 month'));
         }
         $next = $this->create($station, $period, $current->version() + 1, $actor, $reason);
