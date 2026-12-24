@@ -9,6 +9,8 @@ export const ACTIONS: Record<string, string> = {
   'setting.changed': 'Einstellung geändert',
   'setting.reset': 'Einstellung auf Vorgabe gesetzt',
   'invitation.created': 'Eingeladen',
+  'invitation.resent': 'Einladung erneut verschickt',
+  'invitation.revoked': 'Einladung zurückgezogen',
   'invitation.accepted': 'Einladung angenommen',
   'member.added': 'Ins Team aufgenommen',
   'member.role_changed': 'Rolle geändert',

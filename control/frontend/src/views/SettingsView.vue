@@ -4,6 +4,7 @@ import { describedBy } from '@/lib/fieldError'
 import { durationHint } from '@/lib/duration'
 import { SETTING_GROUPS as GROUPS } from '@/lib/settingGroups'
 import { computed, onMounted, ref } from 'vue'
+import OpenInvitations from '@/components/OpenInvitations.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import MailSentNotice from '@/components/MailSentNotice.vue'
@@ -69,6 +70,7 @@ function defaultText(setting: Setting): string {
 const inviteEmail = ref('')
 const invited = ref<string | null>(null)
 const invite = useForm()
+const openInvitations = ref<InstanceType<typeof OpenInvitations> | null>(null)
 
 async function inviteOperator(): Promise<void> {
   invited.value = null
@@ -76,6 +78,7 @@ async function inviteOperator(): Promise<void> {
   if (!result) return
   invited.value = result.message
   inviteEmail.value = ''
+  await openInvitations.value?.reload()
 }
 
 onMounted(load)
@@ -136,6 +139,7 @@ onMounted(load)
       </div>
       <div class="rp-actions rp-actions--end" style="margin-top: 16px"><button class="bc-button" type="submit" :disabled="invite.busy.value">Einladung schicken</button></div>
     </form>
+    <OpenInvitations ref="openInvitations" />
   </section>
 </template>
 
