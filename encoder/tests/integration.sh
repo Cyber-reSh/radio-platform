@@ -256,7 +256,8 @@ report $? "ohne steuerung wartet die meldung im encoder"
 count="$(event_count test source_disconnected)"
 [ "$count" -eq 0 ]
 report $? "die meldung ist noch nicht angekommen" "$count Mal angekommen"
-control_back="$(date +%s)"
+# Mit Bruchteilen: Trennung und Neustart liegen oft in derselben Sekunde.
+control_back="$(date +%s.%N)"
 docker start "$RUN-control" >/dev/null
 wait_for 30 reported_more_than test source_disconnected 0
 report $? "getrennte quelle ist nachgemeldet"
