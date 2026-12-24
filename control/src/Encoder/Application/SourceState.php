@@ -33,9 +33,15 @@ final readonly class SourceState
      */
     public function silence(Station $station): ?SourceEvent
     {
-        $last = $this->last($station, [SourceEvent::SILENCE_STARTED, SourceEvent::SILENCE_ENDED]);
+        $last = $this->lastSoundReport($station);
 
         return $last?->type() === SourceEvent::SILENCE_STARTED && $this->isConnected($station) ? $last : null;
+    }
+
+    /** Die letzte Meldung, ob Ton kommt oder nur Stille. */
+    public function lastSoundReport(Station $station): ?SourceEvent
+    {
+        return $this->last($station, [SourceEvent::SILENCE_STARTED, SourceEvent::SILENCE_ENDED]);
     }
 
     /** @param list<string> $types */

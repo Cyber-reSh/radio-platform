@@ -247,10 +247,27 @@ count="$(dropouts shout "$recovered")"
 [ "$count" -eq 0 ]
 report $? "sendung shout nach dem neustart ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 
-# Quelle fällt aus: Ersatzdatei auf allen Streams, auch auf dem durchgereichten.
+# Quelle fällt aus, während die Steuerung neu startet: Ersatzdatei auf allen Streams, auch auf dem durchgereichten. Die
+# Meldung wartet im Encoder und kommt mit ihrem ursprünglichen Zeitpunkt an, sobald die Steuerung antwortet (Issue 182).
+docker stop "$RUN-control" >/dev/null
 docker rm -f "$RUN-source-test" >/dev/null
-sleep 5
-check event test source_disconnected
+wait_for 20 logs_contain test "Verbinden, Trennen und Stille warten"
+report $? "ohne steuerung wartet die meldung im encoder"
+count="$(event_count test source_disconnected)"
+[ "$count" -eq 0 ]
+report $? "die meldung ist noch nicht angekommen" "$count Mal angekommen"
+control_back="$(date +%s)"
+docker start "$RUN-control" >/dev/null
+wait_for 30 reported_more_than test source_disconnected 0
+report $? "getrennte quelle ist nachgemeldet"
+reported_before() {
+  tools python3 -c 'import json, sys
+events = [json.loads(line).get("event") or {} for line in open("/work/events.jsonl", encoding="utf-8") if line.strip()]
+hits = [e for e in events if e.get("type") == sys.argv[2] and e.get("station") == sys.argv[1]]
+sys.exit(0 if len(hits) == 1 and hits[0]["at"] < float(sys.argv[3]) else 1)' "$1" "$2" "$3"
+}
+reported_before test source_disconnected "$control_back"
+report $? "die nachgemeldete trennung kommt einmal und trägt ihren eigenen zeitpunkt"
 check audible http://icecast:8000/test/aac-high 5
 check audible http://icecast:8000/test/mp3 5
 check mount http://icecast:8000/test/mp3 mp3 - 112

@@ -34,6 +34,7 @@ final readonly class EventHandler
         private MessageBusInterface $bus,
         private SettingsRegistry $settings,
         private SourceDownCheck $alerts,
+        private SourceState $source,
     ) {
     }
 
@@ -46,6 +47,9 @@ final readonly class EventHandler
         $station = $this->em->getRepository(Station::class)->findOneBy(['slug' => $stationSlug]);
         if (!$station instanceof Station) {
             throw ApiException::notFound(sprintf('Den Sender „%s“ gibt es nicht mehr. Der Encoder holt beim nächsten Abgleich die aktuellen Skripte.', $stationSlug));
+        }
+        if ($this->isRepeated($station, $type, $at)) {
+            return;
         }
         $fields = self::fields($data);
         $event = new SourceEvent($station, $type, $at, $type === SourceEvent::CONNECTED ? ['headers' => $fields] : $fields);
@@ -70,11 +74,41 @@ final readonly class EventHandler
         }
     }
 
+    /**
+     * Verbinden, Trennen und Stille schickt der Encoder erneut, wenn er keine Antwort bekam. Hatte die Steuerung die
+     * Meldung schon angenommen, steht sie dann als letzte ihrer Art da und zählt kein zweites Mal.
+     */
+    private function isRepeated(Station $station, string $type, \DateTimeImmutable $at): bool
+    {
+        $last = match ($type) {
+            SourceEvent::CONNECTED, SourceEvent::DISCONNECTED => $this->source->lastConnection($station),
+            SourceEvent::SILENCE_STARTED, SourceEvent::SILENCE_ENDED => $this->source->lastSoundReport($station),
+            default => null,
+        };
+
+        return $last?->type() === $type && $last->occurredAt()->getTimestamp() === $at->getTimestamp();
+    }
+
+    /**
+     * Sekunden bis zur Prüfung, ob ein Zustand `$after` Sekunden nach `$at` noch besteht. Kommt die Meldung erst nach einem
+     * Ausfall der Steuerung an, bleibt mindestens ein Versuch des Encoders Zeit, damit auch die Meldungen dahinter da sind.
+     */
+    private function secondsUntilCheck(\DateTimeImmutable $at, int $after): int
+    {
+        $age = max(0, $this->clock->now()->getTimestamp() - $at->getTimestamp());
+        $retry = $this->settings->int('encoder.events_retry_seconds');
+
+        return max($age >= $retry ? $retry : 0, $after - $age);
+    }
+
     /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
     private function sourceDisconnected(Station $station, \DateTimeImmutable $at): void
     {
-        $this->openPlay($station)?->end($at);
-        $delay = $this->settings->int('alerts.source_down_after_seconds') * 1000;
+        $play = $this->openPlay($station);
+        if ($play !== null && $play->startedAt() <= $at) {
+            $play->end($at);
+        }
+        $delay = $this->secondsUntilCheck($at, $this->settings->int('alerts.source_down_after_seconds')) * 1000;
         $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
     }
 
@@ -85,7 +119,7 @@ final readonly class EventHandler
         if ($after === 0) {
             return;
         }
-        $delay = max(0, $after - $event->measuredSeconds()) * 1000;
+        $delay = $this->secondsUntilCheck($event->occurredAt(), $after - $event->measuredSeconds()) * 1000;
         $this->bus->dispatch(new CheckSilenceMessage($station->id()->toRfc4122(), $event->occurredAt()->format(\DATE_ATOM)), [new DelayStamp($delay)]);
     }
 

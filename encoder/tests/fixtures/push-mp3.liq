@@ -19,22 +19,40 @@ icecast_port = int_of_string(default=8000, environment.get(default="8000", "ICEC
 icecast_password = environment.get("ICECAST_SOURCE_PASSWORD")
 fallback_dir = environment.get(default="/fallback", "ENCODER_FALLBACK_DIR")
 
-# Meldung an die Steuerung. Der Aufruf wartet auf die Antwort, höchstens 5 Sekunden.
+# Meldung an die Steuerung. Der Aufruf wartet auf die Antwort, höchstens 5 Sekunden. „state“ sagt, was daraus wurde:
+# „accepted“, „rejected“ (die Steuerung nimmt die Meldung nie an), „failed“ (Störung in der Steuerung) oder „unreachable“.
+def encode_event(kind, occurred, data) =
+  json.stringify(compact=true, {station=station_slug, type=kind, at=occurred, data=data})
+end
+
+def post_body(body) =
+  try
+    response = http.post(
+      events_url,
+      headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
+      timeout=5.,
+      data=body
+    )
+    code = response.status_code
+    # Ab 520 meldet Liquidsoap selbst, dass es keine Verbindung gab, etwa 523 ohne erreichbaren Server.
+    state =
+      if code == 204 then "accepted"
+      elsif code >= 520 then "unreachable"
+      elsif code >= 500 or code == 408 or code == 429 then "failed"
+      else "rejected"
+      end
+    {state=state, reason="Status #{code}, #{response.status_message}"}
+  catch err do
+    {state="unreachable", reason=err.message}
+  end
+end
+
+# Titel, abgelehnte Anmeldungen und Fehler im Datenstrom gehen einmal raus.
 def post_event(kind, data) =
   if events_url != "" then
-    body = json.stringify(compact=true, {station=station_slug, type=kind, at=time(), data=data})
-    try
-      response = http.post(
-        events_url,
-        headers=[("Authorization", "Bearer " ^ events_token), ("Content-Type", "application/json")],
-        timeout=5.,
-        data=body
-      )
-      if response.status_code != 204 then
-        log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} mit Status #{response.status_code} abgelehnt.")
-      end
-    catch err do
-      log.important(label="steuerung", "Die Steuerung ist nicht erreichbar, Meldung #{kind} verworfen: #{err.message}")
+    result = post_body(encode_event(kind, time(), data))
+    if result.state != "accepted" then
+      log.important(label="steuerung", "Die Steuerung hat die Meldung #{kind} nicht angenommen (#{result.reason}). Sie wird verworfen.")
     end
   end
 end
@@ -43,6 +61,72 @@ end
 def send_event(kind, data) =
   thread.run(fast=false, {post_event(kind, data)})
 end
+
+# Verbinden, Trennen und Stille bestimmen Alarm und Leitstand. Antwortet die Steuerung nicht, warten sie hier und gehen
+# alle 10 Sekunden erneut raus, mit ihrem ursprünglichen Zeitpunkt, höchstens 24 Stunden lang.
+waiting_events = ref(([] : [{kind : string, at : float, body : string}]))
+delivering = ref(false)
+control_answers = ref(true)
+
+def forget_event(body) =
+  waiting_events := list.filter(fun (waiting) -> waiting.body != (body : string), waiting_events())
+end
+
+def rec deliver_events() =
+  if not delivering() then
+    delivering := true
+    batch = waiting_events()
+    delivered = ref(0)
+    reached = ref(true)
+    def deliver(event) =
+      if time() - event.at > 86400. then
+        log.important(label="steuerung", "Die Meldung #{event.kind} wartet seit über 24 Stunden auf die Steuerung und wird verworfen.")
+        forget_event(event.body)
+      elsif reached() then
+        result = post_body(event.body)
+        if result.state == "unreachable" then
+          reached := false
+        else
+          if result.state != "failed" then
+            forget_event(event.body)
+          end
+          if result.state == "accepted" then
+            ref.incr(delivered)
+          else
+            log.important(label="steuerung", "Die Steuerung hat die Meldung #{event.kind} nicht angenommen (#{result.reason}).")
+          end
+        end
+        if reached() != control_answers() then
+          control_answers := reached()
+          if reached() then
+            log.important(label="steuerung", "Die Steuerung antwortet wieder. Die wartenden Meldungen gehen jetzt raus.")
+          else
+            log.important(label="steuerung", "Die Steuerung ist nicht erreichbar (#{result.reason}). Verbinden, Trennen und Stille warten, neuer Versuch alle 10 Sekunden.")
+          end
+        end
+      end
+    end
+    list.iter(deliver, batch)
+    delivering := false
+    # Was während der Zustellung dazukam, geht gleich hinterher.
+    if delivered() > 0 and waiting_events() != [] then
+      deliver_events()
+    end
+  end
+end
+
+def keep_event(kind, data) =
+  if events_url != "" then
+    occurred = time()
+    if list.length(waiting_events()) >= 500 then
+      log.important(label="steuerung", "Es warten schon 500 Meldungen auf die Steuerung. Die älteste wird verworfen.")
+      waiting_events := list.tl(waiting_events())
+    end
+    waiting_events := list.append(waiting_events(), [{kind=kind, at=occurred, body=encode_event(kind, occurred, data)}])
+    thread.run(fast=false, deliver_events)
+  end
+end
+thread.run(fast=false, delay=10., every=10., deliver_events)
 
 # Beobachtung der Stille, siehe check_silence weiter unten. Nach dem Start und nach jedem Verbinden oder Trennen ist der
 # Zustand „unknown“, damit die Steuerung ihn neu erfährt.
@@ -65,13 +149,13 @@ end
 def source_connected(headers) =
   log.important(label="quelle", "Das Sendeprogramm ist verbunden.")
   reset_silence()
-  send_event("source_connected", headers)
+  keep_event("source_connected", headers)
 end
 
 def source_disconnected() =
   log.important(label="quelle", "Das Sendeprogramm hat die Verbindung beendet.")
   reset_silence()
-  send_event("source_disconnected", [])
+  keep_event("source_disconnected", [])
 end
 
 # Shoutcast-Quellen melden sich ohne Mountpoint an; Liquidsoap führt sie unter "/".
@@ -147,12 +231,12 @@ def check_silence() =
       if silence_state() != "silent" and time() - silence_ready_at() >= 5. then
         silence_state := "silent"
         log.important(label="quelle", "Von der Quelle kommt seit 5 Sekunden nur Stille. Bis wieder Ton kommt, läuft das Ersatzprogramm.")
-        send_event("silence_started", [("seconds", "5")])
+        keep_event("silence_started", [("seconds", "5")])
       end
     elsif silence_state() != "sound" then
       silence_state := "sound"
       log.important(label="quelle", "Von der Quelle kommt Ton.")
-      send_event("silence_ended", [])
+      keep_event("silence_ended", [])
     end
   end
 end

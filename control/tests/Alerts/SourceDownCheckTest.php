@@ -9,6 +9,8 @@ use App\Alerts\Domain\AlertSent;
 use App\Alerts\Infrastructure\CheckSourceDownHandler;
 use App\Alerts\Infrastructure\CheckSourceDownMessage;
 use App\Encoder\Application\EventHandler;
+use App\Encoder\Domain\SourceEvent;
+use App\Encoder\Domain\TrackPlay;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Mail\SpamFolderNotice;
 use App\Stations\Domain\Station;
@@ -25,6 +27,8 @@ final class SourceDownCheckTest extends ApiTestCase
 {
     private MockClock $clock;
     private Station $station;
+    /** @var list<array{CheckSourceDownMessage, int}> vorgemerkte Prüfungen mit dem Zeitpunkt, zu dem sie fällig sind */
+    private array $pending = [];
 
     protected function setUp(): void
     {
@@ -42,27 +46,44 @@ final class SourceDownCheckTest extends ApiTestCase
         parent::tearDown();
     }
 
-    private function event(string $type): void
+    /** Meldung des Encoders; `$ago` Sekunden alt, wenn sie erst nach einem Ausfall der Steuerung ankommt. */
+    private function event(string $type, int $ago = 0): void
     {
-        $this->service(EventHandler::class)->handle('visador', $type, $this->clock->now(), []);
+        $this->service(EventHandler::class)->handle('visador', $type, $this->clock->now()->modify(\sprintf('-%d seconds', $ago)), []);
+        $this->collectChecks();
+    }
+
+    /** Merkt sich neu verschickte Prüfungen mit dem Zeitpunkt, zu dem der Worker sie abholt. */
+    private function collectChecks(): void
+    {
+        foreach ($this->transport()->getSent() as $envelope) {
+            $message = $envelope->getMessage();
+            if ($message instanceof CheckSourceDownMessage) {
+                $this->pending[] = [$message, $this->clock->now()->getTimestamp() + intdiv($envelope->last(DelayStamp::class)?->getDelay() ?? 0, 1000)];
+            }
+        }
+        $this->transport()->reset();
     }
 
     /** Spielt die verzögerten Prüfungen ab, die bis jetzt fällig sind, so wie der Worker es täte. */
     private function runDueChecks(): void
     {
-        $transport = $this->transport();
-        foreach ($transport->getSent() as $envelope) {
-            $message = $envelope->getMessage();
-            if (!$message instanceof CheckSourceDownMessage) {
-                continue;
-            }
-            $delay = $envelope->last(DelayStamp::class)?->getDelay() ?? 0;
-            if (new \DateTimeImmutable($message->disconnectedAt)->getTimestamp() + intdiv($delay, 1000) <= $this->clock->now()->getTimestamp()) {
-                $this->service(CheckSourceDownHandler::class)($message);
-                $transport->ack($envelope);
-            }
+        $now = $this->clock->now()->getTimestamp();
+        $due = array_filter($this->pending, static fn (array $entry): bool => $entry[1] <= $now);
+        $this->pending = array_values(array_diff_key($this->pending, $due));
+        foreach ($due as [$message]) {
+            $this->service(CheckSourceDownHandler::class)($message);
+            $this->collectChecks();
         }
-        $transport->reset();
+    }
+
+    /** Lässt die Uhr laufen und spielt dabei alle zehn Sekunden ab, was fällig wird. */
+    private function pass(int $seconds): void
+    {
+        for ($i = 0; $i < $seconds; $i += 10) {
+            $this->clock->sleep(10);
+            $this->runDueChecks();
+        }
     }
 
     private function transport(): InMemoryTransport
@@ -168,6 +189,130 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertSame(2, $this->alerts(AlertSent::SOURCE_DOWN), 'Nach 120 Sekunden darf der nächste Alarm raus.');
     }
 
+    /** Issue 183: Dauert der Ausfall an, erinnert die Plattform daran; die Mail nennt den Abstand. */
+    public function testLongOutageIsRemindedInTheConfiguredInterval(): void
+    {
+        $this->service(SettingsRegistry::class)->set('alerts.reminder_interval_minutes', 30, null);
+        $this->event('source_disconnected');
+        $this->pass(60);
+        self::assertStringContainsString("Bleibt sie weg, kommt alle 30 Minuten eine Erinnerung.\n\nViele Grüße", $this->mailText());
+
+        $this->pass(1790);
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN), 'Vor Ablauf der 30 Minuten kommt keine Erinnerung.');
+        $this->pass(10);
+        self::assertSame(2, $this->alerts(AlertSent::SOURCE_DOWN));
+        $reminder = self::getMailerMessage(1);
+        self::assertInstanceOf(Email::class, $reminder);
+        self::assertSame('Visador Radio: Die Zuspielung ist weiter getrennt', $reminder->getSubject());
+        self::assertStringContainsString('seit 16.12.2026 um 10:00 Uhr getrennt, also seit 31 Minuten.', $this->mailText(1));
+
+        $this->pass(5400);
+        self::assertSame(5, $this->alerts(AlertSent::SOURCE_DOWN));
+        self::assertStringContainsString('also seit 2 Stunden.', $this->mailText(4));
+
+        $this->event('source_connected');
+        $this->pass(3600);
+        self::assertSame(5, $this->alerts(AlertSent::SOURCE_DOWN), 'Nach dem Verbinden endet die Erinnerung.');
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_BACK));
+    }
+
+    public function testZeroSwitchesTheReminderOff(): void
+    {
+        $this->service(SettingsRegistry::class)->set('alerts.reminder_interval_minutes', 0, null);
+        $this->event('source_disconnected');
+        $this->pass(7200);
+
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
+        self::assertStringNotContainsString('Erinnerung', $this->mailText());
+    }
+
+    /** Ein neuer Ausfall kurz nach einem Alarm wartet auf den Abstand zwischen Alarmen und wird dann gemeldet. */
+    public function testSecondOutageWithinTheRepeatIntervalIsReportedLater(): void
+    {
+        $this->service(SettingsRegistry::class)->set('alerts.reminder_interval_minutes', 0, null);
+        $this->event('source_disconnected');
+        $this->pass(60);
+        $this->event('source_connected');
+        $this->pass(60);
+        $this->event('source_disconnected');
+        $this->pass(600);
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN), 'Der Abstand von 15 Minuten gilt auch für den zweiten Ausfall.');
+
+        $this->pass(240);
+        self::assertSame(2, $this->alerts(AlertSent::SOURCE_DOWN));
+        self::assertStringContainsString('seit 16.12.2026 um 10:02 Uhr getrennt', $this->mailText(2));
+    }
+
+    /** Scheitert der Versand, etwa bei einem Ausfall des Mailservers, versucht es die Plattform später noch einmal. */
+    public function testAlarmWithoutRecipientIsTriedAgain(): void
+    {
+        $this->station->setAlertEmails([]);
+        $this->em()->flush();
+        $this->event('source_disconnected');
+        $this->pass(60);
+        self::assertSame(0, $this->alerts(AlertSent::SOURCE_DOWN));
+
+        $this->station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']) ?? self::fail('Sender fehlt');
+        $this->station->setAlertEmails(['neu@example.org']);
+        $this->em()->flush();
+        $this->pass(900);
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
+        self::assertSame(['neu@example.org'], $this->recipientsOf(0));
+    }
+
+    /** Issue 182: Eine Meldung, die erst nach einem Ausfall der Steuerung ankommt, zählt ab ihrem eigenen Zeitpunkt. */
+    public function testLateDisconnectAlarmsSoon(): void
+    {
+        $this->event('source_disconnected', 300);
+        $this->runDueChecks();
+        self::assertEmailCount(0, message: 'Kurz warten: Hinter der Trennung kann das neue Verbinden noch unterwegs sein.');
+
+        $this->pass(10);
+        self::assertEmailCount(1);
+        self::assertStringContainsString('seit 16.12.2026 um 09:55 Uhr getrennt, also seit 5 Minuten.', $this->mailText());
+    }
+
+    public function testLateDisconnectWithReconnectSendsNoMail(): void
+    {
+        $this->event('source_disconnected', 300);
+        $this->event('source_connected', 280);
+        $this->pass(120);
+
+        self::assertEmailCount(0);
+    }
+
+    /** Kommt das alte Verbinden erst nach der Trennung an, bleibt der Sender getrennt und bekommt keine Entwarnung. */
+    public function testLateConnectBeforeTheOutageGivesNoAllClear(): void
+    {
+        $this->event('source_disconnected');
+        $this->pass(60);
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
+
+        $this->event('source_connected', 90);
+        self::assertSame(0, $this->alerts(AlertSent::SOURCE_BACK));
+    }
+
+    /** Ging nur die Antwort der Steuerung verloren, schickt der Encoder dieselbe Meldung noch einmal. */
+    public function testRepeatedReportCountsOnce(): void
+    {
+        $this->event('source_disconnected');
+        $this->event('source_disconnected');
+
+        self::assertCount(1, $this->pending);
+        self::assertSame(1, $this->em()->getRepository(SourceEvent::class)->count(['type' => SourceEvent::DISCONNECTED]));
+    }
+
+    /** Ein Titel, der nach der Trennung begann, läuft weiter, wenn deren Meldung erst danach ankommt. */
+    public function testLateDisconnectKeepsTheNewerTitle(): void
+    {
+        $this->service(EventHandler::class)->handle('visador', 'metadata', $this->clock->now(), [['title', 'Neuer Titel']]);
+        $this->event('source_disconnected', 60);
+
+        $play = $this->em()->getRepository(TrackPlay::class)->findOneBy([]);
+        self::assertInstanceOf(TrackPlay::class, $play);
+        self::assertNull($play->endedAt());
+    }
+
     public function testRecoveryMailOnlyAfterAlarm(): void
     {
         $this->event('source_connected');
@@ -204,9 +349,8 @@ final class SourceDownCheckTest extends ApiTestCase
         $this->service(SettingsRegistry::class)->set('alerts.source_down_after_seconds', 120, null);
         $this->event('source_disconnected');
 
-        $sent = $this->transport()->getSent();
-        self::assertCount(1, $sent);
-        self::assertSame(120000, $sent[0]->last(DelayStamp::class)?->getDelay());
+        self::assertCount(1, $this->pending);
+        self::assertSame($this->clock->now()->getTimestamp() + 120, $this->pending[0][1]);
 
         $this->clock->sleep(60);
         $this->runDueChecks();

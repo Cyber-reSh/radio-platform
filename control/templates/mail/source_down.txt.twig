@@ -1,9 +1,9 @@
 Hallo,
 
 {% if pull %}
-bei {{ station }} erreicht die Plattform den Stream der Quelle seit {{ since }} nicht mehr, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}.
+bei {{ station }} erreicht die Plattform den Stream der Quelle seit {{ since }} nicht mehr, also seit {{ duration }}.
 {% else %}
-bei {{ station }} ist die Zuspielung vom Sendeprogramm seit {{ since }} getrennt, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}.
+bei {{ station }} ist die Zuspielung vom Sendeprogramm seit {{ since }} getrennt, also seit {{ duration }}.
 {% endif %}
 
 Was die Hörer gerade hören: {% if fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
@@ -14,13 +14,13 @@ Bitte prüfe:
 - Stimmt die Adresse noch? Du findest sie im Reiter „Zuspielung“ des Senders.
 - Lässt der Anbieter der Quelle Abrufe von dieser Plattform zu?
 
-Die Plattform verbindet sich von selbst wieder, sobald der Stream erreichbar ist; dann bekommst du eine Entwarnung. Bleibt er weg, kommt die nächste Mail frühestens in {{ repeat_minutes }} Minuten.
+Die Plattform verbindet sich von selbst wieder, sobald der Stream erreichbar ist; dann bekommst du eine Entwarnung.{{ reminder ? ' Bleibt er weg, kommt ' ~ reminder ~ ' eine Erinnerung.' }}
 {% else %}
 - Läuft das Sendeprogramm (etwa LibreTime oder RadioBOSS) und sendet es?
 - Hat der Rechner im Studio Internet?
 - Stimmen Server, Port und Passwort im Sendeprogramm? Du findest sie im Reiter „Zuspielung“ des Senders.
 
-Sobald die Zuspielung wieder läuft, bekommst du eine Entwarnung. Bleibt sie weg, kommt die nächste Mail frühestens in {{ repeat_minutes }} Minuten.
+Sobald die Zuspielung wieder läuft, bekommst du eine Entwarnung.{{ reminder ? ' Bleibt sie weg, kommt ' ~ reminder ~ ' eine Erinnerung.' }}
 {% endif %}
 
 Viele Grüße
