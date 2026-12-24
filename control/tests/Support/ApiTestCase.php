@@ -11,6 +11,9 @@ use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\ReceivedStamp;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
 /**
@@ -111,6 +114,38 @@ abstract class ApiTestCase extends WebTestCase
         }
 
         return $m[1];
+    }
+
+    /**
+     * Liest einen Datensatz neu. Jede Anfrage beginnt mit leerem EntityManager; was der Test vorher angelegt hat, kennt
+     * er danach nicht mehr und kann es nicht weiter verknüpfen.
+     *
+     * @template T of Station|User
+     *
+     * @param T $entity
+     *
+     * @return T
+     */
+    protected function fresh(Station|User $entity): Station|User
+    {
+        $found = $this->em()->find($entity::class, $entity->id());
+        self::assertInstanceOf($entity::class, $found);
+
+        return $found;
+    }
+
+    /** Erledigt, was in der Warteschlange „async“ liegt, so wie es der Worker tut. Gibt die Zahl der Nachrichten zurück. */
+    protected function runQueue(): int
+    {
+        $transport = static::getContainer()->get('messenger.transport.async');
+        self::assertInstanceOf(InMemoryTransport::class, $transport);
+        $envelopes = [...$transport->get()];
+        foreach ($envelopes as $envelope) {
+            $this->service(MessageBusInterface::class)->dispatch($envelope->with(new ReceivedStamp('async')));
+            $transport->ack($envelope);
+        }
+
+        return \count($envelopes);
     }
 
     protected function responseStatus(): int

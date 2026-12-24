@@ -6,21 +6,20 @@ namespace App\Accounts\Presentation;
 
 use App\Accounts\Application\LoginThrottle;
 use App\Accounts\Application\PasswordPolicy;
+use App\Accounts\Application\PasswordResetLinks;
 use App\Accounts\Domain\PasswordReset;
-use App\Accounts\Domain\User;
 use App\Accounts\Infrastructure\LoginAuthenticator;
+use App\Accounts\Infrastructure\SendPasswordResetMessage;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
 use App\Shared\Application\AuditRecorder;
-use App\Shared\Application\PlatformConfig;
-use App\Shared\Mail\Mailer;
 use App\Shared\Mail\SpamFolderNotice;
 use App\Shared\Presentation\JsonInput;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
-use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -29,8 +28,8 @@ final readonly class PasswordResetController
     public function __construct(
         private EntityManagerInterface $em,
         private SettingsRegistry $settings,
-        private Mailer $mailer,
-        private PlatformConfig $platform,
+        private PasswordResetLinks $links,
+        private MessageBusInterface $bus,
         private AuditRecorder $audit,
         private ClockInterface $clock,
         private PasswordPolicy $passwordPolicy,
@@ -50,20 +49,9 @@ final readonly class PasswordResetController
         }
         $this->throttle->recordFailure($throttleKey);
 
-        $user = $this->em->getRepository(User::class)->findOneBy(['email' => $email]);
-        if ($user !== null) {
-            // Ältere offene Links verfallen, sobald ein neuer angefordert wird (Issue 64).
-            $this->invalidateOpenLinks($user);
-            $token = bin2hex(random_bytes(32));
-            $this->em->persist(new PasswordReset(hash('sha256', $token), $user, $this->clock->now()->modify(sprintf('+%d minutes', $minutes))));
-            $this->audit->record(null, 'password.reset_requested', 'user', $user->id()->toRfc4122());
-            $this->em->flush();
-            $this->mailer->send($email, 'Passwort zurücksetzen', 'password_reset', [
-                'name' => $user->name(), 'url' => sprintf('https://%s/password/reset#%s', $this->platform->appHost, $token), 'minutes' => $minutes,
-            ]);
-        }
+        $this->bus->dispatch(new SendPasswordResetMessage($email));
 
-        // Dieselbe Antwort für bekannte und unbekannte Adressen, damit niemand Konten ausforschen kann.
+        // Dieselbe Antwort und derselbe Aufwand für bekannte und unbekannte Adressen, damit niemand Konten ausforschen kann.
         return new JsonResponse(['message' => SpamFolderNotice::append(sprintf('Wenn es für %s ein Konto gibt, haben wir einen Link zum Zurücksetzen geschickt. Er gilt %d Minuten.', $email, $minutes))], 202);
     }
 
@@ -83,20 +71,11 @@ final readonly class PasswordResetController
         $user = $reset->user();
         $user->setPasswordHash($this->hasher->hashPassword($user, $password));
         $reset->use($this->clock->now());
-        $this->invalidateOpenLinks($user);
+        $this->links->invalidateOpen($user);
         $this->throttle->clear(LoginAuthenticator::accountKey($user->email()), LoginAuthenticator::ACCOUNT_LIMIT);
         $this->audit->record($user, 'password.reset', 'user', $user->id()->toRfc4122());
         $this->em->flush();
 
         return new JsonResponse(['message' => 'Dein Passwort ist geändert. Du kannst dich jetzt damit anmelden.']);
-    }
-
-    /** Entwertet alle noch offenen Links zum Zurücksetzen des Kontos, damit ältere Mails nichts mehr bewirken. */
-    private function invalidateOpenLinks(User $user): void
-    {
-        $this->em->createQuery('UPDATE '.PasswordReset::class.' r SET r.usedAt = :now WHERE r.user = :user AND r.usedAt IS NULL')
-            ->setParameter('now', $this->clock->now())
-            ->setParameter('user', $user->id(), UuidType::NAME)
-            ->execute();
     }
 }

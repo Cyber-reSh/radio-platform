@@ -30,7 +30,7 @@ FROM ${PHP_IMAGE} AS app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg curl \
  && rm -rf /var/lib/apt/lists/* \
- && install-php-extensions pdo_pgsql intl opcache zip
+ && install-php-extensions gd pdo_pgsql intl opcache zip
 ENV APP_ENV=prod \
     APP_DEBUG=0 \
     FFMPEG_BIN=/usr/bin/ffmpeg \
@@ -52,9 +52,11 @@ COPY VERSION ./VERSION
 COPY --from=vendor /build/vendor ./vendor
 COPY --from=frontend /build/public/app ./public/app
 COPY --from=frontend /build/public/player ./public/player
+# check-platform-reqs bricht den Bau ab, wenn dem Abbild eine PHP-Erweiterung aus composer.json fehlt.
 # Der Zwischenspeicher liegt unter /app/cache im Abbild, nicht im Volume für /app/var: Jede Version bringt ihren eigenen mit.
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
  && mkdir -p var/log cache /fallback /geoip \
+ && composer check-platform-reqs --no-dev --no-interaction \
  && composer dump-autoload --no-dev --classmap-authoritative --no-interaction \
  && APP_SECRET=build-only php bin/console cache:warmup --no-optional-warmers \
  && chmod 0755 /usr/local/bin/control-entrypoint \

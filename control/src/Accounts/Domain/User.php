@@ -77,6 +77,11 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         return $this->isOperator;
     }
 
+    public function grantOperator(): void
+    {
+        $this->isOperator = true;
+    }
+
     public function setPasswordHash(string $hash): void
     {
         $this->passwordHash = $hash;

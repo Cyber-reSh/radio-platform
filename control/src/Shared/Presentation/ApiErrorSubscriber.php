@@ -6,6 +6,8 @@ namespace App\Shared\Presentation;
 
 use App\Settings\Application\SettingValidationError;
 use App\Shared\Application\ApiException;
+use App\Shared\Application\UniqueConflicts;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -44,6 +46,9 @@ final readonly class ApiErrorSubscriber implements EventSubscriberInterface
         }
 
         $e = $event->getThrowable();
+        if ($e instanceof UniqueConstraintViolationException) {
+            $e = UniqueConflicts::translate($e) ?? $e;
+        }
         $details = [];
         if ($e instanceof ApiException) {
             [$status, $code, $message, $details] = [$e->status, $e->errorCode, $e->getMessage(), $e->details];

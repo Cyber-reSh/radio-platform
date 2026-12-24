@@ -214,7 +214,7 @@ final class SoundControllerTest extends ApiTestCase
         $this->assertStatus(200);
         self::assertNull($body['suggestion']);
 
-        $this->em()->persist(new ListenerSample($this->station, new \DateTimeImmutable('-1 day +2 hours'), 4));
+        $this->em()->persist(new ListenerSample($this->fresh($this->station), new \DateTimeImmutable('-1 day +2 hours'), 4));
         $this->em()->flush();
         $body = $this->json('GET', '/api/stations/wismar/sound/plan/suggestion?to='.$to);
         $this->assertStatus(200);

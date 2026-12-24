@@ -40,7 +40,7 @@ final class Definitions
             new SettingDefinition('security.large_body_paths', 'Pfade mit großen Anfragen', SettingDefinition::TYPE_LIST, ['/api/internal/', '/api/ingest/'],
                 'Anfragen, deren Pfad mit einem dieser Einträge beginnt, sind von der Größengrenze ausgenommen, etwa die Lieferungen der Zugriffsprotokolle. Ein Pfad je Zeile.', itemPattern: '~^/[0-9A-Za-z/_.-]*$~', itemHint: 'Pfad mit führendem Schrägstrich, etwa /api/internal/'),
             new SettingDefinition('auth.login_attempts', 'Anmeldeversuche', SettingDefinition::TYPE_INT, 10,
-                'So viele fehlgeschlagene Anmeldungen sind je Adresse und Zeitfenster erlaubt, danach wird gesperrt.', 3, 100, 'Versuche'),
+                'So viele fehlgeschlagene Anmeldungen sind je Adresse und Zeitfenster erlaubt, danach wird gesperrt. Eine gelungene Anmeldung setzt diese Zahl nicht zurück.', 3, 100, 'Versuche'),
             new SettingDefinition('auth.login_account_attempts', 'Anmeldeversuche je Konto', SettingDefinition::TYPE_INT, 30,
                 'So viele fehlgeschlagene Anmeldungen sind je Konto und Zeitfenster erlaubt, egal von wie vielen Adressen sie kommen. 0 schaltet die Sperre je Konto ab. „Passwort vergessen“ hebt sie wieder auf.', 0, 1000, 'Versuche'),
             new SettingDefinition('auth.login_window_minutes', 'Zeitfenster für Anmeldeversuche', SettingDefinition::TYPE_INT, 15,

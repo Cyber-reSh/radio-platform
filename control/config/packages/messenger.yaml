@@ -10,6 +10,7 @@ framework:
                     multiplier: 2
             failed: 'doctrine://default?queue_name=failed&auto_setup=1'
         routing:
+            App\Accounts\Infrastructure\SendPasswordResetMessage: async
             App\Alerts\Infrastructure\CheckSourceDownMessage: async
             App\Alerts\Infrastructure\CheckSilenceMessage: async
             App\Stats\Infrastructure\ProcessIngestBatchMessage: async

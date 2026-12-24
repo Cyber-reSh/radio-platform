@@ -139,7 +139,7 @@ jobs:
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
-          extensions: pdo_pgsql, intl, mbstring, ctype, iconv
+          extensions: gd, pdo_pgsql, intl, mbstring, ctype, iconv
           coverage: none
           tools: composer:v2
       - name: Abhängigkeiten installieren
@@ -164,6 +164,12 @@ jobs:
           vendor/bin/phpstan analyse --no-progress --memory-limit=1G
       - name: Tests gegen PostgreSQL 17
         run: php bin/phpunit
+      # Mit Debug werden zwischen zwei Anfragen mehr Dienste aufgeräumt als im Betrieb. Fehler durch Reste der vorigen
+      # Anfrage zeigen sich deshalb erst ohne Debug (Issue 215).
+      - name: Tests wie im Betrieb (ohne Debug)
+        run: php bin/phpunit
+        env:
+          APP_DEBUG: '0'
 
   frontend:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
