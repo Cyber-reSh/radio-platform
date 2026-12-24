@@ -5,6 +5,7 @@ import { onMounted, ref } from 'vue'
 import { Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import MailSentNotice from '@/components/MailSentNotice.vue'
+import OpenInvitations from '@/components/OpenInvitations.vue'
 import ApplySelect from '@/components/ApplySelect.vue'
 import { api, errorMessage } from '@/api'
 import { formatDateTime } from '@/format'
@@ -20,6 +21,7 @@ const email = ref('')
 const role = ref<MembershipRole>('station_team')
 const invited = ref<string | null>(null)
 const invite = useForm()
+const openInvitations = ref<InstanceType<typeof OpenInvitations> | null>(null)
 const roleChange = ref<string | null>(null)
 const roleOptions: { value: MembershipRole; label: string }[] = [
   { value: 'station_admin', label: 'Sender-Admin' },
@@ -71,7 +73,7 @@ async function sendInvite(): Promise<void> {
   if (!result) return
   invited.value = result.message
   email.value = ''
-  await load()
+  await Promise.all([load(), openInvitations.value?.reload()])
 }
 
 onMounted(load)
@@ -116,6 +118,7 @@ onMounted(load)
       </tbody>
     </table>
   </div>
+  <OpenInvitations v-if="manage" ref="openInvitations" :station="station.slug" />
   <form class="bc-panel__body" @submit.prevent="sendInvite">
     <h3 style="margin-top: 0">Jemanden einladen</h3>
     <ErrorAlert title="Einladung nicht verschickt" :message="invite.error.value" />

@@ -7,6 +7,7 @@ namespace App\Tests\Accounts;
 use App\Accounts\Domain\Invitation;
 use App\Accounts\Domain\Membership;
 use App\Settings\Application\SettingsRegistry;
+use App\Shared\Domain\AuditEvent;
 use App\Shared\Mail\SpamFolderNotice;
 use App\Tests\Support\ApiTestCase;
 use Symfony\Component\Clock\Clock;
@@ -184,6 +185,173 @@ final class InvitationTest extends ApiTestCase
         $old = $this->json('GET', '/api/invitations/'.$token);
         $this->assertStatus(200);
         self::assertSame('neu@example.org', $old['email']);
+    }
+
+    /** Issue 197: Wer einlädt, sieht, wer noch nicht angenommen hat. */
+    public function testOpenInvitationsAreListedForThoseWhoMayInvite(): void
+    {
+        $clock = new MockClock('2026-12-16 10:00:00');
+        Clock::set($clock);
+        $station = $this->createStation();
+        $this->createStation('luebeck', 'Radio Lübeck');
+        $operator = $this->createUser();
+        $this->login($operator);
+        $this->invite('fremd@example.org', 'luebeck');
+        $this->invite('angenommen@example.org');
+        $this->em()->getRepository(Invitation::class)->findOneBy(['email' => 'angenommen@example.org'])?->accept($clock->now());
+        $this->em()->flush();
+        $this->invite('alt@example.org');
+        $clock->modify('+169 hours');
+        $this->login($operator);
+        $this->invite('neu@example.org', role: 'station_admin');
+
+        $open = $this->json('GET', '/api/invitations?station=visador')['invitations'];
+        $this->assertStatus(200);
+        self::assertSame(['neu@example.org', 'alt@example.org'], array_column($open, 'email'), 'Die neueste zuerst, angenommene und fremde fehlen.');
+        self::assertSame([false, true], array_column($open, 'expired'));
+        unset($open[0]['id']);
+        self::assertSame([
+            'email' => 'neu@example.org', 'role' => 'station_admin', 'role_label' => 'Sender-Admin', 'invited_by' => 'Test Betrieb',
+            'created_at' => $clock->now()->format(\DATE_ATOM), 'expires_at' => $clock->now()->modify('+168 hours')->format(\DATE_ATOM), 'expired' => false,
+        ], $open[0]);
+        self::assertSame([], $this->json('GET', '/api/invitations')['invitations'], 'Ohne Sender: Einladungen in den Betrieb.');
+
+        $team = $this->createUser('team@example.org', false);
+        $this->addMember($team, $this->fresh($station), Membership::ROLE_STATION_TEAM);
+        $this->login($team);
+        $this->json('GET', '/api/invitations?station=visador');
+        $this->assertStatus(403);
+        $this->json('GET', '/api/invitations');
+        $this->assertStatus(403);
+        $this->client->request('POST', '/api/logout');
+        $this->json('GET', '/api/invitations?station=visador');
+        $this->assertStatus(401);
+    }
+
+    public function testRevokedInvitationIsUseless(): void
+    {
+        $this->createStation();
+        $this->login($this->createUser());
+        $token = $this->invite('vertippt@example.org');
+        $id = $this->openIds()[0];
+
+        $this->json('DELETE', '/api/invitations/'.$id);
+        $this->assertStatus(204);
+        self::assertSame([], $this->openIds());
+        self::assertSame(1, $this->audited('invitation.revoked', ['email' => 'vertippt@example.org', 'role' => 'station_team']));
+        $gone = $this->json('DELETE', '/api/invitations/'.$id);
+        $this->assertStatus(404);
+        self::assertStringContainsString('schon angenommen oder zurückgezogen', $gone['error']['message']);
+        $this->json('POST', '/api/invitations/keine-kennung/resend');
+        $this->assertStatus(404);
+
+        $this->client->request('POST', '/api/logout');
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $token]);
+        $this->assertStatus(404);
+    }
+
+    /** Der neue Link ersetzt den alten: Sonst bliebe nach dem Zurückziehen ein zweiter Link gültig. */
+    public function testResendingSendsANewLinkAndEndsTheOldOne(): void
+    {
+        $clock = new MockClock('2026-12-16 10:00:00');
+        Clock::set($clock);
+        $this->createStation();
+        $operator = $this->createUser();
+        $this->login($operator);
+        $old = $this->invite('neu@example.org', role: 'station_admin');
+        $clock->modify('+169 hours');
+        $this->login($operator);
+
+        $body = $this->json('POST', '/api/invitations/'.$this->openIds()[0].'/resend');
+        $this->assertStatus(201);
+        self::assertStringContainsString('neu@example.org eine Einladung geschickt', $body['message']);
+        self::assertStringEndsWith(SpamFolderNotice::TEXT, $body['message']);
+        $new = $this->mailToken('/invite#');
+        self::assertCount(1, $this->openIds());
+        self::assertSame(1, $this->audited('invitation.resent', ['email' => 'neu@example.org', 'role' => 'station_admin']));
+
+        $this->client->request('POST', '/api/logout');
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $old]);
+        $this->assertStatus(404);
+        $info = $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $new]);
+        self::assertSame(['Sender-Admin', $clock->now()->modify('+168 hours')->format(\DATE_ATOM)], [$info['role_label'], $info['expires_at']]);
+    }
+
+    public function testInvitingAgainReplacesTheOpenInvitationOfTheStation(): void
+    {
+        $this->createStation();
+        $this->createStation('luebeck', 'Radio Lübeck');
+        $this->login($this->createUser());
+        $elsewhere = $this->invite('neu@example.org', 'luebeck');
+        $admin = $this->invite('neu@example.org', role: 'station_admin');
+        $this->invite('neu@example.org', role: 'station_team');
+        self::assertCount(1, $this->openIds());
+
+        $this->client->request('POST', '/api/logout');
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $admin]);
+        $this->assertStatus(404, 'Der Link mit der alten Rolle gilt nicht mehr.');
+        $this->json('GET', '/api/invitation', null, ['X-Link-Token' => $elsewhere]);
+        $this->assertStatus(200, 'Einladungen anderer Sender bleiben.');
+    }
+
+    /** Fremde Einladungen sehen aus wie keine; auch ihre Adresse verrät die Antwort nicht. */
+    public function testOnlyThoseWhoMayInviteCanResendAndRevoke(): void
+    {
+        $station = $this->createStation();
+        $this->createStation('luebeck', 'Radio Lübeck');
+        $this->login($this->createUser());
+        $this->invite('fremd@example.org', 'luebeck');
+        $this->json('POST', '/api/invitations', ['email' => 'betreiber@example.org', 'role' => 'operator']);
+        $this->invite('eigen@example.org');
+        $foreign = [...$this->openIds('luebeck'), ...$this->openIds(null)];
+        self::assertCount(2, $foreign);
+
+        $admin = $this->createUser('admin@example.org', false);
+        $this->addMember($admin, $this->fresh($station), Membership::ROLE_STATION_ADMIN);
+        $this->login($admin);
+        foreach ($foreign as $id) {
+            foreach ([['DELETE', ''], ['POST', '/resend']] as [$method, $action]) {
+                $body = $this->json($method, '/api/invitations/'.$id.$action);
+                $this->assertStatus(404);
+                self::assertStringNotContainsString('luebeck', $body['error']['message']);
+            }
+        }
+        $this->json('DELETE', '/api/invitations/'.$this->openIds()[0]);
+        $this->assertStatus(204);
+        self::assertSame(2, $this->em()->getRepository(Invitation::class)->count(['acceptedAt' => null]));
+
+        $this->client->request('POST', '/api/logout');
+        $this->json('POST', '/api/invitations/'.$foreign[0].'/resend');
+        $this->assertStatus(401);
+        $this->json('DELETE', '/api/invitations/'.$foreign[0]);
+        $this->assertStatus(401);
+    }
+
+    /** Lädt ein und gibt das Token aus der Mail zurück. */
+    private function invite(string $email, string $station = 'visador', string $role = 'station_team'): string
+    {
+        $this->json('POST', '/api/invitations', ['email' => $email, 'role' => $role, 'station' => $station]);
+        $this->assertStatus(201);
+
+        return $this->mailToken('/invite#');
+    }
+
+    /** @return list<string> */
+    private function openIds(?string $station = 'visador'): array
+    {
+        $body = $this->json('GET', '/api/invitations'.($station !== null ? '?station='.$station : ''));
+        $this->assertStatus(200);
+
+        return array_column($body['invitations'], 'id');
+    }
+
+    /** @param array<string, string> $data */
+    private function audited(string $action, array $data): int
+    {
+        return \count(array_filter(
+            $this->em()->getRepository(AuditEvent::class)->findBy(['action' => $action]),
+            static fn (AuditEvent $e): bool => array_intersect_assoc($data, $e->data()) === $data,
+        ));
     }
 
     public function testExistingUserIsAddedDirectly(): void

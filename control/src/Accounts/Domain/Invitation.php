@@ -15,6 +15,9 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\UniqueConstraint(name: 'invitations_token_key', columns: ['token_hash'])]
 class Invitation
 {
+    public const ROLE_OPERATOR = 'operator';
+    public const ROLE_LABELS = [self::ROLE_OPERATOR => 'Betrieb'] + Membership::ROLE_LABELS;
+
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
     private Uuid $id;
@@ -46,6 +49,11 @@ class Invitation
         $this->createdAt = $createdAt;
     }
 
+    public function id(): Uuid
+    {
+        return $this->id;
+    }
+
     public function email(): string
     {
         return $this->email;
@@ -56,10 +64,15 @@ class Invitation
         return $this->station;
     }
 
-    /** operator, station_admin oder station_team */
+    /** operator oder eine der Rollen aus Membership::ROLES */
     public function role(): string
     {
         return $this->role;
+    }
+
+    public function roleLabel(): string
+    {
+        return self::ROLE_LABELS[$this->role] ?? $this->role;
     }
 
     public function invitedBy(): ?User
@@ -67,14 +80,25 @@ class Invitation
         return $this->invitedBy;
     }
 
+    public function createdAt(): \DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+
     public function expiresAt(): \DateTimeImmutable
     {
         return $this->expiresAt;
     }
 
+    /** Noch nicht angenommen, auch wenn die Frist um ist. */
+    public function isOpen(): bool
+    {
+        return $this->acceptedAt === null;
+    }
+
     public function isUsable(\DateTimeImmutable $now): bool
     {
-        return $this->acceptedAt === null && $now < $this->expiresAt;
+        return $this->isOpen() && $now < $this->expiresAt;
     }
 
     public function accept(\DateTimeImmutable $at): void

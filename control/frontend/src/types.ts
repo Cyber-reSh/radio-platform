@@ -120,6 +120,18 @@ export interface Member {
   last_login_at: string | null
 }
 
+/** Einladung, die noch niemand angenommen hat. */
+export interface OpenInvitation {
+  id: string
+  email: string
+  role: string
+  role_label: string
+  invited_by: string | null
+  created_at: string
+  expires_at: string
+  expired: boolean
+}
+
 export interface Setting {
   key: string
   label: string
