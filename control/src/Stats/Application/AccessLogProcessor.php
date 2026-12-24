@@ -47,7 +47,7 @@ final readonly class AccessLogProcessor
             $excluded = 0;
             foreach ($lines as $entry) {
                 $access = $this->parser->parse($entry['line']);
-                $target = $access === null ? null : $this->streams->resolve($access->host, $access->port, $access->path);
+                $target = $access === null ? null : $this->streams->resolve($access);
                 if ($access === null || $target === null) {
                     ++$ignored;
                     continue;

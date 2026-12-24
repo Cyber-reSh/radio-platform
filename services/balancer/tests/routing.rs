@@ -382,3 +382,73 @@ fn ingest_port_by_host() {
     assert_eq!(t.ingest_port("in.radio.example"), None);
     assert_eq!(t.ingest_port("x.wismar.in.radio.example"), None);
 }
+
+/// Gemeinsame Liste mit der Statistik (control/tests/Stats/StreamResolverTest.php): Was der Verteiler abspielt, muss
+/// dort beim selben Stream zählen (Issue 203).
+#[test]
+fn shared_listener_addresses_resolve() {
+    let shared: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/shared/listener-addresses.json"
+    ))
+    .unwrap();
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    let port = |value: &serde_json::Value| value.as_u64().map(|p| u16::try_from(p).unwrap());
+    let list = |name: &str| shared[name].as_array().unwrap().clone();
+
+    let table = RoutingTable {
+        platform_host: text(&shared["platform_host"]).unwrap(),
+        out_domain: text(&shared["out_domain"]).unwrap(),
+        streams: list("streams")
+            .iter()
+            .map(|s| StreamEntry {
+                content_type: text(&s["content_type"]).unwrap(),
+                shoutcast: s["shoutcast"].as_bool().unwrap(),
+                ..stream(
+                    s["station"].as_str().unwrap(),
+                    s["stream"].as_str().unwrap(),
+                )
+            })
+            .collect(),
+        hosts: list("hosts")
+            .iter()
+            .map(|h| HostEntry {
+                host: text(&h["host"]).unwrap(),
+                station: text(&h["station"]).unwrap(),
+            })
+            .collect(),
+        aliases: list("aliases")
+            .iter()
+            .map(|a| {
+                alias(
+                    a["host"].as_str(),
+                    port(&a["port"]),
+                    a["path"].as_str().unwrap(),
+                    to_stream(
+                        a["station"].as_str().unwrap(),
+                        a["stream"].as_str().unwrap(),
+                    ),
+                )
+            })
+            .collect(),
+        ..Default::default()
+    };
+
+    let cases = list("cases");
+    assert!(cases.len() > 30);
+    for case in cases {
+        let host = case["host"].as_str().unwrap();
+        let url = case["url"].as_str().unwrap();
+        let (path, query) = url.split_once('?').unwrap_or((url, ""));
+        let played = match resolve_request(
+            &table,
+            host,
+            port(&case["port"]).unwrap_or(443),
+            path,
+            query,
+        ) {
+            Some(Target::Stream(entry)) => Some(format!("{}/{}", entry.station, entry.stream)),
+            _ => None,
+        };
+        assert_eq!(played, text(&case["stream"]), "{host} {url}");
+    }
+}
