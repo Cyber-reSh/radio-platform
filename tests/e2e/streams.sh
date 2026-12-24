@@ -298,6 +298,11 @@ else
   report $rc "gegenprobe: der browser-prüfer meldet verstöße gegen eine strenge richtlinie" "$out"
   out="$(csp_check --own-policy-pages "http://e2e.out.radio.test/player/$player_id")"
   report $? "oberfläche und popup des players laden ohne verstoß gegen ihre content-security-policy" "$out"
+  # Anmeldung ohne Passwort im selben Browser: einmaliger Link vom Server, danach ein Passkey.
+  link="$("${COMPOSE[@]}" exec -T control php bin/console app:login-link betrieb@example.org | tr -d '\r' | grep -m1 '^https://')"
+  passkey_origin="$(sed -n 's/^  PASSKEY_ORIGIN: //p' "$ROOT/deploy/test/compose.yaml")"
+  out="$(node "$ROOT/tests/e2e/passkey-check.mjs" --base "http://$(container_ip control):8080" --origin "$passkey_origin" --link "$link" 2>&1)"
+  report $? "anmeldelink und passkey melden im browser an" "$out"
 fi
 
 api PATCH "/api/stations/e2e/players/$player_id" '{"enabled":false}' >/dev/null

@@ -38,6 +38,7 @@ security:
         - { path: ^/api/internal/, roles: ROLE_INTERNAL }
         - { path: ^/api/ingest/, roles: ROLE_INGEST }
         - { path: ^/api/(setup|login|meta)$, roles: PUBLIC_ACCESS }
+        - { path: ^/api/login/(link|passkey(/options)?)$, roles: PUBLIC_ACCESS, methods: [POST] }
         - { path: ^/api/password/, roles: PUBLIC_ACCESS }
         - { path: '^/api/shared/[a-f0-9]{64}(/report\.pdf|/logo)?$', roles: PUBLIC_ACCESS, methods: [GET] }
         - { path: ^/api/invitations/[^/]+(/accept)?$, roles: PUBLIC_ACCESS, methods: [GET, POST] }

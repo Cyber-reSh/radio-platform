@@ -28,6 +28,8 @@ x-control-env: &control-env
   PLATFORM_DOMAIN: radio.test
   PLATFORM_HOST: stream.radio.test
   APP_HOST: app.radio.test
+  # Browser geben Passkeys ohne TLS nur auf localhost heraus; dort steht der Prüfer (tests/e2e/passkey-check.mjs).
+  PASSKEY_ORIGIN: http://localhost:18181
   INGEST_HOST: ingest.radio.test
   ORIGIN_PUBLIC_URL: https://origin.radio.test
   ICECAST_INTERNAL_URL: http://icecast:8000

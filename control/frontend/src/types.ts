@@ -8,6 +8,27 @@ export interface Me {
   memberships: { station: string; station_name: string; role: MembershipRole }[]
 }
 
+/** Passkey des eigenen Kontos. */
+export interface Passkey { id: string; name: string; created_at: string; last_used_at: string | null }
+
+/** Aufgabe des Servers für einen neuen Passkey (WebAuthn); Bytes stehen als Base64url darin. */
+export interface CreationOptionsJson {
+  rp: { id: string; name: string }
+  user: { id: string; name: string; displayName: string }
+  challenge: string
+  pubKeyCredParams: { type: 'public-key'; alg: number }[]
+  excludeCredentials?: { type: string; id: string }[]
+  [key: string]: unknown
+}
+
+/** Aufgabe des Servers für die Anmeldung mit einem Passkey. */
+export interface RequestOptionsJson {
+  challenge: string
+  rpId: string
+  allowCredentials?: { type: string; id: string }[]
+  [key: string]: unknown
+}
+
 export interface Meta {
   spam_folder_notice: string
   version: string

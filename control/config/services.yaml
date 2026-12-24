@@ -99,6 +99,10 @@ services:
             $encoderPortsPublic: '%env(ENCODER_PORTS_PUBLIC)%'
             $acmeAliasDomain: '%env(ACME_ALIAS_DOMAIN)%'
 
+    App\Accounts\Application\RelyingParty:
+        arguments:
+            $configuredOrigin: '%env(PASSKEY_ORIGIN)%'
+
     App\Delivery\Application\DnsResolver: '@App\Delivery\Infrastructure\SystemDnsResolver'
 
     App\Sound\Application\SoundAgent: '@App\Sound\Infrastructure\HttpSoundAgent'

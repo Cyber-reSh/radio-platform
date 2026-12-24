@@ -25,6 +25,10 @@ Solange es kein Admin-Konto gibt, führt jede Adresse der Oberfläche auf die Er
 Einrichtungscode, den nur der Betreiber sieht: auf dem Server mit `./deploy.sh setup-code`, lokal mit
 `php bin/console app:setup-code` im Ordner `control/`. Health-, API- und Statuspfade bleiben dabei erreichbar.
 
+Anmelden geht mit Passwort oder mit einem Passkey (Fingerabdruck, Gesicht oder PIN eines Geräts). Passkeys richtet jede Person
+unter „Mein Konto“ ein; dorthin führt der eigene Name oben rechts. Auf dem Server erzeugt `./deploy.sh login-link <E-Mail>`
+einen Link, der ein Konto ein Mal direkt anmeldet, lokal `php bin/console app:login-link <E-Mail>`.
+
 Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README.md](deploy/origin/README.md).
 
 ## Begriffe der Oberfläche
@@ -111,7 +115,8 @@ Aufgeräumt wird nur, was der Lauf selbst angelegt hat (Label `rp-it`, `rp-e2e` 
 
 Der Gesamtlauf öffnet die Oberfläche zusätzlich in einem Browser und meldet jeden Verstoß gegen die Content-Security-Policy:
 alle Seiten angemeldet unter der Richtlinie aus `deploy/origin/compose.yaml` (`TRAEFIK_CSP`), das Popup des Players unter seiner
-eigenen (`tests/e2e/csp-check.mjs`). Dafür braucht der Rechner des Laufs Node 22 oder neuer und Chrome, Chromium oder Edge.
+eigenen (`tests/e2e/csp-check.mjs`). Danach meldet er sich dort über einen Anmeldelink an, richtet einen Passkey ein und kommt damit
+wieder herein (`tests/e2e/passkey-check.mjs`). Dafür braucht der Rechner des Laufs Node 22 oder neuer und Chrome, Chromium oder Edge.
 Fehlt eines davon, meldet der Lauf die Prüfung als übersprungen; mit `CSP_CHECK=required` zählt das als Fehler, so läuft sie in der CI.
 
 ## Version und Tag
