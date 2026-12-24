@@ -11,6 +11,7 @@ use App\Stats\Application\Aggregator;
 use App\Stats\Application\ListenerKeys;
 use App\Stats\Application\PeriodCloser;
 use App\Stats\Domain\ListenerKeyPeriod;
+use App\Stats\Infrastructure\SessionPartitions;
 use App\Tests\Support\ApiTestCase;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
@@ -113,6 +114,26 @@ final class PeriodCloserTest extends ApiTestCase
         $audit = $this->statsDb()->fetchOne("SELECT data FROM audit_events WHERE action = 'stats.version_created'");
         self::assertIsString($audit);
         self::assertStringContainsString('Mindestdauer geändert', $audit);
+    }
+
+    /** Ohne Sitzungen ergäbe das Neuzählen lauter Nullen und löschte die Stundenwerte des Monats. */
+    public function testRecountIsRefusedOnceTheSessionsAreGone(): void
+    {
+        $this->at('2026-12-10 12:00:00');
+        $this->closer()->closeDue();
+        $this->service(SessionPartitions::class)->dropBefore(new \DateTimeImmutable('2026-11-15T00:00:00Z'));
+        $before = $this->statsDb()->fetchOne('SELECT count(*) FROM stats_hourly');
+
+        $this->login($this->createUser());
+        $data = $this->json('POST', '/api/operator/stats/visador/2026-11/versions', ['reason' => 'Neu zählen', 'recount' => true]);
+        $this->assertStatus(409);
+        self::assertIsArray($data);
+        self::assertSame('sessions_deleted', $data['error']['code']);
+        self::assertStringContainsString('retention.session_months', $data['error']['message']);
+        self::assertSame($before, $this->statsDb()->fetchOne('SELECT count(*) FROM stats_hourly'));
+
+        $this->json('POST', '/api/operator/stats/visador/2026-11/versions', ['reason' => 'Ohne Neuzählen', 'recount' => false]);
+        $this->assertStatus(201);
     }
 
     public function testOnlyOperatorCreatesVersionsOfClosedMonths(): void
