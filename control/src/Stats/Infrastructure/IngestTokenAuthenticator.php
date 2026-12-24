@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stats\Infrastructure;
 
+use App\Stats\Application\IngestTokens;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -17,32 +18,12 @@ use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPasspor
 use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 
 /**
- * Meldet Knoten über „Authorization: Bearer <Token>“ an. Die Tokens stehen in INGEST_TOKENS als „knoten=token“,
- * durch Komma getrennt; jedes Token hat mindestens MIN_TOKEN_LENGTH Zeichen.
+ * Meldet Knoten über „Authorization: Bearer <Token>“ an, siehe IngestTokens.
  */
 final class IngestTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
-    public const MIN_TOKEN_LENGTH = 32;
-
-    /** @var array<string, string> Knoten => Token */
-    private array $tokens = [];
-
-    /** Grund, warum INGEST_TOKENS nicht taugt, sonst null. */
-    private ?string $configError = null;
-
-    public function __construct(string $tokens)
+    public function __construct(private readonly IngestTokens $tokens)
     {
-        foreach (array_filter(array_map('trim', explode(',', $tokens))) as $entry) {
-            if (preg_match('~^([a-z0-9][a-z0-9-]{0,62})=(\S+)$~', $entry, $m) !== 1) {
-                $this->configError = 'INGEST_TOKENS enthält einen Eintrag ohne die Form „knoten=token“. Erlaubt sind Kleinbuchstaben, Ziffern und Bindestriche im Namen.';
-                break;
-            }
-            if (\strlen($m[2]) < self::MIN_TOKEN_LENGTH) {
-                $this->configError = \sprintf('Das Token für den Knoten „%s“ in INGEST_TOKENS ist kürzer als %d Zeichen. Erzeuge es mit „openssl rand -hex 32“.', $m[1], self::MIN_TOKEN_LENGTH);
-                break;
-            }
-            $this->tokens[$m[1]] = $m[2];
-        }
     }
 
     public function supports(Request $request): ?bool
@@ -52,18 +33,16 @@ final class IngestTokenAuthenticator extends AbstractAuthenticator implements Au
 
     public function authenticate(Request $request): Passport
     {
-        if ($this->configError !== null) {
-            throw new CustomUserMessageAuthenticationException($this->configError.' Danach control neu starten.');
+        if ($this->tokens->error() !== null) {
+            throw new CustomUserMessageAuthenticationException($this->tokens->error().' Danach control neu starten.');
         }
         $header = (string) $request->headers->get('Authorization', '');
         if (!str_starts_with($header, 'Bearer ')) {
             throw new CustomUserMessageAuthenticationException('Es fehlt das Token im Kopf „Authorization: Bearer …“. Prüfe INGEST_TOKEN in der Umgebung von Vector.');
         }
-        $given = substr($header, 7);
-        foreach ($this->tokens as $node => $token) {
-            if (hash_equals($token, $given)) {
-                return new SelfValidatingPassport(new UserBadge('ingest:'.$node, static fn () => new IngestNode($node)));
-            }
+        $node = $this->tokens->nodeFor(substr($header, 7));
+        if ($node !== null) {
+            return new SelfValidatingPassport(new UserBadge('ingest:'.$node, static fn () => new IngestNode($node)));
         }
 
         throw new CustomUserMessageAuthenticationException('Dieses Token gehört zu keinem Knoten. Trag es in INGEST_TOKENS von control als „knoten=token“ ein oder prüfe INGEST_TOKEN bei Vector.');

@@ -204,6 +204,15 @@ export interface OverviewResponse {
   totals: { stations: number; enabled: number; disturbed: number; listeners: number }
   /** Tägliche Sicherung auf einem anderen Server; null für Konten ohne Betreiber-Rechte. */
   backup: { state: 'ok' | 'warn' | 'error'; label: string; message: string } | null
+  /** Weg der Hörerdaten vom Zugriffsprotokoll in die Statistik; null für Konten ohne Betreiber-Rechte. */
+  ingest: {
+    state: 'ok' | 'warn' | 'error'
+    label: string
+    message: string
+    nodes: { name: string; state: 'ok' | 'warn' | 'error'; last_received_at: string | null }[]
+    /** Lieferungen, die ein neuer Versuch verarbeiten könnte. */
+    retryable: number
+  } | null
   refresh_seconds: number
   stale_after_seconds: number
 }

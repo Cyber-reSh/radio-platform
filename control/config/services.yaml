@@ -63,7 +63,7 @@ services:
             $cityUrl: '%env(GEOIP_CITY_URL)%'
             $asnUrl: '%env(GEOIP_ASN_URL)%'
 
-    App\Stats\Infrastructure\IngestTokenAuthenticator:
+    App\Stats\Application\IngestTokens:
         arguments:
             $tokens: '%env(INGEST_TOKENS)%'
 

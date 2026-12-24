@@ -416,6 +416,11 @@ Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antwortete
   eines falschen Tokens oder zu vieler Zeilen ablehnt. User-Agent, Referer und Pfad kürzt Vector auf
   `VECTOR_MAX_FIELD_LENGTH` Zeichen; Zeilen, die control trotzdem nicht lesen kann, überspringt es und nennt ihre Zahl im
   Log. Prüfen: `docker compose logs vector` und `docker compose logs control`.
+- Der Leitstand zeigt Betreibern unter „Hörerdaten“, wann jeder Knoten zuletzt geliefert hat. Geht ein Hörer und kommt
+  danach `alerts.ingest_silence_minutes` lang keine Zeile an, bekommen alle Betreiber eine Mail. Langes Schweigen allein
+  löst nichts aus, denn eine Zeile entsteht erst am Ende einer Verbindung.
+- Scheitert die Verarbeitung einer Lieferung nach allen Wiederholungen, bleibt sie `stats.failed_batch_days` Tage liegen.
+  Bis dahin startet der Leitstand einen neuen Versuch, danach löscht die Plattform die Rohzeilen samt Adressen.
 - Test: `bash vector/tests/vector.test.sh` (Lieferung mit Ablehnung und Annahme, Kürzen, Drehen, Aufbewahrung).
 - control nimmt die Zeilen unter `/api/ingest/access-log` an, der Worker macht daraus Verbindungen und löscht die
   Rohzeilen samt Adressen. Gezählt wird ohne Bots, Rechenzentren und eigene Prüfadressen; die Muster dafür stehen in

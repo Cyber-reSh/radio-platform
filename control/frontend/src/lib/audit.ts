@@ -48,6 +48,7 @@ export const ACTIONS: Record<string, string> = {
   'report.shared': 'Mediadaten freigegeben',
   'report.share_revoked': 'Freigabe der Mediadaten zurückgenommen',
   'stats.version_created': 'Korrektur der Mediadaten gespeichert',
+  'ingest.retried': 'Gescheiterte Hörerdaten erneut verarbeitet',
   'sound.applied': 'Klang auf Sendung übernommen',
   'sound.enabled': 'Klangbearbeitung eingeschaltet',
   'sound.disabled': 'Klangbearbeitung ausgeschaltet',

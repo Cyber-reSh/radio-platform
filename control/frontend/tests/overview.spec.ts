@@ -34,6 +34,7 @@ function response(stations: OverviewStation[], disturbed = 0): OverviewResponse 
     stations,
     totals: { stations: stations.length, enabled: stations.filter((s) => s.enabled).length, disturbed, listeners: 42 },
     backup: null,
+    ingest: null,
     refresh_seconds: 10,
     stale_after_seconds: 30,
   }
@@ -63,6 +64,41 @@ describe('Leitstand', () => {
     expect(panel.text()).toContain('überfällig')
     expect(panel.text()).toContain('20.12.2026 um 03:15 Uhr')
     expect(panel.find('.rp-status--error').exists()).toBe(true)
+  })
+
+  it('zeigt Betreibern je Knoten den letzten Empfang der Hörerdaten', async () => {
+    const nodes = [
+      { name: 'origin', state: 'ok' as const, last_received_at: '2026-12-24T11:58:00+00:00' },
+      { name: 'edge-1', state: 'warn' as const, last_received_at: null },
+    ]
+    respond({ ...response([station()]), ingest: { state: 'warn', label: 'Knoten liefert nicht', message: 'Vom Knoten „edge-1“ kommt nichts an.', nodes, retryable: 0 } })
+    const panel = (await mountHome()).get('[data-testid="overview-ingest"]')
+    expect(panel.text()).toContain('Vom Knoten „edge-1“ kommt nichts an.')
+    const rows = panel.findAll('[data-testid="ingest-node"]').map((row) => row.text())
+    expect(rows[0]).toMatch(/origin.*24\.12\./)
+    expect(rows[1]).toMatch(/edge-1.*noch nie/)
+    expect(panel.find('button').exists()).toBe(false)
+  })
+
+  it('startet für gescheiterte Lieferungen einen neuen Versuch und meldet das Ergebnis', async () => {
+    const body = { ...response([station()]), ingest: { state: 'warn' as const, label: 'Lieferung gescheitert', message: '2 Lieferungen mit 40 Zeilen ließen sich nicht verarbeiten.', nodes: [], retryable: 2 } }
+    const fetchMock = respond(body)
+    const panel = (await mountHome()).get('[data-testid="overview-ingest"]')
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ queued: 2 }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    await panel.get('button').trigger('click')
+    await flushPromises()
+    const call = fetchMock.mock.calls.map((args) => args as unknown as [string, RequestInit]).find(([url]) => url === '/api/stats/ingest/retry')
+    expect(call?.[1].method).toBe('POST')
+    expect(panel.text()).toContain('2 Lieferungen warten jetzt auf ihre Verarbeitung.')
+  })
+
+  it('zeigt den Grund, wenn der neue Versuch scheitert', async () => {
+    const fetchMock = respond({ ...response([station()]), ingest: { state: 'warn', label: 'Lieferung gescheitert', message: 'x', nodes: [], retryable: 1 } })
+    const panel = (await mountHome()).get('[data-testid="overview-ingest"]')
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { code: 'forbidden', message: 'Das darf nur der Betrieb der Plattform.' } }), { status: 403, headers: { 'Content-Type': 'application/json' } }))
+    await panel.get('button').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('Das darf nur der Betrieb der Plattform.')
   })
 
   it('lässt die Sicherung weg, wenn das Konto sie nicht sehen darf', async () => {

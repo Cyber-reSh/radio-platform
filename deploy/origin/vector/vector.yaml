@@ -5,6 +5,11 @@
 # VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true ein; compose.yaml setzt das.
 data_dir: /var/lib/vector
 
+# Nur im Container erreichbar: Die Gesundheitsprüfung in compose.yaml fragt hier, ob Vector läuft.
+api:
+  enabled: true
+  address: 127.0.0.1:8686
+
 sources:
   access_log:
     type: file
