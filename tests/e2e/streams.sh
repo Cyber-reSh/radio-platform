@@ -149,6 +149,12 @@ set_title() { tools curl -sf -o /dev/null "http://source:$source_password@encode
 wait_for 30 set_title
 report $? "titel gesetzt"
 
+# Der Encoder schaltet den mp3-Stream erst nach dem Verbinden der Quelle von der Stille auf die Durchleitung um.
+passthrough_active() { "${COMPOSE[@]}" logs --no-color encoder 2>&1 | grep 'durchleitung:3\] Switch to quelle' > /dev/null; }
+wait_for 60 passthrough_active
+report $? "der encoder leitet die quelle durch"
+sleep 4
+
 # Vier Hörer gleichzeitig: Die Messungen stören einander nicht. Gemeldet wird in fester Reihenfolge.
 measurements=('mount http://icecast:8000/e2e/aac-low aac HE-AACv2 48' 'mount http://icecast:8000/e2e/aac-high aac LC 128'
   'mount http://icecast:8000/e2e/mp3 mp3 - 128' 'passthrough http://icecast:8000/e2e/mp3 /work/source-128k.mp3')

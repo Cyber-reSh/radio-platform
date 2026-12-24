@@ -15,8 +15,10 @@ ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:3.22}"
 RUN="traefiktest-$$-$RANDOM"
 FAILURES=0
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
+RESULTS="$(mktemp -d)"
 cleanup() {
-  docker rm -f "$RUN-traefik" "$RUN-traefik-bare" "$RUN-backend" > /dev/null 2>&1
+  rm -rf "$RESULTS"
+  docker rm -f "$RUN-traefik" "$RUN-traefik-bare" "$RUN-backend" "$RUN-client" "$RUN-source" "$RUN-source-legacy" > /dev/null 2>&1
   docker volume rm "$RUN-logs" > /dev/null 2>&1
   docker network rm "$RUN" > /dev/null 2>&1
 }
@@ -54,6 +56,10 @@ threading.Thread(target=socketserver.ThreadingTCPServer(("0.0.0.0", 9000), E).se
 docker run -d --name "$RUN-backend" --network "$RUN" --network-alias control --network-alias balancer --network-alias icecast \
   "$PYTHON_IMAGE" python -c "$backend" > /dev/null
 
+# Alle Abrufe kommen aus einem Container, der offen bleibt: Ein eigener Container je Abruf kostet mehr als der Abruf.
+docker run -d --name "$RUN-client" --network "$RUN" -v "$RUN-logs:/logs" "$ALPINE_IMAGE" sleep 3600 > /dev/null
+client() { docker exec "$RUN-client" "$@"; }
+
 # Start wie in compose.yaml: Eingänge aus LEGACY_LISTENER_PORTS, dazu die festen Schalter des Zugriffsprotokolls.
 start="$(sed -n '/^  traefik:/,/^    command:/p' "$ORIGIN/compose.yaml" | sed -n '/- |/,/- traefik$/p' | sed '1d;$d' | sed 's/^        //; s/\$\$/$/g')"
 args=(--entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --entrypoints.web.forwardedHeaders.insecure=true --providers.file.filename=/etc/traefik/dynamic.yml
@@ -73,9 +79,33 @@ $(cat "$ORIGIN/traefik/dynamic.yml")
 YML
 $start" traefik "${args[@]}" > /dev/null
 
-get() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - -U "$3" --header "Host: $2" "http://$RUN-traefik$1" 2>&1; }
+get() { client wget -q -O - -U "$3" --header "Host: $2" "http://$RUN-traefik$1" 2>&1; }
 until=$((SECONDS + 30))
 until get :8040/ stream.radio.test probe | grep -q port= || [ "$SECONDS" -ge "$until" ]; do sleep 1; done
+
+# Zuspielung: Kopf und Ton ohne Längenangabe kommen unverändert beim Gateway an, mit TLS über 443 (Servername) und
+# ohne TLS über INGEST_LEGACY_PORT. Die TLS-Verbindung läuft länger als die Lesefrist von Traefik (60 s); sie beginnt
+# deshalb hier und läuft neben den übrigen Prüfungen, ihr Ergebnis steht weiter unten.
+source_client='import socket, ssl, sys, time
+host, port, tls, seconds = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", int(sys.argv[4])
+raw = socket.create_connection(("traefik", port), timeout=20)
+if tls:
+    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+    raw = ctx.wrap_socket(raw, server_hostname=host)
+head = ("PUT /live HTTP/1.1\r\nHost: %s\r\nAuthorization: Basic c291cmNlOng=\r\nContent-Type: audio/mpeg\r\n\r\n" % host).encode()
+raw.sendall(head)
+sent = len(head); got = b""
+end = time.time() + seconds
+while True:
+    chunk = bytes(range(256)) * 16
+    raw.sendall(chunk); sent += len(chunk)
+    while len(got) < sent:
+        got += raw.recv(65536)
+    if time.time() >= end: break
+    time.sleep(1)
+print("ok" if got.startswith(head) and len(got) == sent else "falsch %d von %d" % (len(got), sent))'
+source() { docker run --rm --name "$1" --network "$RUN" "$PYTHON_IMAGE" python -c "$source_client" "${@:2}" 2>&1; }
+source "$RUN-source" wismar.in.radio.test 443 1 75 > "$RESULTS/source" & source_pid=$!
 
 out="$(get ':8040/visador.mp3?src=radiode' listen.visador.test 'TestPlayer/1.0')"
 [ "$out" = "port=8040 path=/visador.mp3?src=radiode" ]
@@ -87,7 +117,7 @@ out="$(get '/wismar/aac?src=web' stream.radio.test 'Hoerer/2.0')"
 [ "$out" = "port=8080 path=/wismar/aac?src=web" ]
 report $? "hörer-adresse landet beim verteiler" "$out"
 # Die Oberfläche antwortet über HTTPS mit 200 und fiele damit in den Filter der Statuscodes, stünde sie im Protokoll.
-out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-certificate -U 'Browser/1.0' \
+out="$(client wget -q -O - --no-check-certificate -U 'Browser/1.0' \
   --header 'Host: app.radio.test' "https://$RUN-traefik/api/me" 2>&1)"
 [ "$out" = "port=8080 path=/api/me" ]
 report $? "oberfläche antwortet über https" "$out"
@@ -105,7 +135,7 @@ grep -qF 'ORIGIN_BLOCKED_PATH_REGEX: ${ORIGIN_BLOCKED_PATH_REGEX:-(?i)\.xsl$$}' 
 report $? "compose.yaml sperrt in der vorgabe die xsl-seiten von icecast"
 
 # Hinter einem vorgelagerten Proxy kommt die Oberfläche über HTTP mit X-Forwarded-Proto: https an.
-behind_proxy() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - -U 'Browser/1.0' \
+behind_proxy() { client wget -q -S -O - -U 'Browser/1.0' \
   --header 'Host: app.radio.test' --header 'X-Forwarded-Proto: https' "http://$RUN-traefik$1" 2>&1; }
 out="$(behind_proxy /api/me)"
 for header in 'Strict-Transport-Security: max-age=100' 'X-Frame-Options: DENY' 'X-Content-Type-Options: nosniff' 'Referrer-Policy: same-origin' "Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'"; do
@@ -120,7 +150,7 @@ report $? "interne pfade sind hinter dem proxy gesperrt" "$out"
 out="$(get '/mp3?src=web' wismar.out.radio.test 'Hoerer/4.0')"
 [ "$out" = "port=8080 path=/mp3?src=web" ]
 report $? "hörer-adresse je sender über http" "$out"
-out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
+out="$(client wget -q -S -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
   "https://$RUN-traefik/;" 2>&1)"
 grep -q 'port=8080 path=/;' <<< "$out"
 report $? "hörer-adresse je sender über https" "$out"
@@ -149,41 +179,22 @@ for router in out-player out-player-http; do
   grep -q '^      service: control$' <<< "$block" && ! grep -q 'now-playing' <<< "$block"
   report $? "$router führt titel und pegel nicht mehr an control" "$block"
 done
-out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
+out="$(client wget -q -O - --no-check-certificate --header 'Host: wismar.out.radio.test' \
   -U 'Spieler/1.0' "https://$RUN-traefik/player.js" 2>&1)"
 [ "$out" = "port=8080 path=/player.js" ]
 report $? "player-datei über https" "$out"
 
-# Zuspielung: Kopf und Ton ohne Längenangabe kommen unverändert beim Gateway an, mit TLS über 443 (Servername) und
-# ohne TLS über INGEST_LEGACY_PORT. Die TLS-Verbindung läuft länger als die Lesefrist von Traefik (60 s).
-source_client='import socket, ssl, sys, time
-host, port, tls, seconds = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", int(sys.argv[4])
-raw = socket.create_connection(("traefik", port), timeout=20)
-if tls:
-    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
-    raw = ctx.wrap_socket(raw, server_hostname=host)
-head = ("PUT /live HTTP/1.1\r\nHost: %s\r\nAuthorization: Basic c291cmNlOng=\r\nContent-Type: audio/mpeg\r\n\r\n" % host).encode()
-raw.sendall(head)
-sent = len(head); got = b""
-end = time.time() + seconds
-while True:
-    chunk = bytes(range(256)) * 16
-    raw.sendall(chunk); sent += len(chunk)
-    while len(got) < sent:
-        got += raw.recv(65536)
-    if time.time() >= end: break
-    time.sleep(1)
-print("ok" if got.startswith(head) and len(got) == sent else "falsch %d von %d" % (len(got), sent))'
-source() { docker run --rm --network "$RUN" "$PYTHON_IMAGE" python -c "$source_client" "$@" 2>&1; }
-out="$(source wismar.in.radio.test 443 1 75)"
+# Zuspielung über TLS seit dem Start der Prüfungen (oben), über den Altport hier.
+wait "$source_pid"
+out="$(cat "$RESULTS/source")"
 [ "$out" = ok ]
 report $? "zuspielung mit tls über 443 erreicht das gateway, auch nach 75 s" "$out"
-out="$(source wismar.in-legacy.radio.test 8010 0 3)"
+out="$(source "$RUN-source-legacy" wismar.in-legacy.radio.test 8010 0 3)"
 [ "$out" = ok ]
 report $? "zuspielung ohne tls über INGEST_LEGACY_PORT (8010) erreicht das gateway" "$out"
 sleep 2
 
-log="$(docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" cat /logs/access.log 2>&1)"
+log="$(client cat /logs/access.log 2>&1)"
 grep -q '"RequestPath":"/visador.mp3?src=radiode"' <<< "$log" && grep -q '"request_User-Agent":"TestPlayer/1.0"' <<< "$log"
 report $? "zugriffsprotokoll hat pfad samt parametern und user-agent" "$log"
 grep -q '"RouterName":"legacy-8040@file"' <<< "$log" && grep -q '"RouterName":"origin@file\|"RouterName":"origin-http@file' <<< "$log"
@@ -206,7 +217,7 @@ docker run -d --name "$RUN-traefik-bare" --network "$RUN" \
 $(cat "$ORIGIN/traefik/dynamic.yml")
 YML
 exec traefik --entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --providers.file.filename=/etc/traefik/dynamic.yml" > /dev/null
-bare() { docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -O - --header "Host: origin.radio.test" "http://$RUN-traefik-bare$1" 2>&1; }
+bare() { client wget -q -O - --header "Host: origin.radio.test" "http://$RUN-traefik-bare$1" 2>&1; }
 until=$((SECONDS + 30))
 until bare /visador/mp3 | grep -q port= || [ "$SECONDS" -ge "$until" ]; do sleep 1; done
 out="$(bare /visador/mp3)"
@@ -216,7 +227,7 @@ out="$(bare /admin/stats)"
 ! grep -q 'port=' <<< "$out"
 report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX sperrt /admin weiter" "$out"
 # Ohne TRAEFIK_CSP (etwa der laufende Container beim Aktualisieren) antwortet die Oberfläche weiter, nur ohne die Kopfzeile.
-out="$(docker run --rm --network "$RUN" "$ALPINE_IMAGE" wget -q -S -O - --no-check-certificate --header 'Host: app.radio.test' "https://$RUN-traefik-bare/api/me" 2>&1)"
+out="$(client wget -q -S -O - --no-check-certificate --header 'Host: app.radio.test' "https://$RUN-traefik-bare/api/me" 2>&1)"
 grep -q 'port=8080 path=/api/me' <<< "$out" && ! grep -qi 'Content-Security-Policy' <<< "$out"
 report $? "oberfläche ohne TRAEFIK_CSP antwortet ohne die kopfzeile" "$out"
 grep -qF "TRAEFIK_CSP: \"\${TRAEFIK_CSP:-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';" "$ORIGIN/compose.yaml" \
@@ -228,8 +239,8 @@ docker exec "$RUN-traefik" sh -c 'mv /logs/access.log /logs/access.log.old && ki
 sleep 2
 get '/after/rotate' stream.radio.test 'Hoerer/3.0' > /dev/null
 sleep 2
-new="$(docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" cat /logs/access.log 2>&1)"
-grep -q '/after/rotate' <<< "$new" && ! docker run --rm -v "$RUN-logs:/logs" "$ALPINE_IMAGE" grep -q after /logs/access.log.old
+new="$(client cat /logs/access.log 2>&1)"
+grep -q '/after/rotate' <<< "$new" && ! client grep -q after /logs/access.log.old
 report $? "nach usr1 schreibt traefik in die neue datei" "$new"
 [ "$(docker exec "$RUN-traefik" cat /proc/1/comm)" = traefik ]
 report $? "traefik läuft als pid 1"
