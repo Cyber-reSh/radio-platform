@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Stats;
 
 use App\Settings\Application\SettingsRegistry;
+use App\Stats\Application\IngestTokens;
 use App\Stats\Infrastructure\IngestTokenAuthenticator;
 use App\Stats\Infrastructure\ProcessIngestBatchMessage;
 use App\Tests\Support\ApiTestCase;
@@ -140,7 +141,7 @@ final class IngestTest extends ApiTestCase
 
     public function testShortTokenInConfigurationIsExplained(): void
     {
-        $authenticator = new IngestTokenAuthenticator('origin=zu-kurz');
+        $authenticator = new IngestTokenAuthenticator(new IngestTokens('origin=zu-kurz'));
         $request = Request::create('/api/ingest/access-log', 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer zu-kurz']);
         try {
             $authenticator->authenticate($request);
@@ -149,7 +150,7 @@ final class IngestTest extends ApiTestCase
             self::assertStringContainsString('kürzer als 32 Zeichen', $e->getMessageKey());
         }
 
-        $authenticator = new IngestTokenAuthenticator('ohne-gleichheitszeichen');
+        $authenticator = new IngestTokenAuthenticator(new IngestTokens('ohne-gleichheitszeichen'));
         $this->expectExceptionMessage('knoten=token');
         $authenticator->authenticate($request);
     }

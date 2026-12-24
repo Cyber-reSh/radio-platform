@@ -193,6 +193,13 @@ services:
       VECTOR_BATCH_MAX_EVENTS: '1000'
       VECTOR_MAX_FIELD_LENGTH: '1000'
       VECTOR_LOG: warn
+    # Vector meldet sich hier, sobald alle Teile der Konfiguration laufen. Ob Zeilen ankommen, prüft control (Leitstand).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8686/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
     volumes:
       - ../origin/vector/vector.yaml:/etc/vector/vector.yaml:ro
       - traefik-logs:/logs:ro

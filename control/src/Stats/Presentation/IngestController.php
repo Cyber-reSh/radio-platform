@@ -6,6 +6,7 @@ namespace App\Stats\Presentation;
 
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
+use App\Stats\Application\IngestBatches;
 use App\Stats\Infrastructure\IngestNode;
 use App\Stats\Infrastructure\ProcessIngestBatchMessage;
 use Doctrine\DBAL\Connection;
@@ -33,6 +34,7 @@ final readonly class IngestController
         private SettingsRegistry $settings,
         private ClockInterface $clock,
         private LoggerInterface $logger,
+        private IngestBatches $batches,
     ) {
     }
 
@@ -84,6 +86,9 @@ final readonly class IngestController
             ));
         }
 
+        if ($events !== []) {
+            $this->batches->received($node->name, $this->clock->now());
+        }
         if ($lines !== []) {
             $id = Uuid::v7();
             $payload = [];

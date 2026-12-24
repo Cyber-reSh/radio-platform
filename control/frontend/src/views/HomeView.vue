@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import IngestPanel from '@/components/IngestPanel.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import { alertText, sortStations, stateLabel, summaryLine, useOverview } from '@/lib/overview'
 import { session } from '@/session'
@@ -79,11 +80,13 @@ function listeners(value: number | null): string {
     </template>
   </section>
 
+  <IngestPanel v-if="overview.data?.ingest" :ingest="overview.data.ingest" />
+
   <section v-if="overview.data?.backup" class="bc-panel" data-testid="overview-backup">
     <div class="bc-panel__head">
       <h2 class="bc-panel__title">Sicherung auf einem anderen Server</h2>
       <StatusIcon :state="overview.data.backup.state" :label="overview.data.backup.label" show-label />
     </div>
-    <p class="bc-panel__body rp-overview-backup">{{ overview.data.backup.message }}</p>
+    <p class="bc-panel__body rp-overview-text">{{ overview.data.backup.message }}</p>
   </section>
 </template>
