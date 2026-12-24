@@ -82,12 +82,18 @@ final readonly class PlayerOptions
         if ($o['stream'] === null || $o['stream'] === '') {
             $this->fail('stream', 'Bitte wähle den Stream, den der Player spielt.');
         }
-        $o['stream'] = $this->stream($station, $o['stream'], 'stream');
-        $o['fallback_stream'] = $o['fallback_stream'] === null || $o['fallback_stream'] === '' ? null : $this->stream($station, $o['fallback_stream'], 'fallback_stream');
+        // Was schon gespeichert ist, prüft nur PlayerTargets beim Ausliefern: Ein Player bleibt bearbeitbar, auch wenn
+        // seine Domain oder sein Stream inzwischen fehlt (Issue 192).
+        $changed = static fn (string $key): bool => $current === null || $o[$key] !== ($current[$key] ?? null);
+        $o['stream'] = $changed('stream') ? $this->stream($station, $o['stream'], 'stream') : $o['stream'];
+        $o['fallback_stream'] = $o['fallback_stream'] === '' ? null : $o['fallback_stream'];
+        if ($o['fallback_stream'] !== null && $changed('fallback_stream')) {
+            $o['fallback_stream'] = $this->stream($station, $o['fallback_stream'], 'fallback_stream');
+        }
         if ($o['host'] !== null && (!\is_string($o['host']) || preg_match('~^[a-z0-9.-]{1,253}$~', $o['host']) !== 1)) {
             $this->fail('host', 'Die Adresse des Players muss ein Hostname sein, etwa radio.example.org.');
         }
-        if ($o['host'] !== null) {
+        if ($o['host'] !== null && $changed('host')) {
             $custom = $this->em->getRepository(CustomHost::class)->findOneBy(['station' => $station, 'host' => $o['host']]);
             if (!$custom instanceof CustomHost || !$custom->isReady()) {
                 $this->fail('host', \sprintf('Die Domain %s ist bei diesem Sender noch nicht bereit. Warte, bis DNS und Zertifikat unter Adressen geprüft sind, oder nimm die Hörer-Adresse.', $o['host']));

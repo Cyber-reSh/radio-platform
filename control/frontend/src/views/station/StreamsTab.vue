@@ -38,23 +38,35 @@ function streamListenersLine(count: number | undefined): string | null {
   return count === 1 ? '1 Hörer hört gerade genau diesen Stream und bleibt getrennt.' : `${count} Hörer hören gerade genau diesen Stream und bleiben getrennt.`
 }
 
+/** Was mit eingebetteten Playern passiert, die den Stream spielen. */
+function playersLine(stream: StationStream): string {
+  const others = (streams.value ?? []).some((s) => s.enabled && s.template !== stream.template)
+
+  return others
+    ? 'Diese eingebetteten Player spielen den Stream und wechseln danach auf einen anderen, der läuft:'
+    : 'Diese eingebetteten Player spielen den Stream und bleiben danach stumm, denn kein anderer Stream läuft:'
+}
+
 async function toggle(stream: StationStream, enabled: boolean): Promise<void> {
   const listeners = await stationListeners(props.station.slug)
   const perStream = enabled ? null : streamListenersLine(listeners.streams[stream.template])
+  const players = enabled ? [] : (stream.players ?? [])
   const ok = await confirmAction({
     title: enabled ? `${stream.name} einschalten?` : `${stream.name} abschalten?`,
     lines: [
       ...(enabled ? [`Der Stream ist danach unter seinen Adressen erreichbar.`] : [`Die Adressen von ${stream.name} liefern danach keinen Ton mehr.`]),
       ...(perStream ? [perStream] : []),
       ...restartLines(props.station.name, listeners.total),
+      ...(players.length ? [playersLine(stream)] : []),
     ],
+    items: players,
     confirmLabel: enabled ? 'Stream einschalten' : 'Stream abschalten',
     tone: enabled ? 'default' : 'danger',
   })
-  if (ok) await update(stream, { enabled })
+  if (ok) await update(stream, players.length ? { enabled, confirm_players: true } : { enabled })
 }
 
-async function update(stream: StationStream, change: Partial<Pick<StationStream, 'enabled' | 'delivery_mode' | 'shoutcast'>>): Promise<void> {
+async function update(stream: StationStream, change: Partial<Pick<StationStream, 'enabled' | 'delivery_mode' | 'shoutcast'>> & { confirm_players?: true }): Promise<void> {
   error.value = null
   pending.value = stream.template
   try {

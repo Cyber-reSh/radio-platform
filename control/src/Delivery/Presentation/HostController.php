@@ -8,6 +8,7 @@ use App\Accounts\Domain\User;
 use App\Delivery\Application\DnsCheck;
 use App\Delivery\Domain\CustomHost;
 use App\Delivery\Domain\HostAlias;
+use App\Player\Application\PlayerTargets;
 use App\Shared\Application\ApiException;
 use App\Shared\Application\AuditRecorder;
 use App\Shared\Application\PlatformConfig;
@@ -35,6 +36,7 @@ final readonly class HostController
         private StationAccess $access,
         private AuditRecorder $audit,
         private DnsCheck $dns,
+        private PlayerTargets $players,
         private PlatformConfig $platform,
         private ClockInterface $clock,
     ) {
@@ -44,9 +46,10 @@ final readonly class HostController
     public function list(string $slug): JsonResponse
     {
         $station = $this->access->view($slug);
+        $players = $this->players->namesByHost($station);
 
         return new JsonResponse([
-            'hosts' => array_map($this->present(...), $this->hosts($station)),
+            'hosts' => array_map(fn (CustomHost $h): array => $this->present($h) + ['players' => $players[$h->host()] ?? []], $this->hosts($station)),
             'aliases' => array_map(static fn (HostAlias $a) => $a->toArray(), $this->aliases($station)),
             'legacy_ports' => $this->platform->legacyListenerPorts,
             'platform_host' => $this->platform->platformHost,
@@ -129,13 +132,17 @@ final readonly class HostController
     }
 
     #[Route('/api/stations/{slug}/hosts/{id}', name: 'api_hosts_delete', methods: ['DELETE'])]
-    public function delete(string $slug, string $id, #[CurrentUser] User $user): JsonResponse
+    public function delete(string $slug, string $id, Request $request, #[CurrentUser] User $user): JsonResponse
     {
         $station = $this->access->manage($slug);
         $custom = $this->findHost($station, $id);
         $inUse = $this->em->getRepository(HostAlias::class)->count(['station' => $station, 'host' => $custom->host()]);
         if ($inUse > 0) {
             throw ApiException::conflict('host_in_use', \sprintf('Zu %s gehören noch %d bisherige Adressen. Entferne sie zuerst, dann die Domain.', $custom->host(), $inUse));
+        }
+        $players = $this->players->namesByHost($station)[$custom->host()] ?? [];
+        if ($players !== [] && !$request->query->getBoolean('confirm_players')) {
+            throw ApiException::conflict('host_used_by_players', \sprintf('Über %s laufen noch Player: %s. Websites, deren Einbettungscode diese Domain nennt, brauchen danach einen neuen Code aus dem Baukasten. Lade die Seite neu und bestätige das Entfernen.', $custom->host(), PlayerTargets::quoted($players)), ['players' => $players]);
         }
         $this->em->remove($custom);
         $station->touch($this->clock->now());

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import HostsTab from '../src/views/station/HostsTab.vue'
 import MigrationTab from '../src/views/station/MigrationTab.vue'
+import { answerConfirm, confirmState } from '../src/lib/confirm'
 import { breakParts } from '../src/lib/hosts'
 import type { HostsResponse, MigrationResponse, StationDetail } from '../src/types'
 
@@ -55,6 +56,26 @@ describe('Domains', () => {
     expect(wrapper.text()).toContain('Die Domain bleibt vorerst erreichbar.')
     // Die nötigen Einträge stehen wieder da, damit der Sender sie anlegen kann.
     expect(wrapper.find('[data-testid="records-h1"]').exists()).toBe(true)
+  })
+
+  it('nennt beim Entfernen einer Domain die Player darauf und schickt die Bestätigung mit (Issue 192)', async () => {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    const used = { ...hosts.hosts[0]!, players: ['Seitenleiste'] }
+    respond({ '/api/stations/visador/hosts': { ...hosts, hosts: [used, hosts.hosts[1]!] }, '/api/stations/visador/streams': streams }, calls)
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    for (const [host, items, url] of [
+      ['listen.visador.example', ['Seitenleiste'], '/api/stations/visador/hosts/h1?confirm_players=1'],
+      ['radio.visador.example', [], '/api/stations/visador/hosts/h2'],
+    ] as const) {
+      await wrapper.findAll('button').find((b) => b.text().includes(`${host} entfernen`) || b.attributes('title')?.includes(`${host} entfernen`))!.trigger('click')
+      await flushPromises()
+      expect(confirmState.request?.items).toEqual(items)
+      expect(confirmState.request?.lines.some((line) => line.includes('neuen Code'))).toBe(items.length > 0)
+      answerConfirm(true)
+      await flushPromises()
+      expect(calls.filter((c) => c.method === 'DELETE').at(-1)?.url).toBe(url)
+    }
   })
 
   it('zeigt DNS-Prüfung und Altadressen mit ihrem Ziel', async () => {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Stations\Presentation;
 
 use App\Accounts\Domain\User;
+use App\Player\Application\PlayerTargets;
 use App\Shared\Application\ApiException;
 use App\Shared\Application\AuditRecorder;
 use App\Shared\Application\PlatformConfig;
@@ -29,6 +30,7 @@ final readonly class StationController
         private StationAccess $access,
         private StationFactory $factory,
         private StationPresenter $presenter,
+        private PlayerTargets $players,
         private AuditRecorder $audit,
         private Crypto $crypto,
         private PlatformConfig $platform,
@@ -174,7 +176,12 @@ final readonly class StationController
         $streams = $station->streams();
         usort($streams, static fn (StationStream $a, StationStream $b) => $a->template()->sort() <=> $b->template()->sort());
 
-        return new JsonResponse(['streams' => array_map($this->presenter->stream(...), $streams), 'channels' => $this->presenter->channels()]);
+        $players = $this->players->namesByStream($station);
+
+        return new JsonResponse([
+            'streams' => array_map(fn (StationStream $s): array => $this->presenter->stream($s) + ['players' => $players[$s->template()->slug()] ?? []], $streams),
+            'channels' => $this->presenter->channels(),
+        ]);
     }
 
     #[Route('/api/stations/{slug}/streams/{template}', name: 'api_stations_stream_update', methods: ['PATCH'])]
@@ -187,7 +194,12 @@ final readonly class StationController
         }
         $input = JsonInput::of($request);
         if ($input->has('enabled')) {
-            $stream->setEnabled($input->bool('enabled', 'Stream aktiv'));
+            $enabled = $input->bool('enabled', 'Stream aktiv');
+            $players = $stream->isEnabled() && !$enabled ? $this->players->namesByStream($station)[$template] ?? [] : [];
+            if ($players !== [] && !$input->bool('confirm_players', 'Folgen für Player bestätigt')) {
+                throw ApiException::conflict('stream_used_by_players', sprintf('Diesen Stream spielen noch Player: %s. Sie wechseln danach auf einen anderen eingeschalteten Stream; gibt es keinen, bleiben sie stumm. Lade die Seite neu und bestätige das Abschalten.', PlayerTargets::quoted($players)), ['players' => $players]);
+            }
+            $stream->setEnabled($enabled);
         }
         if ($input->has('delivery_mode')) {
             $stream->setDeliveryMode((string) $input->choice('delivery_mode', 'Auslieferung', StationStream::DELIVERY_MODES));

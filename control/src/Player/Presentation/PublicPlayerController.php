@@ -7,6 +7,7 @@ namespace App\Player\Presentation;
 use App\Player\Application\NowPlaying;
 use App\Player\Application\PlayerHosts;
 use App\Player\Application\PlayerScript;
+use App\Player\Application\PlayerTargets;
 use App\Player\Domain\PlayerWidget;
 use App\Reports\Domain\StationBranding;
 use App\Reports\Presentation\ReportController;
@@ -33,6 +34,7 @@ final readonly class PublicPlayerController
         private EntityManagerInterface $em,
         private PlayerHosts $hosts,
         private PlayerScript $script,
+        private PlayerTargets $targets,
         private NowPlaying $nowPlaying,
         private SettingsRegistry $settings,
         private CacheItemPoolInterface $cache,
@@ -70,15 +72,16 @@ final readonly class PublicPlayerController
     {
         $station = $this->station($request);
         $player = $this->player($station, $id);
-        $options = $player->options();
-        $base = $this->hosts->baseUrl($station, \is_string($options['host'] ?? null) ? $options['host'] : null);
+        // Domain und Streams, die gerade erreichbar sind; die gespeicherte Wahl gilt wieder, sobald sie es ist.
+        $host = $this->targets->host($station, $player->options());
+        $base = $this->hosts->baseUrl($station, $host);
         $streams = [];
-        foreach (array_filter([$options['stream'] ?? null, $options['fallback_stream'] ?? null]) as $slug) {
-            $stream = $station->stream((string) $slug);
-            if ($stream !== null) {
-                $streams[(string) $slug] = ['url' => $base.'/'.$slug.'?src='.rawurlencode($player->src()), 'type' => $stream->template()->contentType()];
-            }
+        foreach ($this->targets->streams($station, $player->options()) as $stream) {
+            $slug = $stream->template()->slug();
+            $streams[$slug] = ['url' => $base.'/'.$slug.'?src='.rawurlencode($player->src()), 'type' => $stream->template()->contentType()];
         }
+        $slugs = array_keys($streams);
+        $options = ['host' => $host, 'stream' => $slugs[0] ?? null, 'fallback_stream' => $slugs[1] ?? null] + $player->options();
         $branding = $this->em->getRepository(StationBranding::class)->findOneBy(['station' => $station]);
 
         return $this->json([
@@ -90,7 +93,7 @@ final readonly class PublicPlayerController
             'levels_url' => $base.'/now-playing/levels.json',
             'station' => ['name' => $station->name(), 'logo_url' => $branding?->logo() !== null ? $base.'/player/logo' : null],
             'options' => $options,
-            'streams' => $streams,
+            'streams' => $streams === [] ? new \stdClass() : $streams,
             'timing' => [
                 'poll_seconds' => $this->settings->int('player.poll_seconds'),
                 'retry_delays' => array_map('intval', $this->settings->list('player.retry_delays')),
@@ -139,7 +142,7 @@ final readonly class PublicPlayerController
             return self::edgeCached($this->json($data), $ttl * 1000, $staleMs);
         }
         $data = $this->nowPlaying->for($station, $length, $listeners);
-        $base = $this->hosts->baseUrl($station, \is_string($options['host'] ?? null) ? $options['host'] : null);
+        $base = $this->hosts->baseUrl($station, $this->targets->host($station, $options));
         $data['station']['logo_url'] = $data['station']['has_logo'] ? $base.'/player/logo' : null;
         unset($data['station']['has_logo']);
         if ($ttl > 0) {

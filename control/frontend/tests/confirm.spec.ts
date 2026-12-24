@@ -241,6 +241,29 @@ describe('Rückfragen mit Folgen in Zahlen', () => {
     expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ url: '/api/stations/visador/streams/aac-high', body: { enabled: false } })
   })
 
+  it('nennt beim Abschalten die Player, die den Stream spielen, und schickt die Bestätigung mit', async () => {
+    const base = { mount: '', aac_profile: null, bitrate: 128, passthrough: false, delivery_mode: 'redirect', url: '', url_http: '', playlists: { m3u: '', pls: '' }, legacy: { url: '', m3u: '', pls: '' }, shoutcast: false, shoutcast_urls: null, urls: [] }
+    const mp3 = { ...base, template: 'mp3', name: 'MP3 128 kbps', codec: 'mp3', enabled: true, players: ['Seitenleiste', 'Startseite'] } as unknown as StationStream
+    const aac = { ...base, template: 'aac-high', name: 'AAC-LC 128 kbps', codec: 'aac', enabled: true, players: [] } as unknown as StationStream
+    const calls = respond({ '/api/stations/visador/streams': { streams: [mp3, aac] }, '/api/stations/visador/live': live(0, {}) })
+    const wrapper = mount(StreamsTab, { props: { station, manage: true } })
+    await flushPromises()
+    await wrapper.get('[data-testid="stream-mp3"] input[type="checkbox"]').setValue(false)
+    let question = await nextQuestion()
+    expect(question.items).toEqual(['Seitenleiste', 'Startseite'])
+    expect(question.lines.at(-1)).toContain('wechseln danach auf einen anderen')
+    answerConfirm(true)
+    await flushPromises()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false, confirm_players: true })
+
+    respond({ '/api/stations/visador/streams': { streams: [mp3, { ...aac, enabled: false }] }, '/api/stations/visador/live': live(0, {}) })
+    const last = mount(StreamsTab, { props: { station, manage: true } })
+    await flushPromises()
+    await last.get('[data-testid="stream-mp3"] input[type="checkbox"]').setValue(false)
+    question = await nextQuestion()
+    expect(question.lines.at(-1)).toContain('bleiben danach stumm')
+  })
+
   it('ändert die Auslieferung erst mit Übernehmen', async () => {
     const stream = { template: 'mp3', name: 'MP3 128 kbps', mount: '/visador/mp3', codec: 'mp3', aac_profile: null, bitrate: 128, passthrough: true, enabled: true, delivery_mode: 'redirect', url: '', url_http: '', playlists: { m3u: '', pls: '' }, legacy: { url: '', m3u: '', pls: '' }, shoutcast: false, shoutcast_urls: null, urls: [] } as StationStream
     const calls = respond({ '/api/stations/visador/streams': { streams: [stream] } })

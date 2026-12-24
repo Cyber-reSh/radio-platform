@@ -10,7 +10,7 @@ import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
 import { describedBy } from '@/lib/fieldError'
-import { changedOptions, contrastWarning, cornerLabels, formLabels, meterLabels, previewConfig, styleLabels, themeLabels } from '@/lib/players'
+import { changedOptions, contrastWarning, cornerLabels, formLabels, meterLabels, previewConfig, styleLabels, targetWarnings, themeLabels } from '@/lib/players'
 import { RadioPlayer } from '@/player/element'
 import type { NowPlayingData, PlayerOptions } from '@/player/types'
 import type { PlayersResponse, PlayerWidget, StationDetail, StationStream } from '@/types'
@@ -32,6 +32,7 @@ const saveForm = useForm()
 
 const selected = computed(() => data.value?.players.find((p) => p.id === selectedId.value) ?? null)
 const warning = computed(() => (draft.value ? contrastWarning(draft.value.options) : null))
+const unreachable = computed(() => (data.value && draft.value ? targetWarnings(draft.value.options, data.value.embed, streams.value) : []))
 const dirty = computed(() => {
   const p = selected.value
   const d = draft.value
@@ -247,6 +248,7 @@ function streamLabel(s: StationStream): string {
 
           <fieldset class="rp-builder__group" :disabled="!manage">
             <legend>Inhalt</legend>
+            <div v-if="unreachable.length" class="bc-alert bc-alert--warn" role="status" data-testid="player-targets"><p v-for="line in unreachable" :key="line">{{ line }}</p></div>
             <div class="bc-formgrid">
               <label for="player-name">Name</label>
               <div>
@@ -288,12 +290,13 @@ function streamLabel(s: StationStream): string {
                 <input id="player-volume" v-model.number="draft.options.volume" type="range" min="0" max="100" step="5" />
                 <span class="rp-mono">{{ draft.options.volume }} %</span>
               </div>
-              <template v-if="data.embed.hosts.length">
+              <template v-if="data.embed.hosts.length || draft.options.host">
                 <label for="player-host">Adresse</label>
                 <div>
                   <select id="player-host" v-model="draft.options.host" class="bc-input" :aria-invalid="!!fieldError('host')" :aria-describedby="describedBy(fieldError('host'), 'player-host')">
                     <option :value="null">Hörer-Adresse ({{ data.embed.base_url.replace('https://', '') }})</option>
                     <option v-for="h in data.embed.hosts" :key="h" :value="h">{{ h }}</option>
+                    <option v-if="draft.options.host && !data.embed.hosts.includes(draft.options.host)" :value="draft.options.host" disabled>{{ draft.options.host }} (nicht erreichbar)</option>
                   </select>
                   <FieldError for-id="player-host" :message="fieldError('host')" />
                 </div>
