@@ -76,6 +76,10 @@ meta_version="$(api GET /api/meta | json 'd["version"]')"
 report $? "oberfläche nennt die version aus VERSION" "gemeldet: $meta_version"
 api POST /api/stations '{"slug":"e2e","name":"E2E-Sender"}' >/dev/null
 report $? "sender angelegt"
+# Doppelt abgeschickt (Issue 196): Vier gleiche Anfragen gleichzeitig ergeben einen Eintrag und drei verständliche Hinweise.
+out="$(tools sh -c 'for i in 1 2 3 4; do curl -sS -o "/work/double-$i" -w "%{http_code}\n" -b /work/cookies -H "Content-Type: application/json" --data "{\"slug\":\"e2e-double\",\"name\":\"Doppelt\",\"codec\":\"mp3\",\"bitrate\":128,\"samplerate\":44100,\"channels\":2,\"add_to_new_stations\":false}" http://control:8080/api/stream-templates & done; wait' | sort | tr '\n' ' ')"
+[ "$out" = '201 409 409 409 ' ]
+report $? "vier gleiche anfragen gleichzeitig: eine gilt, drei bekommen einen hinweis" "$out"
 api PATCH /api/stations/e2e '{"source_codec":"mp3","source_bitrate":128}' >/dev/null
 report $? "quelle als mp3 128 kbps eingetragen"
 # Neue Sender nehmen die Zuspielung nur mit TLS an; die Adresse ohne TLS gibt es erst mit der Erlaubnis des Senders.
