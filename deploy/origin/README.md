@@ -96,9 +96,10 @@ weiter und die Hörer bleiben verbunden. Die Encoder starten mit der neuen Versi
 
 So greifen die Teile ineinander:
 
-1. Beim Bau einer Version bildet `.github/workflows/images.yml` eine Kennung aus allem, woraus das Icecast-Abbild
-   entsteht (`bin/content-id` über `icecast/`, `services/`, `.dockerignore` und den Workflow selbst). Gibt es für
-   diese Kennung schon ein Abbild, bekommt es die Tags der neuen Version. Sein Digest bleibt gleich.
+1. Beim Bau einer Version bildet der Bauplan (`bin/image-plan`, aufgerufen von `.github/workflows/images.yml`) eine
+   Kennung aus allem, woraus das Icecast-Abbild entsteht (`bin/content-id` über `icecast/`, `services/` und
+   `.dockerignore`). Gibt es für diese Kennung schon ein Abbild, bekommt es die Tags der neuen Version. Sein Digest
+   bleibt gleich.
 2. `deploy.sh` holt das Abbild über das Tag der Version und nennt es Compose mit seinem Digest. Ist der Digest
    derselbe wie beim laufenden Container und sind dessen Einstellungen gleich, lässt Compose ihn stehen.
    Folgen zwei Versionen so dicht aufeinander, dass der Bau der ersten noch läuft, baut jede ihr eigenes Abbild. Beide

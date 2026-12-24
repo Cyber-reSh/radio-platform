@@ -76,7 +76,7 @@ final class OverviewTest extends LiveTestCase
     /** Die Zustandsdatei liegt am Ort aus BACKUP_STATUS_FILE (.env.test); den Inhalt schreibt sonst der Dienst „backup“. */
     public function testOperatorsSeeTheStateOfTheRemoteBackup(): void
     {
-        $file = \dirname(__DIR__, 2).'/var/test-backup/status.json';
+        $file = str_replace('%kernel.project_dir%', \dirname(__DIR__, 2), (string) $_SERVER['BACKUP_STATUS_FILE']);
         (new Filesystem())->dumpFile($file, (string) json_encode(['state' => 'ok', 'last_success_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 3600), 'size_bytes' => 2048]));
         try {
             $this->login($this->createUser());

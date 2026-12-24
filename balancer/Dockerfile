@@ -11,7 +11,13 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 FROM ${RUST_IMAGE} AS build
 WORKDIR /src
 COPY services/ ./
-RUN cargo build --release --locked -p balancer
+# Geladene Pakete und Übersetztes bleiben im Zwischenspeicher des Baus, den alle Rust-Abbilder teilen (je Prozessorart
+# einer). cargo erkennt Änderungen nur an der Zeit der Dateien. Deshalb hat immer ein Bau allein Zugriff (locked) und
+# setzt die Zeiten des eigenen Quelltexts neu: Die eigenen Programme entstehen jedes Mal frisch, fremde Pakete nur einmal.
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-target-${TARGETARCH},target=/src/target,sharing=locked \
+    find . -path ./target -prune -o -type f -exec touch {} + && cargo build --release --locked -p balancer && install -D target/release/balancer /out/balancer
 
 FROM ${DEBIAN_IMAGE} AS runtime
 RUN apt-get update \
@@ -19,7 +25,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10003 --home-dir /data --shell /usr/sbin/nologin balancer \
  && mkdir -p /data && chown balancer:balancer /data
-COPY --from=build /src/target/release/balancer /usr/local/bin/balancer
+COPY --from=build /out/balancer /usr/local/bin/balancer
 USER balancer
 VOLUME ["/data"]
 EXPOSE 8080

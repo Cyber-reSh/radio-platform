@@ -13,12 +13,15 @@ export ENCODER_IMAGE="${ENCODER_IMAGE:-radio-platform-encoder:test}"
 export ICECAST_IMAGE="${ICECAST_IMAGE:-radio-platform-icecast:test}"
 export BALANCER_IMAGE="${BALANCER_IMAGE:-radio-platform-balancer:test}"
 TOOLS_IMAGE="${TOOLS_IMAGE:-radio-platform-encoder-tools:test}"
-PROJECT="radio-e2e-$$"
+PROJECT="radio-e2e-$$-$RANDOM"
 COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/deploy/test/compose.yaml")
 FAILURES=0
 PASSWORD='E2E-Pruefung-mit-langem-Satz'
 
+RESULTS="$(mktemp -d)"
+
 cleanup() {
+  rm -rf "$RESULTS"
   if [ "$FAILURES" -gt 0 ]; then
     for service in control worker encoder icecast balancer traefik vector; do
       echo "--- Protokoll $service (Ende)"
@@ -146,10 +149,15 @@ set_title() { tools curl -sf -o /dev/null "http://source:$source_password@encode
 wait_for 30 set_title
 report $? "titel gesetzt"
 
-check mount http://icecast:8000/e2e/aac-low aac HE-AACv2 48
-check mount http://icecast:8000/e2e/aac-high aac LC 128
-check mount http://icecast:8000/e2e/mp3 mp3 - 128
-check passthrough http://icecast:8000/e2e/mp3 /work/source-128k.mp3
+# Vier Hörer gleichzeitig: Die Messungen stören einander nicht. Gemeldet wird in fester Reihenfolge.
+measurements=('mount http://icecast:8000/e2e/aac-low aac HE-AACv2 48' 'mount http://icecast:8000/e2e/aac-high aac LC 128'
+  'mount http://icecast:8000/e2e/mp3 mp3 - 128' 'passthrough http://icecast:8000/e2e/mp3 /work/source-128k.mp3')
+pids=()
+for i in "${!measurements[@]}"; do
+  read -r -a args <<< "${measurements[$i]}"
+  ( FAILURES=0; check "${args[@]}"; exit "$FAILURES" ) > "$RESULTS/measurement-$i" 2>&1 < /dev/null & pids+=("$!")
+done
+for i in "${!measurements[@]}"; do wait "${pids[$i]}" || FAILURES=$((FAILURES + 1)); cat "$RESULTS/measurement-$i"; done
 
 [ "$(sql "select count(*) from source_events where type='source_connected'")" -ge 1 ]
 report $? "datenbank: source_connected gespeichert"

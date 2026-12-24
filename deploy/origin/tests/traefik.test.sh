@@ -12,7 +12,7 @@ ORIGIN="${TRAEFIK_TEST_ORIGIN:-$HERE/..}"
 TRAEFIK_IMAGE="${TRAEFIK_IMAGE:-traefik:v3.6}"
 PYTHON_IMAGE="${PYTHON_IMAGE:-python:3.13-alpine}"
 ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:3.22}"
-RUN="traefiktest-$$"
+RUN="traefiktest-$$-$RANDOM"
 FAILURES=0
 report() { if [ "$1" -eq 0 ]; then echo "OK $2"; else echo "FEHLER $2${3:+: $3}"; FAILURES=$((FAILURES + 1)); fi; }
 cleanup() {

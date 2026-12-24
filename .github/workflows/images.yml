@@ -4,6 +4,8 @@
 # Version. Ein Paket, das mit dem GITHUB_TOKEN eines öffentlichen Repositorys hochgeladen wird, ist selbst öffentlich.
 # Deshalb lädt kein Lauf den Encoder hoch (Wächter tests/guards/encoder-not-published.sh), und der Job encoder-guard
 # prüft nach dem Hochladen ohne Anmeldung, dass in GHCR kein Encoder-Abbild abrufbar ist.
+# Alle Jobs laufen auf frischen Rechnern von GitHub, auch wenn CI_RUNNER eigene Runner nennt: Was ausgeliefert wird, kommt
+# so nie mit einem Rechner in Berührung, auf dem vorher Pull Requests liefen. Jede Plattform baut auf ihrem eigenen Prozessor.
 name: Abbilder bauen
 
 on:
@@ -25,10 +27,12 @@ permissions:
 
 jobs:
   version:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
+      images: ${{ steps.plan.outputs.images }}
+      builds: ${{ steps.plan.outputs.builds }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Version bestimmen und mit VERSION abgleichen
@@ -49,88 +53,106 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  public:
+      # GHCR verlangt Kleinbuchstaben, der Kontoname darf Großbuchstaben enthalten.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Welche Abbilder es gibt, welche davon schon mit gleichem Inhalt in GHCR liegen und was noch zu bauen ist.
+      - name: Bauplan aufstellen
+        id: plan
+        env:
+          PLATFORMS: ${{ vars.IMAGE_PLATFORMS || 'linux/amd64,linux/arm64' }}
+        run: bash bin/image-plan "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" "$PLATFORMS" >> "$GITHUB_OUTPUT"
+
+  build:
     needs: version
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # arm64 läuft emuliert und braucht deutlich länger als amd64.
-    timeout-minutes: 150
+    if: needs.version.outputs.builds != '[]'
+    name: ${{ matrix.name }} (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: control
-            file: control/docker/Dockerfile
-          - name: icecast
-            file: icecast/Dockerfile
-            # Alles, woraus dieses Abbild entsteht. Bleibt der Stand von einer Version zur nächsten gleich, bekommt
-            # das vorhandene Abbild die Tags der neuen Version: Sein Digest bleibt gleich, und deploy.sh lässt Icecast
-            # beim Ausrollen weiterlaufen, die Hörer bleiben verbunden. Die Kennung steht auch im Label
-            # radio-platform.content-id: Daran erkennt deploy.sh gleichen Inhalt, wenn zwei Versionen so dicht
-            # aufeinander folgen, dass beide ihr Abbild selbst bauen.
-            content: icecast services .dockerignore .github/workflows/images.yml
-          - name: balancer
-            file: balancer/Dockerfile
-          - name: backup
-            file: backup/Dockerfile
+        include: ${{ fromJSON(needs.version.outputs.builds) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # GHCR verlangt Kleinbuchstaben, der Kontoname darf Großbuchstaben enthalten.
-      - name: Adresse der Abbilder bestimmen
-        id: registry
-        run: echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-      # arm64 für Server wie Oracle A1; gebaut wird über QEMU auf demselben Läufer.
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Kennung des Inhalts bestimmen
-        id: content
-        if: matrix.content
-        env:
-          CONTENT: ${{ matrix.content }}
-          PLATFORMS: ${{ vars.IMAGE_PLATFORMS || 'linux/amd64,linux/arm64' }}
-          IMAGE: ${{ steps.registry.outputs.registry }}/radio-platform-${{ matrix.name }}
-        run: |
-          read -r -a paths <<< "$CONTENT"
-          id="$(bash bin/content-id "$PLATFORMS" "${paths[@]}")"
-          ref="$IMAGE:c-$id"
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
-            echo "reuse=1" >> "$GITHUB_OUTPUT"
-            echo "Das Abbild $ref gibt es schon: Der Inhalt ist unverändert, es bekommt die Tags der neuen Version."
-          else
-            echo "reuse=0" >> "$GITHUB_OUTPUT"
-            echo "Für diesen Inhalt gibt es noch kein Abbild ($ref): Es wird gebaut."
-          fi
-      - name: ${{ matrix.name }} mit der Version kennzeichnen (Inhalt unverändert)
-        if: steps.content.outputs.reuse == '1'
-        env:
-          IMAGE: ${{ steps.registry.outputs.registry }}/radio-platform-${{ matrix.name }}
-          VERSION: ${{ needs.version.outputs.version }}
-          SOURCE: ${{ steps.content.outputs.ref }}
-        run: docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" "$SOURCE"
-      - name: ${{ matrix.name }} bauen und hochladen
-        if: steps.content.outputs.reuse != '1'
+      # Das Abbild einer Plattform bekommt noch keinen Namen, nur seinen Digest. Der Job public fasst die Plattformen
+      # zusammen, wenn alle gebaut sind.
+      - name: Bauen und hochladen
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.file }}
-          platforms: ${{ vars.IMAGE_PLATFORMS || 'linux/amd64,linux/arm64' }}
-          push: true
-          tags: |
-            ${{ steps.registry.outputs.registry }}/radio-platform-${{ matrix.name }}:${{ needs.version.outputs.version }}
-            ${{ steps.registry.outputs.registry }}/radio-platform-${{ matrix.name }}:latest
-            ${{ steps.content.outputs.ref }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
-            ${{ steps.content.outputs.id && format('radio-platform.content-id={0}', steps.content.outputs.id) || '' }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+            ${{ matrix.content && format('radio-platform.content-id={0}', matrix.content) || '' }}
+      - name: Digest merken
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.name }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  public:
+    needs: [version, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    name: ${{ matrix.name }} veröffentlichen
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.images) }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: ${{ !matrix.reuse }}
+        with:
+          pattern: digest-${{ matrix.name }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Bei unverändertem Inhalt (matrix.reuse) bekommt das vorhandene Abbild die Tags der neuen Version: Sein Digest
+      # bleibt gleich, und deploy.sh lässt den Container beim Ausrollen weiterlaufen.
+      - name: Tags der Version setzen
+        env:
+          IMAGE: ${{ matrix.image }}
+          REUSE: ${{ matrix.reuse }}
+          CONTENT: ${{ matrix.content }}
+          PLATFORM_COUNT: ${{ matrix.platforms }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tags=(--tag "$IMAGE:$VERSION" --tag "$IMAGE:latest")
+          if [ "$REUSE" = true ]; then
+            docker buildx imagetools create "${tags[@]}" "$IMAGE:c-$CONTENT"
+            exit 0
+          fi
+          [ -z "$CONTENT" ] || tags+=(--tag "$IMAGE:c-$CONTENT")
+          mapfile -t sources < <(find "$RUNNER_TEMP/digests" -type f -printf "$IMAGE@sha256:%f\n")
+          if [ "${#sources[@]}" -ne "$PLATFORM_COUNT" ]; then
+            echo "::error::Für $IMAGE liegen ${#sources[@]} von $PLATFORM_COUNT Plattformen vor. Sieh im Job „build“ nach, welche fehlt, und starte den Lauf neu."
+            exit 1
+          fi
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
 
   encoder-guard:
     needs: public
