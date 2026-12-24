@@ -30,6 +30,8 @@ use Psr\Clock\ClockInterface;
 final readonly class KpiQuery
 {
     public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'city', 'show'];
+    /** Länge der Abschnitte in stats_quarter_hours, in Sekunden. */
+    private const QUARTER = 900;
     /** Sitzungen, die im Zeitraum liefen: darin begonnene und an seinem Anfang (Parameter) weiterlaufende. */
     private const ACTIVE = 'COALESCE(sum(sessions), 0) + COALESCE(sum(carried_sessions) FILTER (WHERE hour = ?), 0)';
     private const SESSION_GROUPS = ['player' => ['player'], 'device' => ['device'], 'city' => ['country', 'region', 'city']];
@@ -83,14 +85,18 @@ final readonly class KpiQuery
                FROM stats_hourly WHERE '.$where,
             [self::ts($filter->from), ...$params],
         );
-        $sessions = (int) ($row['sessions'] ?? 0);
-        $seconds = (int) ($row['seconds'] ?? 0);
+        $running = $this->stillRunning($filter);
+        $sessions = (int) ($row['sessions'] ?? 0) - $running['sessions'];
+        $seconds = (int) ($row['seconds'] ?? 0) - $running['seconds'];
         $elapsed = $this->elapsedSeconds($filter->from->getTimestamp(), $filter->to->getTimestamp(), $this->recordedFrom($filter));
         $scope = $filter->scope();
         $peak = $scope === null ? null : $this->db->fetchOne(
             'SELECT max(peak_concurrent) FROM stats_quarter_hours WHERE station_id = ? AND scope = ? AND quarter_start >= ? AND quarter_start < ?',
-            [$filter->stationId, $scope, self::ts($filter->from), self::ts($filter->to)],
+            [$filter->stationId, $scope, self::ts($filter->from), self::ts($running['since'] ?? $filter->to)],
         );
+        if ($scope !== null && $running['since'] !== null) {
+            $peak = max((int) $peak, $this->endedPeak($filter, $running['since']));
+        }
 
         $listeners = $this->listeners($filter);
 
@@ -98,12 +104,57 @@ final readonly class KpiQuery
             'sessions' => $sessions,
             'listening_seconds' => $seconds,
             'listening_hours' => round($seconds / 3600, 1),
-            'average_duration_seconds' => self::averageDuration($seconds, (int) ($row['active'] ?? 0)),
+            'average_duration_seconds' => self::averageDuration($seconds, (int) ($row['active'] ?? 0) - $running['active']),
             'average_concurrent' => $elapsed > 0 ? round($seconds / $elapsed, 2) : null,
             'peak_concurrent' => $scope === null || $elapsed === 0 ? null : (int) $peak,
             'listeners' => $listeners['average'],
             'listeners_running' => $listeners['running'],
         ];
+    }
+
+    /**
+     * Anteil der Sitzungen, die zum Zeitpunkt endedBy des Filters noch liefen, an den Stundenwerten; `since` ist der
+     * Beginn der Viertelstunde, ab der die erste von ihnen in den gleichzeitigen Hörern steckt.
+     *
+     * @return array{sessions: int, active: int, seconds: int, since: ?\DateTimeImmutable}
+     */
+    private function stillRunning(StatsFilter $filter): array
+    {
+        if ($filter->endedBy === null) {
+            return ['sessions' => 0, 'active' => 0, 'seconds' => 0, 'since' => null];
+        }
+        [$where, $params] = self::sessionWhere($filter);
+        $row = $this->db->fetchAssociative(
+            'SELECT count(*) FILTER (WHERE s >= x.ws) AS sessions, count(*) AS active, COALESCE(sum(LEAST(s + duration_seconds, x.we) - GREATEST(s, x.ws)), 0) AS seconds,
+                    min(GREATEST(s, x.ws)) AS since
+               FROM (SELECT floor(extract(epoch FROM started_at))::bigint AS s, duration_seconds FROM stats_sessions WHERE '.$where.' AND ended_at > ?) AS r,
+                    (SELECT ?::bigint AS ws, ?::bigint AS we) AS x
+              WHERE s + duration_seconds > x.ws',
+            [...$params, self::ts($filter->endedBy), $filter->from->getTimestamp(), $filter->to->getTimestamp()],
+        ) ?: [];
+        $since = isset($row['since']) ? (int) $row['since'] : null;
+
+        return [
+            'sessions' => (int) ($row['sessions'] ?? 0),
+            'active' => (int) ($row['active'] ?? 0),
+            'seconds' => (int) ($row['seconds'] ?? 0),
+            'since' => $since === null ? null : $filter->from->setTimestamp($since - $since % self::QUARTER),
+        ];
+    }
+
+    /** Höchster Stand gleichzeitiger Hörer von $since bis zum Ende des Zeitraums, nur mit den bis endedBy beendeten Sitzungen. */
+    private function endedPeak(StatsFilter $filter, \DateTimeImmutable $since): int
+    {
+        [$where, $params] = self::sessionWhere($filter);
+
+        // Wer geht und wer im selben Moment kommt, hört nicht gleichzeitig: Abgänge (-1) stehen vor Zugängen.
+        return (int) $this->db->fetchOne(
+            'WITH s AS (SELECT floor(extract(epoch FROM started_at))::bigint AS a, duration_seconds FROM stats_sessions WHERE '.$where.' AND ended_at > ? AND ended_at <= ?),
+                  events AS (SELECT GREATEST(a, ?::bigint) AS at, 1 AS change FROM s WHERE a + duration_seconds > ?::bigint
+                             UNION ALL SELECT a + duration_seconds, -1 FROM s WHERE a + duration_seconds > ?::bigint)
+             SELECT COALESCE(max(level), 0) FROM (SELECT sum(change) OVER (ORDER BY at, change ROWS UNBOUNDED PRECEDING) AS level FROM events) AS levels',
+            [...$params, self::ts($since), self::ts($filter->endedBy ?? $filter->to), $since->getTimestamp(), $since->getTimestamp(), $since->getTimestamp()],
+        );
     }
 
     /** @return list<array<string, string|int|float|null>> */
@@ -327,16 +378,9 @@ final readonly class KpiQuery
         $keys = implode(', ', array_map(static fn (string $c): string => "COALESCE($c, '') AS $c", $columns));
         $from = $filter->from->getTimestamp();
         $to = $filter->to->getTimestamp();
-        $where = 'station_id = ? AND counted AND started_at < ? AND ended_at > ?';
-        $params = [$filter->stationId, self::ts($filter->to), self::ts($filter->from)];
-        if ($filter->streamId !== null) {
-            $where .= ' AND streams->>0 = ?';
-            $params[] = $filter->streamId;
-        }
-        if ($filter->channel !== null) {
-            $where .= ' AND channel = ?';
-            $params[] = $filter->channel;
-        }
+        [$where, $params] = self::sessionWhere($filter);
+        $where .= ' AND ended_at > ?';
+        $params[] = self::ts($filter->from);
         $rows = $this->db->fetchAllAssociative(
             'SELECT '.$keys.',
                     count(*) FILTER (WHERE started_at >= ?) AS sessions,
@@ -349,6 +393,27 @@ final readonly class KpiQuery
         );
 
         return self::shares($rows, $columns);
+    }
+
+    /**
+     * Bedingung für gezählte Sitzungen, die vor dem Ende des Zeitraums begannen, mit Stream und Weg des Filters.
+     *
+     * @return array{string, list<string>}
+     */
+    private static function sessionWhere(StatsFilter $filter): array
+    {
+        $where = 'station_id = ? AND counted AND started_at < ?';
+        $params = [$filter->stationId, self::ts($filter->to)];
+        if ($filter->streamId !== null) {
+            $where .= ' AND streams->>0 = ?';
+            $params[] = $filter->streamId;
+        }
+        if ($filter->channel !== null) {
+            $where .= ' AND channel = ?';
+            $params[] = $filter->channel;
+        }
+
+        return [$where, $params];
     }
 
     /**

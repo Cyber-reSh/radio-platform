@@ -53,7 +53,8 @@ final readonly class StatsController
     {
         $station = $this->access->view($slug);
         [$filter, $group] = $this->filter($station, $request);
-        // Ein laufender Zeitraum wird bis zur letzten vollen Stunde verglichen, der frühere bis zur selben Uhrzeit.
+        // Ein laufender Zeitraum wird bis zur letzten vollen Stunde verglichen, der frühere bis zur selben Uhrzeit und
+        // ohne Sitzungen, die damals um diese Zeit noch liefen: Die von heute fehlen noch.
         $now = $this->clock->now()->setTimezone(new \DateTimeZone(date_default_timezone_get()));
         $until = $filter->to > $now ? $now->setTime((int) $now->format('G'), 0) : null;
         $comparable = $until === null || $until > $filter->from;
@@ -73,8 +74,8 @@ final readonly class StatsController
             // Vergleiche nur, wenn die Erfassung den Vergleichszeitraum abdeckt; sonst null („kein Vergleich“).
             'compared_until' => $comparable ? $until?->format(\DATE_ATOM) : null,
             'compared' => $comparable && $until !== null ? $this->kpis->totals($filter->until($until)) : null,
-            'previous' => $comparable ? $this->covered($filter->previous($until)) : null,
-            'previous_year' => $comparable ? $this->covered($filter->previousYear($until)) : null,
+            'previous' => $comparable ? $this->covered($filter->previous($until, $now)) : null,
+            'previous_year' => $comparable ? $this->covered($filter->previousYear($until, $now)) : null,
             'recorded_since' => $this->kpis->recordedSince($filter->stationId)?->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d'),
             'rows' => $this->kpis->rows($filter, $group),
         ]);
