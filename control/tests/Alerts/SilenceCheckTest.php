@@ -71,13 +71,14 @@ final class SilenceCheckTest extends ApiTestCase
     private function runChecks(): void
     {
         $transport = $this->transport();
-        foreach ($transport->getSent() as $envelope) {
+        $sent = $transport->getSent();
+        $transport->reset();
+        foreach ($sent as $envelope) {
             $message = $envelope->getMessage();
             if ($message instanceof CheckSilenceMessage) {
                 $this->service(CheckSilenceHandler::class)($message);
             }
         }
-        $transport->reset();
     }
 
     private function transport(): InMemoryTransport
@@ -225,6 +226,40 @@ final class SilenceCheckTest extends ApiTestCase
         // Alarme wären nach 60, 160, 260 und 360 Sekunden fällig; der vierte liegt 300 Sekunden nach dem ersten.
         self::assertSame(2, $this->alerts(AlertSent::SOURCE_SILENT));
         self::assertSame(2, $this->alerts(AlertSent::SOUND_BACK));
+    }
+
+    /** Bleibt es still, erinnert die Plattform im selben Abstand wie beim Ausfall der Zuspielung. */
+    public function testOngoingSilenceIsReminded(): void
+    {
+        $this->service(SettingsRegistry::class)->set('alerts.reminder_interval_minutes', 45, null);
+        $this->silenceStarted();
+        $this->clock->sleep(30);
+        $this->runChecks();
+        self::assertSame([2700000], $this->delays());
+        self::assertStringContainsString("Bleibt es still, kommt alle 45 Minuten eine Erinnerung.\n\nViele Grüße", $this->mailText());
+
+        $this->clock->sleep(2700);
+        $this->runChecks();
+        self::assertSame(2, $this->alerts(AlertSent::SOURCE_SILENT));
+        self::assertStringContainsString('seit 16.12.2026 um 11:00 Uhr nur Stille, also seit 46 Minuten.', $this->mailText(1));
+
+        $this->event('silence_ended');
+        $this->clock->sleep(2700);
+        $this->runChecks();
+        self::assertSame(2, $this->alerts(AlertSent::SOURCE_SILENT));
+        self::assertSame([], $this->delays());
+    }
+
+    /** Issue 182: Kommt „wieder Ton“ verspätet an und ist es seitdem erneut still, gibt es keine Entwarnung. */
+    public function testLateSoundReportGivesNoAllClear(): void
+    {
+        $this->silenceStarted();
+        $this->clock->sleep(30);
+        $this->runChecks();
+        self::assertSame(1, $this->alerts(AlertSent::SOURCE_SILENT));
+
+        $this->service(EventHandler::class)->handle('visador', 'silence_ended', $this->clock->now()->modify('-120 seconds'), []);
+        self::assertSame(0, $this->alerts(AlertSent::SOUND_BACK));
     }
 
     public function testPullStationMailNamesTheStreamOfTheSource(): void

@@ -1,9 +1,9 @@
 Hallo,
 
 {% if pull %}
-bei {{ station }} liefert der Stream der Quelle seit {{ since }} nur Stille, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}. Die Verbindung steht.
+bei {{ station }} liefert der Stream der Quelle seit {{ since }} nur Stille, also seit {{ duration }}. Die Verbindung steht.
 {% else %}
-bei {{ station }} kommt vom Sendeprogramm seit {{ since }} nur Stille, also seit {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}. Die Verbindung steht.
+bei {{ station }} kommt vom Sendeprogramm seit {{ since }} nur Stille, also seit {{ duration }}. Die Verbindung steht.
 {% endif %}
 
 Was die Hörer gerade hören: {% if fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
@@ -18,7 +18,7 @@ Bitte prüfe:
 - Ist am Mischpult oder an der Soundkarte im Studio ein Regler zu oder ein Kabel ab?
 {% endif %}
 
-Sobald wieder Ton kommt, läuft von selbst wieder das Programm, und du bekommst eine Entwarnung.
+Sobald wieder Ton kommt, läuft von selbst wieder das Programm, und du bekommst eine Entwarnung.{{ reminder ? ' Bleibt es still, kommt ' ~ reminder ~ ' eine Erinnerung.' }}
 
 Viele Grüße
 {{ platform_name }}

@@ -60,8 +60,8 @@ final class ScriptRendererTest extends ApiTestCase
             self::assertStringContainsString('program = source.available(id="programm_ab_ton", override=true, audible, on_air)', $script);
             self::assertStringContainsString("silence_threshold = -52.\n", $script);
             self::assertStringContainsString("  if not live.is_ready() then\n    awaiting_sound := true\n  end\n  audible.is_ready() and not awaiting_sound()\n", $script);
-            self::assertStringContainsString('send_event("silence_started", [("seconds", "45")])', $script);
-            self::assertStringContainsString('send_event("silence_ended", [])', $script);
+            self::assertStringContainsString('keep_event("silence_started", [("seconds", "45")])', $script);
+            self::assertStringContainsString('keep_event("silence_ended", [])', $script);
             self::assertStringContainsString('thread.run(every=3., check_silence)', $script);
             self::assertSame(2, substr_count($script, "  reset_silence()\n"), 'Verbinden und Trennen setzen die Beobachtung zurück.');
             self::assertLessThan(strpos($script, 'def source_connected('), strpos($script, 'def reset_silence('));
@@ -116,8 +116,8 @@ final class ScriptRendererTest extends ApiTestCase
     {
         $script = $this->render($this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'https://stream.example.org/live.mp3'));
 
-        self::assertStringContainsString("def source_connected(headers) =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist verbunden.\")\n  reset_silence()\n  send_event(\"source_connected\", headers)\nend", $script);
-        self::assertStringContainsString("def source_disconnected() =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist getrennt.\")\n  reset_silence()\n  send_event(\"source_disconnected\", [])\nend", $script);
+        self::assertStringContainsString("def source_connected(headers) =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist verbunden.\")\n  reset_silence()\n  keep_event(\"source_connected\", headers)\nend", $script);
+        self::assertStringContainsString("def source_disconnected() =\n  log.important(label=\"quelle\", \"Die abgeholte Quelle ist getrennt.\")\n  reset_silence()\n  keep_event(\"source_disconnected\", [])\nend", $script);
         self::assertStringContainsString("live.on_connect(synchronous=false, source_connected)\nlive.on_disconnect(synchronous=false, source_disconnected)\n", $script);
         // Die Rückrufe hängen an der Quelle, bevor irgendetwas sie weiterverarbeitet.
         self::assertLessThan(strpos($script, 'live.on_connect('), strpos($script, 'live = input.http('));
@@ -294,6 +294,21 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertSame('0.7071', LiquidsoapExtension::float(0.70710678));
         self::assertSame('0.', LiquidsoapExtension::float(-0.0));
         self::assertSame('-12.', LiquidsoapExtension::float(-12.0));
+    }
+
+    /** Issue 182: Verbinden, Trennen und Stille warten auf die Steuerung; Abstand, Frist und Höchstzahl kommen aus den Einstellungen. */
+    public function testKeptEventsFollowTheSettings(): void
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('encoder.events_retry_seconds', 7, null);
+        $settings->set('encoder.events_keep_hours', 2, null);
+        $settings->set('encoder.events_keep_count', 40, null);
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('thread.run(fast=false, delay=7., every=7., deliver_events)', $script);
+        self::assertStringContainsString('if time() - event.at > 7200. then', $script);
+        self::assertStringContainsString('if list.length(waiting_events()) >= 40 then', $script);
+        self::assertSame(4, substr_count($script, '  keep_event("'), 'Verbinden, Trennen, Stille und ihr Ende warten auf die Steuerung.');
     }
 
     public function testGoldenFixturesAreUpToDate(): void
