@@ -37,7 +37,7 @@ final readonly class RoutingTable
                 continue;
             }
             $enabled[$station->slug()] = true;
-            if ($station->sourceMode() === Station::SOURCE_PUSH) {
+            if ($station->acceptsPush()) {
                 $ingest[] = ['station' => $station->slug(), 'port' => $station->harborPort(), 'plain' => $station->isIngestPlainAllowed()];
             }
             foreach ($station->streams() as $stream) {

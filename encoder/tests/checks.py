@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Einzelprüfungen für encoder/tests/integration.sh. Jede Prüfung gibt eine Zeile „OK …“ oder „FEHLER …“ aus
 und endet mit Exit 0 oder 1."""
+import array
 import base64
 import json
+import math
 import os
 import socket
 import subprocess
@@ -147,6 +149,39 @@ def audible(args, headers=None, name=None):
     ok(name, "%.1f dB über %.0f s" % (mean, measured))
 
 
+def tone(args):
+    """tone URL HERTZ [SEKUNDEN]: Im Stream klingt vor allem ein Sinuston dieser Höhe. So ist hörbar, welche Quelle läuft."""
+    url, hertz = args[0], float(args[1])
+    seconds = int(args[2]) if len(args) > 2 else 4
+    name = "ton %s bei %.0f Hz" % (url.rsplit("8000", 1)[-1], hertz)
+    try:
+        data, _, demuxer = read_stream(url, seconds, skip=2)
+    except OSError as err:
+        fail(name, "Stream nicht abrufbar (%s)" % err)
+    rate = 8000
+    out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *demuxer_args(demuxer), "-i", "pipe:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"], input=data, capture_output=True)
+    samples = array.array("h", out.stdout[:len(out.stdout) // 2 * 2])
+    # Anteil des Tons an der ganzen Leistung, je Viertelsekunde nach Goertzel gerechnet.
+    size, shares = rate // 4, []
+    for start in range(0, len(samples) - size + 1, size):
+        block = samples[start:start + size]
+        total = sum(x * x for x in block)
+        if total == 0:
+            shares.append(0.0)
+            continue
+        factor, last, before = 2 * math.cos(2 * math.pi * hertz / rate), 0.0, 0.0
+        for x in block:
+            last, before = x + factor * last - before, last
+        power = last * last + before * before - factor * last * before
+        shares.append(2 * power / size / total)
+    if len(shares) < seconds * 2:
+        fail(name, "zu wenig Ton im Mitschnitt (%d Bytes)" % len(data))
+    share = sorted(shares)[len(shares) // 2]
+    if share < 0.6:
+        fail(name, "Anteil nur %.0f %%, es läuft etwas anderes" % (share * 100))
+    ok(name, "Anteil %.0f %%" % (share * 100))
+
+
 def event(args):
     """event STATION TYP [TEXT]: Die Steuerung hat die Meldung erhalten; TEXT muss als gültiges UTF-8 darin stehen."""
     station, kind = args[0], args[1]
@@ -265,5 +300,5 @@ def preview(args):
 
 if __name__ == "__main__":
     command, rest = sys.argv[1], sys.argv[2:]
-    {"mount": mount, "passthrough": passthrough, "audible": audible, "event": event, "sound_apply": sound_apply,
+    {"mount": mount, "passthrough": passthrough, "audible": audible, "tone": tone, "event": event, "sound_apply": sound_apply,
      "sound_meters": sound_meters, "preview": preview}[command](rest)

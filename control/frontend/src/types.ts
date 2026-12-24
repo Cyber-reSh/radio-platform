@@ -78,7 +78,12 @@ export interface StationDetail extends StationSummary {
   harbor_port: number
   alert_emails: string[]
   fallback: { name: string; updated_at: string | null } | null
+  /** Zweite Quelle für den Ausfall der Zuspielung; „push“ hat einen eigenen Zugang, „pull“ holt die Plattform ab. */
+  reserve_mode?: ReserveMode
+  reserve_pull_url?: string | null
 }
+
+export type ReserveMode = 'off' | 'push' | 'pull'
 
 export interface StreamUrl { channel: string; label: string; url: string }
 
@@ -136,6 +141,8 @@ export interface Connection {
   password: string
   protocol: 'icecast' | 'shoutcast'
   source_mode: 'push' | 'pull'
+  /** Zugang der Reservequelle; Server und Port teilt sie sich mit der Zuspielung. */
+  reserve?: { mount: string; user: string; password: string } | null
 }
 
 export interface StreamTemplate {
@@ -205,6 +212,9 @@ export type EncoderState = 'running' | 'restarting' | 'stopped' | 'unknown'
 
 export type AlertKind = 'source_down' | 'source_back' | 'source_rejected' | 'source_silent' | 'sound_back' | 'host_missing' | 'encoder_fallback' | 'encoder_current'
 
+/** Was die Hörer gerade hören: Zuspielung, Reservequelle oder Ersatzprogramm (ohne Datei Stille). */
+export type OnAir = 'main' | 'reserve' | 'fallback'
+
 export interface LiveSnapshot {
   listeners: Record<string, number>
   listeners_total: number
@@ -212,6 +222,8 @@ export interface LiveSnapshot {
   source_connected: boolean
   /** Die Quelle ist verbunden und sendet nur Stille. */
   source_silent?: boolean
+  on_air?: OnAir
+  reserve_state?: 'off' | 'disconnected' | 'silent' | 'ready'
   /** Woran die aktuellen Einstellungen scheitern, solange der Encoder mit der vorherigen Fassung läuft. */
   encoder_fallback?: string | null
   current_title: string | null
@@ -251,6 +263,7 @@ export interface OverviewStation {
   listeners_total: number | null
   peak_today: number | null
   source_connected: boolean | null
+  on_air?: OnAir | null
   encoder_state: EncoderState | null
   current_title: string | null
   /** Cover des laufenden Titels; fehlt, solange keins gefunden ist. */

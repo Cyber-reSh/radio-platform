@@ -1,0 +1,2 @@
+Was die Hörer gerade hören: {% if on_air == 'reserve' %}die Reservequelle{% elseif fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
+{%- if on_air != 'reserve' and reserve == 'disconnected' %} Die Reservequelle ist nicht verbunden.{% elseif on_air != 'reserve' and reserve == 'silent' %} Auch die Reservequelle liefert nur Stille.{% endif %}

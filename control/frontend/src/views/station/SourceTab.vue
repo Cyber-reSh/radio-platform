@@ -4,6 +4,7 @@ import { describedBy } from '@/lib/fieldError'
 import { onMounted, ref } from 'vue'
 import CopyField from '@/components/CopyField.vue'
 import FallbackCard from './FallbackCard.vue'
+import ReserveCard from './ReserveCard.vue'
 import SourceGuide from './SourceGuide.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
@@ -66,7 +67,8 @@ async function newPassword(): Promise<void> {
   const { total } = await stationListeners(props.station.slug)
   const ok = await confirmAction({
     title: 'Neues Passwort erzeugen?',
-    lines: ['Das Sendeprogramm wird getrennt und verbindet sich erst wieder, wenn du dort das neue Passwort einträgst. Bis dahin läuft das Ersatzprogramm oder Stille.', ...restartLines(props.station.name, total)],
+    lines: ['Das Sendeprogramm wird getrennt und verbindet sich erst wieder, wenn du dort das neue Passwort einträgst. Bis dahin läuft '
+      + (props.station.reserve_mode && props.station.reserve_mode !== 'off' ? 'die Reservequelle, ohne sie ' : '') + 'das Ersatzprogramm oder Stille.', ...restartLines(props.station.name, total)],
     confirmLabel: 'Neues Passwort erzeugen',
     tone: 'danger',
   })
@@ -87,6 +89,12 @@ async function togglePlain(allowed: boolean): Promise<void> {
   if (connection.value) connection.value = { ...connection.value, ingest_plain_allowed: allowed }
   await loadConnection()
   emit('changed')
+}
+
+/** Mit der Reservequelle kommen ihre Zugangsdaten dazu oder fallen weg. */
+async function reserveChanged(): Promise<void> {
+  emit('changed')
+  await loadConnection()
 }
 
 onMounted(loadConnection)
@@ -209,6 +217,9 @@ onMounted(loadConnection)
         <SourceGuide v-if="connection" :connection="connection" />
       </div>
     </div>
+
+    <hr class="rp-rule" />
+    <ReserveCard :station="station" :manage="manage" :connection="connection" @changed="reserveChanged" />
 
     <hr class="rp-rule" />
     <FallbackCard :station="station" :manage="manage" @changed="emit('changed')" />

@@ -117,6 +117,7 @@ final readonly class SourceDownCheck
             'count' => $count,
             'window' => $minutes === 1 ? 'in der letzten Minute' : \sprintf('in den letzten %d Minuten', $minutes),
             'address' => \is_string($address) && $address !== '' ? $address : 'unbekannt',
+            'reserve_access' => ($events[0]->data()['access'] ?? null) === SourceState::RESERVE,
         ]);
     }
 
@@ -282,6 +283,8 @@ final readonly class SourceDownCheck
             'station' => $station->name(),
             'pull' => $station->sourceMode() === Station::SOURCE_PULL,
             'fallback' => $station->fallbackOriginalName(),
+            'on_air' => $this->source->onAir($station),
+            'reserve' => $this->source->reserve($station),
             'silence_alarm' => $this->settings->int('alerts.silence_after_seconds') > 0,
             'reminder' => $reminder === null ? null : ($reminder < 120 ? 'jede Minute' : \sprintf('alle %d Minuten', intdiv($reminder, 60))),
             'repeat_minutes' => max(1, intdiv($this->settings->int('alerts.repeat_interval_seconds'), 60)),

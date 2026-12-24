@@ -11,6 +11,7 @@ use App\Live\Application\LiveSnapshot;
 use App\Live\Application\StationHealth;
 use App\Player\Domain\CoverArt;
 use App\Settings\Application\SettingsRegistry;
+use App\Stations\Domain\Station;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 
@@ -123,6 +124,32 @@ final class OverviewTest extends LiveTestCase
         self::assertSame(['Zuspielung sendet nur Stille'], $entry['problems']);
     }
 
+    /** Issue 176: Mit der Reservequelle hören die Hörer ein Programm; der Sender braucht trotzdem Aufmerksamkeit. */
+    public function testReserveOnAirIsAHintAndTheStreamCountsAsRunning(): void
+    {
+        $station = $this->createStation('visador');
+        $station->configureReserve(Station::RESERVE_PULL, 'https://example.org/reserve.mp3');
+        $this->connectSource($station, false);
+        foreach ([[SourceEvent::RESERVE_CONNECTED, []], [SourceEvent::RESERVE_SILENCE_ENDED, []], [SourceEvent::ON_AIR, ['source' => 'reserve']]] as [$type, $data]) {
+            $this->em()->persist(new SourceEvent($station, $type, $this->clock->now(), $data));
+        }
+        $this->em()->flush();
+        $this->poller([$this->icecastFixture()], [self::AGENT_RUNNING])->poll();
+        $this->login($this->createUser());
+
+        $body = $this->json('GET', '/api/overview');
+        self::assertSame('warn', $body['stations'][0]['state']);
+        self::assertSame(['Reservequelle auf Sendung, Zuspielung getrennt'], $body['stations'][0]['problems']);
+        self::assertSame('reserve', $body['stations'][0]['on_air']);
+        self::assertSame(0, $body['totals']['disturbed']);
+
+        $live = $this->json('GET', '/api/stations/visador/live')['live'];
+        self::assertSame(['reserve', 'ready', false], [$live['on_air'], $live['reserve_state'], $live['source_connected']]);
+
+        $this->client->request('GET', '/status/visador/shoutcast-7');
+        self::assertStringStartsWith('<html><body>10,1,', (string) $this->client->getResponse()->getContent());
+    }
+
     public function testStaleSnapshotFollowsTheSetting(): void
     {
         $station = $this->createStation('visador');
@@ -187,6 +214,13 @@ final class OverviewTest extends LiveTestCase
 
         self::assertSame(['state' => 'warn', 'problems' => ['Encoder startet neu'], 'stale' => false], $this->health()->assess($station, $snapshot('restarting', false), $now));
         self::assertSame(['state' => 'warn', 'problems' => ['Zustand des Encoders unbekannt', 'Zuspielung kommt in einem anderen Format'], 'stale' => false], $this->health()->assess($station, $snapshot('unknown', true), $now));
+
+        // Ein Stand, den noch die vorige Version gespeichert hat, nennt nicht, was auf Sendung ist.
+        $old = $snapshot('running', false)->toArray();
+        unset($old['on_air'], $old['reserve_state']);
+        self::assertSame('main', LiveSnapshot::fromArray($old)->onAir);
+        self::assertSame('fallback', LiveSnapshot::fromArray(['source_silent' => true] + $old)->onAir);
+        self::assertSame('ok', $this->health()->assess($station, LiveSnapshot::fromArray($old), $now)['state']);
 
         $never = new LiveSnapshot([], 0, 0, '2026-12-16', true, null, null, false, 'running', 0, null);
         self::assertSame(['state' => 'warn', 'problems' => ['Icecast hat noch nicht geantwortet'], 'stale' => true], $this->health()->assess($station, $never, $now));

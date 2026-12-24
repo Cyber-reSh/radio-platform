@@ -135,6 +135,46 @@ final class SourceDownCheckTest extends ApiTestCase
         self::assertSame(1, $this->alerts(AlertSent::SOURCE_DOWN));
     }
 
+    /** Issue 176: Die Mail sagt, ob die Reservequelle übernommen hat, und wenn nicht, warum. */
+    public function testMailTellsWhetherTheReserveTookOver(): void
+    {
+        $this->station->configureReserve(Station::RESERVE_PULL, 'https://example.org/reserve.mp3');
+        $this->em()->flush();
+        $this->event('reserve_connected');
+        $this->event('reserve_silence_ended');
+        $this->event('source_disconnected');
+        $this->clock->sleep(60);
+        $this->runDueChecks();
+        $mail = $this->mailText();
+        self::assertStringContainsString("Was die Hörer gerade hören: die Reservequelle.\n\nBitte prüfe:", $mail);
+        self::assertStringNotContainsString('Ersatzprogramm', $mail);
+
+        $this->event('source_connected');
+        $this->event('reserve_silence_started');
+        $this->clock->sleep(3600);
+        $this->event('source_disconnected');
+        $this->clock->sleep(60);
+        $this->runDueChecks();
+        self::assertStringContainsString("Stille, weil kein Ersatzprogramm hinterlegt ist. Auch die Reservequelle liefert nur Stille.\n\nBitte prüfe:", $this->lastMailText());
+
+        $this->event('source_connected');
+        $this->event('reserve_disconnected');
+        $this->clock->sleep(3600);
+        $this->event('source_disconnected');
+        $this->clock->sleep(60);
+        $this->runDueChecks();
+        self::assertStringContainsString("Stille, weil kein Ersatzprogramm hinterlegt ist. Die Reservequelle ist nicht verbunden.\n\nBitte prüfe:", $this->lastMailText());
+    }
+
+    private function lastMailText(): string
+    {
+        $messages = self::getMailerMessages();
+        $mail = end($messages);
+        self::assertInstanceOf(Email::class, $mail);
+
+        return (string) $mail->getTextBody();
+    }
+
     /** Issue 144: Bei einer abgeholten Quelle nennt die Mail die Quelladresse als Ursache, ein Sendeprogramm gibt es dort nicht. */
     public function testPullStationMailNamesTheSourceAddress(): void
     {

@@ -6,7 +6,7 @@ bei {{ station }} liefert der Stream der Quelle seit {{ since }} nur Stille, als
 bei {{ station }} kommt vom Sendeprogramm seit {{ since }} nur Stille, also seit {{ duration }}. Die Verbindung steht.
 {% endif %}
 
-Was die Hörer gerade hören: {% if fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
+{{ include('mail/_hearing.txt.twig') }}
 
 Bitte prüfe:
 {% if pull %}

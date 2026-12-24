@@ -1,0 +1,90 @@
+{#- Eine Quelle des Senders: die Zuspielung oder die Reservequelle (input, siehe ScriptRenderer). Beide laufen durch denselben Text; Namen der Reserve beginnen mit „reserve_“. -#}
+{% autoescape false %}
+{% if input.reserve %}
+# Beobachtung der Stille der Reservequelle, siehe {{ input.p }}check_silence weiter unten; Zustände wie bei der Zuspielung.
+{% else %}
+# Beobachtung der Stille, siehe check_silence weiter unten. Nach dem Start und nach jedem Verbinden oder Trennen ist der
+# Zustand „unknown“, damit die Steuerung ihn neu erfährt.
+{% endif %}
+{{ input.p }}silence_state = ref("unknown")
+{{ input.p }}silence_ready_at = ref(-1.)
+def {{ input.p }}reset_silence() =
+  {{ input.p }}silence_state := "unknown"
+  {{ input.p }}silence_ready_at := -1.
+end
+
+{% if input.mode == 'pull' %}
+{% if not input.reserve %}
+# Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
+{% endif %}
+def {{ input.event }}_connected(headers) =
+  log.important(label="{{ input.label }}", "{{ input.reserve ? 'Die abgeholte Reservequelle' : 'Die abgeholte Quelle' }} ist verbunden.")
+  {{ input.p }}reset_silence()
+  keep_event("{{ input.event }}_connected", headers)
+end
+
+def {{ input.event }}_disconnected() =
+  log.important(label="{{ input.label }}", "{{ input.reserve ? 'Die abgeholte Reservequelle' : 'Die abgeholte Quelle' }} ist getrennt.")
+  {{ input.p }}reset_silence()
+{% if with_reserve %}
+  {{ input.name }}_title := []
+{% endif %}
+  keep_event("{{ input.event }}_disconnected", [])
+end
+
+{% if input.reserve %}
+# Reservequelle: Die Plattform holt den zweiten Stream dauerhaft ab, damit er bei einem Ausfall sofort bereitsteht.
+{% else %}
+# Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
+{% endif %}
+{{ input.name }} = input.http(id="{{ input.id }}", {{ input.pull_url|liq }})
+{{ input.name }}.on_connect(synchronous=false, {{ input.event }}_connected)
+{{ input.name }}.on_disconnect(synchronous=false, {{ input.event }}_disconnected)
+{% else %}
+{% if input.reserve %}
+# Reservequelle: Ein zweites Sendeprogramm verbindet sich auf Port {{ harbor_port }}, Mount /{{ input.mount }}, mit eigenem Passwort. Sie spricht immer
+# Icecast, weil Shoutcast v1 keinen Mount nennt und beide Zugänge sich nur darin unterscheiden.
+{% else %}
+# Quelle: Das Sendeprogramm verbindet sich auf Port {{ harbor_port }}{% if input.icy %} (Shoutcast v1 auf Port {{ harbor_port + 1 }}){% endif %}, Mount /live.
+{% endif %}
+def {{ input.event }}_auth(login) =
+  accepted = login.password == {{ input.password|liq }}{% if not input.icy %} and login.user == "source"{% endif %}
+
+  if not accepted then
+    send_event("source_rejected", [("user", login.user), ("address", login.address){% if input.reserve %}, ("access", "reserve"){% endif %}])
+  end
+  accepted
+end
+
+def {{ input.event }}_connected(headers) =
+  log.important(label="{{ input.label }}", "{{ input.reserve ? 'Das Sendeprogramm der Reservequelle' : 'Das Sendeprogramm' }} ist verbunden.")
+  {{ input.p }}reset_silence()
+  keep_event("{{ input.event }}_connected", headers)
+end
+
+def {{ input.event }}_disconnected() =
+  log.important(label="{{ input.label }}", "{{ input.reserve ? 'Das Sendeprogramm der Reservequelle' : 'Das Sendeprogramm' }} hat die Verbindung beendet.")
+  {{ input.p }}reset_silence()
+{% if with_reserve %}
+  {{ input.name }}_title := []
+{% endif %}
+  keep_event("{{ input.event }}_disconnected", [])
+end
+
+{% if not input.reserve %}
+# Shoutcast-Quellen melden sich ohne Mountpoint an; Liquidsoap führt sie unter "/".
+{% endif %}
+{{ input.name }} = input.harbor(
+  {{ input.icy ? '"/"' : input.mount|liq }},
+  id="{{ input.id }}",
+  port={{ harbor_port }},
+  auth={{ input.event }}_auth,
+  icy={{ input.icy|liq_bool }},
+  icy_metadata_charset={{ icy_charset|liq }},
+  metadata_charset={{ metadata_charset|liq }},
+  timeout={{ source_timeout|liq_float }},
+  on_connect={{ input.event }}_connected,
+  on_disconnect={{ input.event }}_disconnected
+)
+{% endif %}
+{% endautoescape %}

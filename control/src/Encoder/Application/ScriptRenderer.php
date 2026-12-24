@@ -110,11 +110,10 @@ final readonly class ScriptRenderer
 
         return $this->twig->render('encoder/station.liq.twig', [
             'slug' => $station->slug(),
-            'mode' => $station->sourceMode(),
-            'icy' => $station->sourceProtocol() === Station::PROTOCOL_SHOUTCAST,
             'harbor_port' => $station->harborPort(),
-            'pull_url' => $station->pullUrl() !== null && $this->targets->urlProblem($station->pullUrl()) !== null ? 'http://blocked.invalid/' : $station->pullUrl(),
-            'source_password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
+            'main_input' => $this->mainInput($station),
+            'reserve_input' => $station->hasReserve() ? $this->reserveInput($station) : null,
+            'with_reserve' => $station->hasReserve(),
             'icy_charset' => self::CHARSETS[$this->settings->string('encoder.icy_metadata_charset')] ?? 'ISO-8859-1',
             'metadata_charset' => self::CHARSETS[$this->settings->string('encoder.metadata_charset')] ?? 'UTF-8',
             'source_timeout' => $this->settings->int('encoder.source_timeout_seconds'),
@@ -142,6 +141,52 @@ final readonly class ScriptRenderer
                 'preview_mount' => SoundParameters::PREVIEW_MOUNT,
             ],
         ]);
+    }
+
+    /** @return array<string, mixed> Angaben zur Zuspielung für `_input.liq.twig` und `_sound_gate.liq.twig` */
+    private function mainInput(Station $station): array
+    {
+        return [
+            'reserve' => false,
+            'p' => '',
+            'name' => 'live',
+            'id' => 'quelle',
+            'label' => 'quelle',
+            'event' => 'source',
+            'programme' => 'programm',
+            'mode' => $station->sourceMode(),
+            'icy' => $station->sourceProtocol() === Station::PROTOCOL_SHOUTCAST,
+            'mount' => ltrim(Station::SOURCE_MOUNT, '/'),
+            'pull_url' => $this->pullUrl($station->pullUrl()),
+            'password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
+        ];
+    }
+
+    /** @return array<string, mixed> dieselben Angaben zur Reservequelle; ihre Namen im Skript beginnen mit „reserve“ */
+    private function reserveInput(Station $station): array
+    {
+        $password = $station->reservePasswordEncrypted();
+
+        return [
+            'reserve' => true,
+            'p' => 'reserve_',
+            'name' => 'reserve',
+            'id' => 'reservequelle',
+            'label' => 'reserve',
+            'event' => 'reserve',
+            'programme' => 'reserve',
+            'mode' => $station->reserveMode(),
+            'icy' => false,
+            'mount' => ltrim(Station::RESERVE_MOUNT, '/'),
+            'pull_url' => $this->pullUrl($station->reservePullUrl()),
+            'password' => $password === null ? '' : $this->crypto->decrypt($password),
+        ];
+    }
+
+    /** Noch einmal direkt vor dem Verbinden: Ein Name kann seit dem Speichern ins interne Netz zeigen. */
+    private function pullUrl(?string $url): ?string
+    {
+        return $url !== null && $this->targets->urlProblem($url) !== null ? 'http://blocked.invalid/' : $url;
     }
 
     public static function hash(string $script): string

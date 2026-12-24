@@ -11,6 +11,7 @@ use App\Shared\Application\AuditRecorder;
 use App\Shared\Application\PlatformConfig;
 use App\Shared\Infrastructure\Crypto;
 use App\Shared\Presentation\JsonInput;
+use App\Stations\Application\OwnStreams;
 use App\Stations\Application\StationAccess;
 use App\Stations\Application\StationFactory;
 use App\Stations\Domain\Station;
@@ -35,6 +36,7 @@ final readonly class StationController
         private Crypto $crypto,
         private PlatformConfig $platform,
         private ClockInterface $clock,
+        private OwnStreams $ownStreams,
     ) {
     }
 
@@ -81,15 +83,25 @@ final readonly class StationController
             $protocol = $input->choice('source_protocol', 'Protokoll', [Station::PROTOCOL_ICECAST, Station::PROTOCOL_SHOUTCAST], false) ?? $station->sourceProtocol();
             $pullUrl = $input->has('pull_url') ? $input->string('pull_url', 'Adresse des Streams', false, 500) : $station->pullUrl();
             if ($mode === Station::SOURCE_PULL) {
-                if ($pullUrl === null || !preg_match('~^https?://[^\s/]+~i', $pullUrl)) {
-                    throw ApiException::invalid('Für das Abholen braucht es die Adresse des bestehenden Streams, beginnend mit http:// oder https://.', ['pull_url' => 'Adresse mit http:// oder https://']);
-                }
-                if (($problem = $this->targets->urlProblem($pullUrl)) !== null) {
-                    throw ApiException::invalid($problem, ['pull_url' => $problem]);
-                }
+                $this->requirePullUrl($pullUrl, 'pull_url');
             }
             $station->configureSource($mode, $protocol, $pullUrl);
             $changes[] = 'source';
+        }
+        if ($input->has('reserve_mode') || $input->has('reserve_pull_url')) {
+            $mode = $input->choice('reserve_mode', 'Reservequelle', Station::RESERVE_MODES, false) ?? $station->reserveMode();
+            $pullUrl = $input->has('reserve_pull_url') ? $input->string('reserve_pull_url', 'Adresse der Reservequelle', false, 500) : $station->reservePullUrl();
+            if ($mode === Station::RESERVE_PULL) {
+                $this->requirePullUrl($pullUrl, 'reserve_pull_url');
+                if ($this->ownStreams->contains($station, (string) $pullUrl)) {
+                    throw ApiException::invalid('Das ist der eigene Stream dieses Senders. Fällt die Zuspielung aus, käme darüber nur zurück, was der Sender selbst gerade ausgibt. Trag die Adresse eines anderen Streams ein.', ['reserve_pull_url' => 'Der eigene Stream taugt nicht als Reserve.']);
+                }
+            }
+            $station->configureReserve($mode, $pullUrl);
+            if ($mode === Station::RESERVE_PUSH && $station->reservePasswordEncrypted() === null) {
+                $station->setReservePasswordEncrypted($this->crypto->encrypt(Crypto::randomSecret()));
+            }
+            $changes[] = 'reserve';
         }
         if ($input->has('source_codec') || $input->has('source_bitrate')) {
             $codec = $input->choice('source_codec', 'Format der Zuspielung', Station::CODECS, false) ?? $station->sourceCodec();
@@ -148,11 +160,17 @@ final readonly class StationController
             'host' => $this->platform->ingestHost,
             'port' => $station->harborPort(),
             'shoutcast_port' => $station->harborPort() + 1,
-            'mount' => '/live',
+            'mount' => Station::SOURCE_MOUNT,
             'user' => 'source',
             'password' => $this->crypto->decrypt($station->sourcePasswordEncrypted()),
             'protocol' => $station->sourceProtocol(),
             'source_mode' => $station->sourceMode(),
+            // Die Reserve nutzt Adresse und Port der Zuspielung und unterscheidet sich in Einhängepunkt und Passwort.
+            'reserve' => $station->reserveMode() !== Station::RESERVE_PUSH ? null : [
+                'mount' => Station::RESERVE_MOUNT,
+                'user' => 'source',
+                'password' => $this->crypto->decrypt((string) $station->reservePasswordEncrypted()),
+            ],
         ]);
     }
 
@@ -167,6 +185,22 @@ final readonly class StationController
         $this->em->flush();
 
         return new JsonResponse(['password' => $password, 'message' => 'Das neue Passwort gilt ab sofort. Trag es im Sendeprogramm ein; die laufende Verbindung bleibt bis zum nächsten Neuverbinden bestehen.']);
+    }
+
+    #[Route('/api/stations/{slug}/reserve-password', name: 'api_stations_reserve_password', methods: ['POST'])]
+    public function regenerateReservePassword(string $slug, #[CurrentUser] User $user): JsonResponse
+    {
+        $station = $this->access->manage($slug);
+        if ($station->reserveMode() !== Station::RESERVE_PUSH) {
+            throw ApiException::conflict('reserve_without_access', 'Dieser Sender hat gerade keinen Zugang für eine Reservequelle. Richte sie im Reiter „Zuspielung“ als Sendeprogramm ein, dann gibt es ein Passwort.');
+        }
+        $password = Crypto::randomSecret();
+        $station->setReservePasswordEncrypted($this->crypto->encrypt($password));
+        $station->touch($this->clock->now());
+        $this->audit->record($user, 'station.reserve_password_changed', 'station', $station->slug());
+        $this->em->flush();
+
+        return new JsonResponse(['password' => $password, 'message' => 'Das neue Passwort der Reservequelle gilt ab sofort. Trag es in ihrem Sendeprogramm ein; die Zuspielung behält ihr Passwort.']);
     }
 
     #[Route('/api/stations/{slug}/streams', name: 'api_stations_streams', methods: ['GET'])]
@@ -212,5 +246,16 @@ final readonly class StationController
         $this->em->flush();
 
         return new JsonResponse($this->presenter->stream($stream));
+    }
+
+    /** Prüft eine Adresse, die der Encoder abholen soll; `$field` ist das Feld in der Anfrage, an dem die Meldung steht. */
+    private function requirePullUrl(?string $url, string $field): void
+    {
+        if ($url === null || !preg_match('~^https?://[^\s/]+~i', $url)) {
+            throw ApiException::invalid('Für das Abholen braucht es die Adresse des bestehenden Streams, beginnend mit http:// oder https://.', [$field => 'Adresse mit http:// oder https://']);
+        }
+        if (($problem = $this->targets->urlProblem($url)) !== null) {
+            throw ApiException::invalid($problem, [$field => $problem]);
+        }
     }
 }

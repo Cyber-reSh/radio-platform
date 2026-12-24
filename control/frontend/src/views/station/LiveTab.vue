@@ -26,6 +26,22 @@ const ENCODER: Record<EncoderState, { state: State; label: string }> = {
 /** Eine abgeholte Quelle hat kein Sendeprogramm: Dort holt die Plattform den Stream selbst. */
 const pull = computed(() => props.station.source_mode === 'pull')
 const silent = computed(() => !!live.value?.source_connected && !!live.value.source_silent)
+const onAir = computed<{ state: State; label: string } | null>(() => {
+  switch (live.value?.on_air) {
+    case 'main': return { state: 'ok', label: 'Zuspielung' }
+    case 'reserve': return { state: 'warn', label: 'Reservequelle' }
+    case 'fallback': return { state: 'error', label: props.station.fallback ? `Ersatzprogramm „${props.station.fallback.name}“` : 'Stille, es ist kein Ersatzprogramm hinterlegt' }
+    default: return null
+  }
+})
+const reserve = computed<{ state: State; label: string } | null>(() => {
+  switch (live.value?.reserve_state) {
+    case 'ready': return { state: 'ok', label: 'steht bereit' }
+    case 'silent': return { state: 'warn', label: 'verbunden, es kommt nur Stille' }
+    case 'disconnected': return { state: 'warn', label: props.station.reserve_mode === 'pull' ? 'Stream nicht erreichbar' : 'Sendeprogramm nicht verbunden' }
+    default: return null
+  }
+})
 const sourceLabel = computed(() => {
   const connected = live.value?.source_connected
   if (pull.value) {
@@ -131,15 +147,26 @@ const number = new Intl.NumberFormat('de-DE')
       </div>
 
       <dl class="rp-facts">
+        <template v-if="onAir">
+          <dt>Auf Sendung</dt>
+          <dd><StatusIcon :state="onAir.state" :label="onAir.label" show-label data-testid="live-on-air" /></dd>
+        </template>
         <dt>Zuspielung</dt>
         <dd>
           <StatusIcon :state="live.source_connected && !silent ? 'ok' : 'error'" :label="sourceLabel" show-label data-testid="live-source" />
           <span v-if="silent" class="rp-hint" data-testid="live-silence-hint">
-            · Bis wieder Ton kommt, läuft das Ersatzprogramm.
+            · Bis wieder Ton kommt, läuft {{ live.on_air === 'reserve' ? 'die Reservequelle' : 'das Ersatzprogramm' }}.
             <template v-if="pull">Prüfe, ob du etwas hörst, wenn du die eingetragene Adresse in einem Player öffnest.</template>
             <template v-else>Prüfe, ob im Sendeprogramm ein Titel läuft und der richtige Ausgang gewählt ist.</template>
           </span>
         </dd>
+        <template v-if="reserve">
+          <dt>Reservequelle</dt>
+          <dd>
+            <StatusIcon :state="reserve.state" :label="live.on_air === 'reserve' ? 'auf Sendung' : reserve.label" show-label data-testid="live-reserve" />
+            <span v-if="reserve.state !== 'ok' && live.on_air === 'main'" class="rp-hint"> · Fällt die Zuspielung jetzt aus, {{ station.fallback ? 'läuft das Ersatzprogramm' : 'hören die Hörer Stille' }}.</span>
+          </dd>
+        </template>
         <dt>Encoder</dt>
         <dd>
           <StatusIcon :state="encoder.state" :label="encoder.label" show-label data-testid="live-encoder" />

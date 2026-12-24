@@ -47,7 +47,8 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Adresse der Zuspielung | `<kürzel>.in.<domain>` auf Port 443 mit TLS; ohne TLS `<kürzel>.in-legacy.<domain>` auf Port 8000 |
 | Hörer-Adresse | `<kürzel>.out.<domain>/<format>`, etwa `visador.out.<domain>/mp3`; die bisherige `stream.<domain>/visador/mp3` gilt weiter |
 | Shoutcast-kompatibel | Schalter am Hörer-Stream: Shoutcast-Adresse `/;`, Playlist `listen.pls` und Statusseiten `stats`, `7.html` auf der Hörer-Adresse |
-| Ersatzprogramm | Audiodatei, die läuft, solange die Zuspielung fehlt |
+| Reservequelle | Zweites Programm, das bei einem Ausfall von selbst übernimmt: ein zweites Sendeprogramm mit eigenem Zugang (Mount `/reserve`) oder ein Stream, den die Plattform abholt. Sie muss Ton liefern; mit dem ersten Ton der Zuspielung läuft wieder das Hauptprogramm |
+| Ersatzprogramm | Audiodatei, die läuft, solange Zuspielung und Reservequelle fehlen |
 | Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
 | Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
@@ -116,7 +117,7 @@ seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
 | Rust-Dienste | `cargo test` und `cargo clippy --all-targets -- -D warnings` | `services/` |
 | Startbefehl des Icecast-Abbilds mit dem Speiser der Überbrückung | `bash icecast/tests/entrypoint.test.sh` | Wurzel |
 | Kennung für den Inhalt eines Abbilds (gleicher Inhalt behält sein Abbild) | `bash tests/content-id.sh` | Wurzel |
-| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
+| Encoder im Lauf: AAC, MP3, Durchleitung, Shoutcast, Reservequelle, Ersatzprogramm, Störungen, Klang und Vorhören | `bash encoder/tests/integration.sh` | Wurzel |
 | Tägliche Sicherung gegen PostgreSQL, S3 und SFTP | `bash backup/tests/integration.sh` | Wurzel |
 | Sicherung über `deploy.sh`: einrichten, zurückholen, Rückweg | `bash deploy/origin/tests/remote-backup.test.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |

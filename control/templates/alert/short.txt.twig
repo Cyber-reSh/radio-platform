@@ -1,4 +1,4 @@
-{%- set hearing = 'Hörer hören gerade ' ~ (fallback ? 'das Ersatzprogramm „' ~ fallback ~ '“.' : 'Stille.') -%}
+{%- set hearing = 'Hörer hören gerade ' ~ (on_air == 'reserve' ? 'die Reservequelle.' : (fallback ? 'das Ersatzprogramm „' ~ fallback ~ '“.' : 'Stille.')) -%}
 {%- if kind == 'source_down' -%}
 {{ pull ? 'Die Plattform erreicht den Stream der Quelle seit ' ~ since ~ ' nicht mehr.' : 'Das Sendeprogramm ist seit ' ~ since ~ ' getrennt.' }} {{ hearing }}
 {%- elseif kind == 'source_silent' -%}
@@ -8,7 +8,7 @@ Seit {{ since }} läuft wieder das Programm.
 {%- elseif kind == 'sound_back' -%}
 Seit {{ since }} kommt wieder Ton.
 {%- elseif kind == 'source_rejected' -%}
-{{ count }} abgelehnte Anmeldungen {{ window }}, zuletzt von {{ address }}. Meist stimmt das Passwort im Sendeprogramm nicht.
+{{ count }} abgelehnte Anmeldungen {{ window }}, zuletzt von {{ address }}. {{ reserve_access ? 'Betroffen ist der Zugang der Reservequelle. ' }}Meist stimmt das Passwort im Sendeprogramm nicht.
 {%- elseif kind == 'host_missing' -%}
 {{ hosts|map(h => h.name)|join(', ') }} {{ offline ? (hosts|length == 1 ? 'ist' : 'sind') ~ ' nicht mehr erreichbar.' : (hosts|length == 1 ? 'geht' : 'gehen') ~ ' bald vom Netz.' }} Prüfe die DNS-Einträge beim Anbieter der Domain.
 {%- elseif kind == 'encoder_fallback' -%}

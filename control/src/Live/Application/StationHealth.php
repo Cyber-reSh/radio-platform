@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Live\Application;
 
+use App\Encoder\Application\SourceState;
 use App\Settings\Application\SettingsRegistry;
 use App\Stations\Domain\Station;
 
@@ -34,10 +35,12 @@ final readonly class StationHealth
 
         $errors = [];
         $warnings = [];
-        if (!$snapshot->sourceConnected) {
-            $errors[] = 'Zuspielung getrennt';
-        } elseif ($snapshot->sourceSilent) {
-            $errors[] = 'Zuspielung sendet nur Stille';
+        $source = !$snapshot->sourceConnected ? 'Zuspielung getrennt' : ($snapshot->sourceSilent ? 'Zuspielung sendet nur Stille' : null);
+        if ($snapshot->onAir === SourceState::RESERVE) {
+            // Die Hörer hören ein Programm; die Zuspielung braucht trotzdem jemanden, der nach ihr sieht.
+            $warnings[] = $source === null ? 'Reservequelle auf Sendung' : 'Reservequelle auf Sendung, '.$source;
+        } elseif ($source !== null) {
+            $errors[] = $source;
         }
         match ($snapshot->encoderState) {
             LivePoller::ENCODER_STOPPED => $errors[] = 'Encoder gestoppt',

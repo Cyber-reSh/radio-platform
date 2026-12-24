@@ -56,6 +56,16 @@ final class RejectedLoginsTest extends ApiTestCase
         self::assertSame(0, $this->alerts());
     }
 
+    public function testMailNamesTheAccessOfTheReserve(): void
+    {
+        for ($i = 0; $i < 10; ++$i) {
+            $this->service(EventHandler::class)->handle('visador', 'source_rejected', $this->clock->now(), [['user', 'source'], ['address', '203.0.113.9'], ['access', 'reserve']]);
+        }
+        $mail = $this->mailText();
+        self::assertStringContainsString('10 Anmeldungen am Zugang der Reservequelle abgelehnt', $mail);
+        self::assertStringContainsString('Stimmen Server, Port, Mountpoint und Passwort im Sendeprogramm?', $mail);
+    }
+
     public function testManyRejectionsSendOneMailWithCountAndAddress(): void
     {
         $this->rejected(10);

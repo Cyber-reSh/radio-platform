@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prüft das Encoder-Abbild im Lauf: Icecast, ein Stub für control, drei Encoder mit den Golden Files aus
+# Prüft das Encoder-Abbild im Lauf: Icecast, ein Stub für control, Encoder mit den Golden Files aus
 # control/tests/Encoder/ScriptRendererTest und Quellen per Icecast und Shoutcast v1.
 # Ausgabe: eine Zeile „OK …“ oder „FEHLER …“ je Prüfung. Exit 0 nur, wenn alle bestehen.
 #
@@ -16,6 +16,7 @@ ICECAST_IMAGE="${ICECAST_IMAGE:-radio-platform-icecast:test}"
 TOOLS_IMAGE="${TOOLS_IMAGE:-radio-platform-encoder-tools:test}"
 RUN="rp-it-$(date +%s)-$$-$RANDOM"
 SOURCE_PASSWORD=fixture-source-password   # Quellpasswort der Testsender (Golden Files)
+RESERVE_PASSWORD=fixture-reserve-password # Passwort der Reservequelle
 ICECAST_PASSWORD=fixture-relay-password   # Quellpasswort des Prüf-Icecast, zugleich Ziel der Weitergabe
 TOKEN=integration-token
 FAILURES=0
@@ -99,8 +100,18 @@ dropouts() { docker logs ${2:+--since "$2"} "$RUN-$1" 2>&1 | grep -c 'sendung:3\
 event_count() {
   tools python3 -c 'import json, sys
 events = [json.loads(line).get("event") or {} for line in open("/work/events.jsonl", encoding="utf-8") if line.strip()]
-print(sum(1 for e in events if e.get("station") == sys.argv[1] and e.get("type") == sys.argv[2]))' "$1" "$2"
+text = sys.argv[3]
+print(sum(1 for e in events if e.get("station") == sys.argv[1] and e.get("type") == sys.argv[2] and text in json.dumps(e.get("data"), ensure_ascii=False)))' "$1" "$2" "${3:-}"
 }
+# Was ein Sender mit Reservequelle der Reihe nach auf Sendung gemeldet hat, etwa „fallback main reserve“.
+on_air_order() {
+  tools python3 -c 'import json, sys
+events = [json.loads(line).get("event") or {} for line in open("/work/events.jsonl", encoding="utf-8") if line.strip()]
+hits = sorted((e["at"], dict(e["data"])["source"]) for e in events if e.get("station") == sys.argv[1] and e.get("type") == "on_air")
+print(" ".join(source for _, source in hits))' "$1"
+}
+on_air_is() { [ "$(on_air_order "$1")" = "$2" ]; }
+on_air_ends() { [[ " $(on_air_order "$1")" == *" $2" ]]; }
 reported_more_than() { [ "$(event_count "$1" "$2")" -gt "$3" ]; }
 
 encoder() {
@@ -141,7 +152,10 @@ tools sh -c '
     -filter_complex "[0][1]concat=n=2:v=0:a=1" -ar 44100 -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/silent-start.mp3
   # Störung: Anfang einer MP3 mit ID3- und Xing-Kopf, mitten in den Strom geschickt, wie ihn manche Sendeprogramme liefern.
   ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=550:duration=2" -ac 2 -ar 44100 -c:a libmp3lame -b:a 112k /work/glitch.mp3
-  for slug in test shout pull; do
+  # Reservequelle: ein Ton, der sonst nirgends vorkommt, und eine, die nur Stille sendet.
+  ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=770:duration=30" -ac 2 -ar 44100 -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/reserve.mp3
+  ffmpeg -nostdin -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo:d=30" -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/silence.mp3
+  for slug in test shout pull reserve; do
     mkdir -p /fallback/$slug
     ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=1000:duration=20" -af volume=0.3 -ac 2 -ar 44100 /fallback/$slug/fallback.wav
   done
@@ -151,7 +165,7 @@ tools sh -c '
 
 docker run --rm "$ENCODER_IMAGE" liquidsoap --build-config 2>&1 | grep -Eq 'FDK-AAC +: yes'
 report $? "liquidsoap mit fdkaac gebaut"
-for fixture in push-mp3 shoutcast-latin1 pull; do
+for fixture in push-mp3 shoutcast-latin1 pull reserve-push reserve-pull; do
   out="$(run --rm -e CONTROL_EVENTS_URL=http://control:8080 -e CONTROL_TOKEN=x -e ICECAST_SOURCE_PASSWORD=x \
     -v "$RUN-scripts:/scripts:ro" "$ENCODER_IMAGE" liquidsoap --check "/scripts/$fixture.liq" 2>&1)"
   report $? "skript $fixture.liq" "$(printf '%s' "$out" | tail -n 4 | tr '\n' ' ')"
@@ -212,10 +226,13 @@ for name in test shout; do
   report $? "sendung $name ohne aussetzer" "$count Mal auf die Ersatzquelle gefallen"
 done
 
-# Zwei weitere Encoder: „pull“ holt seine Quelle bei test ab, „late“ hat kein Ersatzprogramm. Danach laufen vier
-# Abschnitte nebeneinander, jeder an seinem eigenen Encoder.
+# Weitere Encoder: „pull“ holt seine Quelle bei test ab, „late“ hat kein Ersatzprogramm, „reserve“ hat eine Reservequelle
+# mit eigenem Zugang, „spare“ holt seine Reservequelle bei test ab. Danach laufen die Abschnitte nebeneinander, jeder an
+# seinem eigenen Encoder.
 encoder pull pull
 encoder late late
+encoder reserve reserve-push
+encoder spare reserve-pull
 
 # Klang: Werte über den Steuer-Socket, Pegel, Vorhören mit Token. Die Sendung läuft dabei ohne Aussetzer weiter,
 # auch wenn ein Hörer des Vorhörens hängt oder Werte außerhalb der Grenzen kommen.
@@ -313,7 +330,87 @@ late_part() {
   report $? "entferntes ersatzprogramm ist bemerkt"
 }
 
-parts sound pull broken late
+# Reservequelle (Issue 176): Fällt die Zuspielung aus, läuft die Reserve auf allen Streams, und nach dem Verbinden wieder
+# die Zuspielung. Eine Reserve, die nur Stille sendet, übernimmt nicht. Kaputte Daten der Reserve stören die Sendung nicht.
+main_source() {
+  run -d --name "$RUN-source-reserve-$1" -v "$RUN-work:/work" "$TOOLS_IMAGE" ffmpeg -nostdin -loglevel warning -re -stream_loop -1 \
+    -i /work/source-112k.mp3 -c copy -content_type audio/mpeg -legacy_icecast 1 -ice_name Testquelle \
+    -f mp3 "icecast://source:$SOURCE_PASSWORD@encoder-reserve:8130/live" >/dev/null
+}
+reserve_part() {
+  local since count
+  wait_for 30 on_air_is reserve fallback
+  report $? "ohne quellen meldet der encoder das ersatzprogramm" "$(on_air_order reserve)"
+  main_source 1
+  run -d --name "$RUN-source-reserve" -v "$RUN-work:/work" "$TOOLS_IMAGE" python3 /opt/it/shout_source.py \
+    encoder-reserve 8130 "$RESERVE_PASSWORD" /work/reserve.mp3 --mount /reserve --bitrate 112 --seconds 900 \
+    --glitch-file /work/glitch.mp3 --glitch-trigger /work/glitch-reserve >/dev/null
+  # Die Reserve ist geprüft und bereit, während die Zuspielung läuft.
+  wait_for 40 reported_more_than reserve reserve_silence_ended 0
+  report $? "reservequelle ist verbunden und liefert ton"
+  wait_for 30 on_air_is reserve "fallback main"
+  report $? "mit beiden quellen läuft die zuspielung" "$(on_air_order reserve)"
+  ! tools python3 /opt/it/shout_source.py encoder-reserve 8130 "$SOURCE_PASSWORD" /work/reserve.mp3 --mount /reserve --seconds 2 >/dev/null 2>&1
+  report $? "das passwort der zuspielung öffnet den zugang der reserve nicht"
+  check event reserve source_rejected '["access", "reserve"]'
+  tools curl -sf -o /dev/null "http://source:$RESERVE_PASSWORD@encoder-reserve:8130/admin/metadata?mode=updinfo&mount=/reserve&song=Reserve%20-%20Zweiter%20Titel"
+  report $? "titel der reserve gesetzt"
+
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  tools touch /work/glitch-reserve
+  sleep 8
+  count="$(dropouts reserve "$since")"
+  [ "$count" -eq 0 ] && [ "$(restarts reserve)" -eq 0 ]
+  report $? "kaputte daten der reserve stören die sendung nicht" "$count Aussetzer, $(restarts reserve) Neustart(s)"
+  check passthrough http://icecast:8000/reserve/mp3 /work/source-112k.mp3
+  [ "$(event_count reserve metadata "Zweiter Titel")" -eq 0 ]
+  report $? "der titel der reserve bleibt aus, solange die zuspielung läuft"
+
+  docker rm -f "$RUN-source-reserve-1" >/dev/null
+  wait_for 30 on_air_is reserve "fallback main reserve"
+  report $? "nach dem ausfall läuft die reservequelle" "$(on_air_order reserve)"
+  check event reserve on_air "Zweiter Titel"
+  checks <<'LIST'
+tone http://icecast:8000/reserve/aac-high 770
+tone http://icecast:8000/reserve/mp3 770
+mount http://icecast:8000/reserve/mp3 mp3 - 112
+LIST
+
+  main_source 2
+  wait_for 40 on_air_is reserve "fallback main reserve main"
+  report $? "nach dem verbinden läuft wieder die zuspielung" "$(on_air_order reserve)"
+  sleep 3
+  check passthrough http://icecast:8000/reserve/mp3 /work/source-112k.mp3
+
+  docker rm -f "$RUN-source-reserve" >/dev/null
+  wait_for 20 reported_more_than reserve reserve_disconnected 0
+  report $? "getrennte reservequelle ist gemeldet"
+  run -d --name "$RUN-source-reserve-silent" -v "$RUN-work:/work" "$TOOLS_IMAGE" python3 /opt/it/shout_source.py \
+    encoder-reserve 8130 "$RESERVE_PASSWORD" /work/silence.mp3 --mount /reserve --bitrate 112 --seconds 900 >/dev/null
+  wait_for 40 reported_more_than reserve reserve_silence_started 0
+  report $? "stille der reservequelle ist gemeldet"
+  docker rm -f "$RUN-source-reserve-2" >/dev/null
+  wait_for 30 on_air_is reserve "fallback main reserve main fallback"
+  report $? "eine stumme reserve übernimmt nicht, es läuft das ersatzprogramm" "$(on_air_order reserve)"
+  checks <<'LIST'
+tone http://icecast:8000/reserve/aac-high 1000
+tone http://icecast:8000/reserve/mp3 1000
+LIST
+}
+
+# Die Reservequelle kommt von einer Adresse, und die Zuspielung hat sich noch nie verbunden.
+spare_part() {
+  wait_for 60 reported_more_than spare reserve_connected 0
+  report $? "abgeholte reservequelle ist verbunden"
+  wait_for 40 on_air_ends spare reserve
+  report $? "abgeholte reservequelle ist auf sendung" "$(on_air_order spare)"
+  checks <<'LIST'
+audible http://icecast:8000/spare/aac-high 4
+mount http://icecast:8000/spare/mp3 mp3 - 112
+LIST
+}
+
+parts sound pull broken late reserve spare
 
 # Quelle fällt aus, während die Steuerung neu startet: Ersatzdatei auf allen Streams, auch auf dem durchgereichten. Die
 # Meldung wartet im Encoder und kommt mit ihrem ursprünglichen Zeitpunkt an, sobald die Steuerung antwortet (Issue 182).
