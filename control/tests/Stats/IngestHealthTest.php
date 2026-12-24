@@ -146,7 +146,7 @@ final class IngestHealthTest extends ApiTestCase
         $this->login($this->operator);
         $ingest = $this->json('GET', '/api/overview')['ingest'];
         self::assertSame(['warn', 1], [$ingest['state'], $ingest['retryable']]);
-        self::assertStringContainsString('1 Lieferung mit 2 Zeilen', $ingest['message']);
+        self::assertStringContainsString('1 Lieferung mit 2 Zeilen fehlt in der Statistik', $ingest['message']);
 
         $this->transport()->reset();
         self::assertSame(['queued' => 1], $this->json('POST', '/api/stats/ingest/retry'));

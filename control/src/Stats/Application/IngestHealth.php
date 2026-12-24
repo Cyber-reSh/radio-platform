@@ -100,8 +100,8 @@ final readonly class IngestHealth
         if ($batches['failed'] > 0) {
             $deletion = (new \DateTimeImmutable((string) $batches['failed_since']))->modify(\sprintf('+%d days', $this->settings->int('stats.failed_batch_days')));
             $hints['Lieferung gescheitert'] = \sprintf(
-                '%s mit %s ließ sich nicht verarbeiten und fehlt in der Statistik. Der Grund steht im Log des Dienstes „worker“. Behebe ihn und starte dann einen neuen Versuch; ab dem %s löscht die Plattform die Rohdaten.',
-                $batches['failed'] === 1 ? '1 Lieferung' : $batches['failed'].' Lieferungen', $batches['failed_lines'] === 1 ? '1 Zeile' : $batches['failed_lines'].' Zeilen', $this->format($deletion),
+                '%s in der Statistik, die Verarbeitung ist gescheitert. Der Grund steht im Log des Dienstes „worker“. Behebe ihn und starte dann einen neuen Versuch; ab dem %s löscht die Plattform die Rohdaten.',
+                ($batches['failed'] === 1 ? '1 Lieferung' : $batches['failed'].' Lieferungen').' mit '.($batches['failed_lines'] === 1 ? '1 Zeile' : $batches['failed_lines'].' Zeilen').($batches['failed'] === 1 ? ' fehlt' : ' fehlen'), $this->format($deletion),
             );
         }
         if ($batches['stalled'] > 0) {
