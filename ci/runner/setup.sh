@@ -19,18 +19,19 @@ number() { # name von bis
   [ "${!1}" -ge "$2" ] && [ "${!1}" -le "$3" ] || die "$1 muss zwischen $2 und $3 liegen, eingetragen ist ${!1}. Ändere den Wert in /etc/ci-runner.conf."
 }
 [ "$(id -u)" -eq 0 ] || die "Die Einrichtung braucht root. Aufruf: sudo bash $0"
-number RUNNER_UID 1000 59999; number RUNNER_DISK_GB 20 2000; number RUNNER_CPU_PERCENT 100 25600
+number RUNNER_UID 1000 59999; number RUNNER_DISK_GB 20 2000; number RUNNER_DISK_MEMORY_GB 4 2000; number RUNNER_CPU_PERCENT 100 25600
 number RUNNER_CPU_WEIGHT 1 10000; number RUNNER_IO_WEIGHT 1 10000; number RUNNER_TASKS_MAX 1024 4000000
 number RUNNER_MEMORY_HIGH_GB 2 4096; number RUNNER_MEMORY_MAX_GB 2 4096; number RUNNER_BUILD_CACHE_GB 5 2000
 number RUNNER_IMAGE_KEEP_HOURS 1 8760; number RUNNER_CONTAINER_MAX_HOURS 2 168
 [ "$RUNNER_MEMORY_HIGH_GB" -le "$RUNNER_MEMORY_MAX_GB" ] || die "RUNNER_MEMORY_HIGH_GB ($RUNNER_MEMORY_HIGH_GB) darf nicht über RUNNER_MEMORY_MAX_GB ($RUNNER_MEMORY_MAX_GB) liegen."
-for path in "$RUNNER_ROOT" "$RUNNER_DISK_FILE" "$RUNNER_LIB"; do
+for path in "$RUNNER_ROOT" "$RUNNER_STATE_DIR" "$RUNNER_LIB"; do
   [[ "$path" =~ ^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$ ]] || die "„$path“ ist kein zulässiger Ordner. Erlaubt sind absolute Pfade mit mindestens zwei Ebenen aus Buchstaben, Ziffern, Punkt und Strich."
 done
 
 UNIT_DISK=ci-runner-disk.service
 UNIT_FIREWALL=ci-runner-firewall.service
 UNIT_CLEAN=ci-runner-clean
+UNIT_START=ci-runner-start.service
 SLICE_DIR="/etc/systemd/system/user-$RUNNER_UID.slice.d"
 MANAGER_DIR="/etc/systemd/system/user@$RUNNER_UID.service.d"
 
@@ -68,38 +69,42 @@ setup() {
   local sub_first sub_count
   IFS=: read -r _ sub_first sub_count < <(grep "^$RUNNER_USER:" /etc/subuid)
 
-  # Eigenes Dateisystem fester Größe. Ohne Journal und ohne Barrieren: Der Inhalt ist ersetzbar, und kein Schreibvorgang
-  # der CI zwingt das Dateisystem des Servers zum Abgleich. Nach einem Absturz prüft oder erneuert der Start den Inhalt.
-  install -d -m 0755 "$RUNNER_LIB" "$RUNNER_LIB/docker" "$(dirname "$RUNNER_DISK_FILE")" "$RUNNER_ROOT"
-  touch "$(dirname "$RUNNER_DISK_FILE")/.nobackup"
+  install -d -m 0755 "$RUNNER_LIB" "$RUNNER_LIB/docker" "$RUNNER_LIB/src" "$RUNNER_ROOT"
+  install -d -m 0700 "$RUNNER_STATE_DIR" "$RUNNER_STATE_DIR/runners"
+  modprobe zram num_devices=0 || die "Das Kernelmodul zram fehlt. Unter Ubuntu steckt es im Paket linux-modules-extra-$(uname -r)."
+  local probe
+  probe="$(zramctl --find --size 16M --algorithm "$RUNNER_DISK_COMPRESSION" 2>/dev/null)" || die "Ein Gerät im Arbeitsspeicher mit RUNNER_DISK_COMPRESSION=$RUNNER_DISK_COMPRESSION ließ sich nicht anlegen. Üblich sind zstd, lz4 und lzo-rle."
+  zramctl --reset "$probe"
+  # Eigenes Dateisystem im Arbeitsspeicher, mit fester Größe und fester Obergrenze. „discard“ gibt den Speicher
+  # gelöschter Dateien sofort frei.
   write "$RUNNER_LIB/disk.sh" 0755 <<DISK
 #!/bin/sh
-# Hängt das Dateisystem der CI-Runner ein (start) oder aus (stop). Angelegt von ci/runner/setup.sh.
+# Legt das Dateisystem der CI-Runner im Arbeitsspeicher an (start) oder gibt es frei (stop). Angelegt von ci/runner/setup.sh.
 set -eu
-file='$RUNNER_DISK_FILE'; root='$RUNNER_ROOT'
+root='$RUNNER_ROOT'
 case "\$1" in
   start)
     if mountpoint -q "\$root"; then exit 0; fi
-    [ -f "\$file" ] || { umask 077; fallocate -l ${RUNNER_DISK_GB}G "\$file"; mkfs.ext4 -q -F -m 0 -O ^has_journal -L ci-runner "\$file"; }
-    # Hier liegen nur Zwischenstände. Schreibzugriffe gehen deshalb in den Arbeitsspeicher und von dort gesammelt auf die
-    # Platte (direct-io=off, barrier=0, kein Journal): Docker verlangt sonst für jede kleine Datei einen eigenen Zugriff
-    # und bremst damit auch die Dienste des Servers. Nach einem Absturz entsteht das Dateisystem notfalls neu.
-    device="\$(losetup --find --show --direct-io=off "\$file")"
-    e2fsck -p "\$device" >/dev/null || [ \$? -le 2 ] || { echo "Das Dateisystem der CI-Runner ist beschädigt und wird neu angelegt. Es enthält nur Zwischenstände."; mkfs.ext4 -q -F -m 0 -O ^has_journal -L ci-runner "\$device"; }
-    mount -t ext4 -o noatime,nodev,nosuid,barrier=0 "\$device" "\$root" || { losetup -d "\$device"; exit 1; }
-    # Losgelöst verschwindet das Gerät von selbst, sobald niemand das Dateisystem mehr benutzt.
-    losetup -d "\$device" || true
+    modprobe zram num_devices=0
+    device="\$(zramctl --find --size ${RUNNER_DISK_GB}G --algorithm $RUNNER_DISK_COMPRESSION)"
+    echo ${RUNNER_DISK_MEMORY_GB}G > "/sys/block/\${device#/dev/}/mem_limit"
+    mkfs.ext4 -q -F -m 0 -O ^has_journal -E nodiscard -L ci-runner "\$device"
+    mount -t ext4 -o noatime,nodev,nosuid,discard "\$device" "\$root" || { zramctl --reset "\$device"; exit 1; }
     install -d -m 0711 -o $RUNNER_UID -g $RUNNER_UID "\$root"
     install -d -m 0700 -o $RUNNER_UID -g $RUNNER_UID "\$root/home" "\$root/docker"
     install -d -m 0711 -o $RUNNER_UID -g $RUNNER_UID "\$root/runners"
     ;;
-  stop) ! mountpoint -q "\$root" || umount "\$root" ;;
+  stop)
+    mountpoint -q "\$root" || exit 0
+    device="\$(findmnt -n -o SOURCE "\$root")"
+    umount "\$root"
+    zramctl --reset "\$device"
+    ;;
 esac
 DISK
   write "/etc/systemd/system/$UNIT_DISK" 0644 <<UNIT
 [Unit]
-Description=Dateisystem der CI-Runner
-RequiresMountsFor=$(dirname "$RUNNER_DISK_FILE")
+Description=Dateisystem der CI-Runner im Arbeitsspeicher
 Before=user@$RUNNER_UID.service
 
 [Service]
@@ -296,6 +301,27 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 
+
+  # Nach einem Neustart des Servers ist der Platz leer: Dieser Dienst baut das Abbild der Runner und startet sie wieder.
+  local file
+  for file in settings.sh runner.sh Dockerfile start.sh clean-job.sh; do write "$RUNNER_LIB/src/$file" "$([ "${file%.sh}" = "$file" ] && echo 0644 || echo 0755)" < "$HERE/$file"; done
+  write "/etc/systemd/system/$UNIT_START" 0644 <<UNIT
+[Unit]
+Description=CI-Runner starten
+Wants=network-online.target user@$RUNNER_UID.service
+After=network-online.target user@$RUNNER_UID.service $UNIT_FIREWALL
+ConditionDirectoryNotEmpty=$RUNNER_STATE_DIR/runners
+
+[Service]
+Type=oneshot
+ExecStart=$RUNNER_LIB/src/runner.sh start
+TimeoutStartSec=45min
+Restart=on-failure
+RestartSec=2min
+
+[Install]
+WantedBy=multi-user.target
+UNIT
   CHANGED="$needs_restart"
 
   systemctl daemon-reload
@@ -309,6 +335,7 @@ UNIT
     systemctl restart "$UNIT_DISK" "$UNIT_FIREWALL"
   fi
   systemctl enable --quiet --now "$UNIT_DISK" "$UNIT_FIREWALL" "$UNIT_CLEAN.timer"
+  systemctl enable --quiet "$UNIT_START"
   loginctl enable-linger "$RUNNER_USER"
   systemctl reset-failed "user@$RUNNER_UID.service" 2>/dev/null || true
   systemctl start "user@$RUNNER_UID.service"
@@ -367,22 +394,23 @@ check() {
   say "--- Grenzen"
   systemctl show "user-$RUNNER_UID.slice" -p CPUQuotaPerSecUSec -p CPUWeight -p MemoryHigh -p MemoryMax -p MemorySwapMax -p TasksMax | sed 's/^/      /'
   df -h "$RUNNER_ROOT" | sed 's/^/      /'
+  zramctl --output NAME,ALGORITHM,DISKSIZE,DATA,TOTAL,MEM-LIMIT "$(findmnt -n -o SOURCE "$RUNNER_ROOT")" | sed 's/^/      /'
   [ "$FAILURES" -eq 0 ] || die "$FAILURES Prüfung(en) nicht bestanden."
   say "Alle Prüfungen bestanden."
 }
 
 remove() {
-  [ "${2:-}" = --yes ] || die "Das hält alle Runner an und löscht $RUNNER_DISK_FILE samt Zwischenspeicher. Entferne vorher die Runner bei GitHub (runner.sh unregister) und bestätige mit: $0 remove --yes"
+  [ "${2:-}" = --yes ] || die "Das hält alle Runner an und löscht ihre Anmeldung samt Zwischenspeicher. Entferne vorher die Runner bei GitHub (runner.sh unregister) und bestätige mit: $0 remove --yes"
   loginctl disable-linger "$RUNNER_USER" || true
   systemctl stop "user@$RUNNER_UID.service" || true
-  systemctl disable --quiet --now "$UNIT_CLEAN.timer" "$UNIT_FIREWALL" "$UNIT_DISK" || true
+  systemctl disable --quiet --now "$UNIT_START" "$UNIT_CLEAN.timer" "$UNIT_FIREWALL" "$UNIT_DISK" || true
   systemctl --quiet --global disable ci-docker.service || true
-  rm -f "/etc/systemd/system/$UNIT_DISK" "/etc/systemd/system/$UNIT_FIREWALL" "/etc/systemd/system/$UNIT_CLEAN.service" "/etc/systemd/system/$UNIT_CLEAN.timer" /etc/systemd/user/ci-docker.service
+  rm -f "/etc/systemd/system/$UNIT_START" "/etc/systemd/system/$UNIT_DISK" "/etc/systemd/system/$UNIT_FIREWALL" "/etc/systemd/system/$UNIT_CLEAN.service" "/etc/systemd/system/$UNIT_CLEAN.timer" /etc/systemd/user/ci-docker.service
   rm -f "$SLICE_DIR/50-ci-runner.conf" "$MANAGER_DIR/50-ci-runner.conf"; rmdir "$SLICE_DIR" "$MANAGER_DIR" 2>/dev/null || true
   systemctl daemon-reload
   userdel "$RUNNER_USER" || true
-  rm -f "$RUNNER_DISK_FILE" "$(dirname "$RUNNER_DISK_FILE")/.nobackup"; rmdir "$(dirname "$RUNNER_DISK_FILE")" "$RUNNER_ROOT" 2>/dev/null || true
-  rm -rf "${RUNNER_LIB:?}"
+  rmdir "$RUNNER_ROOT" 2>/dev/null || true
+  rm -rf "${RUNNER_STATE_DIR:?}" "${RUNNER_LIB:?}"
   say "Entfernt. Die Pakete uidmap und slirp4netns bleiben installiert, /etc/ci-runner.conf bleibt liegen."
 }
 

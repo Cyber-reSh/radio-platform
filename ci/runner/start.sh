@@ -6,7 +6,13 @@ set -euo pipefail
 export TMPDIR="$RUNNER_HOME/tmp"
 mkdir -p "$TMPDIR"
 cd "$RUNNER_HOME"
-[ -x ./run.sh ] || cp -a /opt/actions-runner/. .
+# Jeder Runner braucht eigene Programme, weil er seinen Ordner daraus ableitet. Die mitgelieferten Node-Fassungen
+# (externals) teilen sich alle. Ein neues Abbild bringt seine Fassung mit.
+if ! cmp -s /opt/actions-runner/.image-version .image-version; then
+  rm -rf bin externals
+  tar -C /opt/actions-runner --exclude=./externals -c . | tar -x
+  ln -s /opt/actions-runner/externals externals
+fi
 case "${1:-run}" in
   run) [ -f .runner ] || { echo "Dieser Runner ist noch nicht bei GitHub angemeldet. Führe runner.sh register aus." >&2; exit 1; }
        RUNNER_MANUALLY_TRAP_SIG=1 exec ./run.sh ;;

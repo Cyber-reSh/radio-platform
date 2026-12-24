@@ -2,6 +2,7 @@
 # Baut das Abbild der Runner und verwaltet die Runner. Vorher richtet setup.sh den Platz dafür ein. Aufruf als root:
 #   runner.sh build                 Abbild bauen
 #   runner.sh register              fehlende Runner bei GitHub anmelden; das Anmelde-Token kommt über die Standardeingabe
+#   runner.sh start                 nach einem Neustart des Servers: Abbild bauen, falls es fehlt, und Runner starten
 #   runner.sh up | down | status    starten, anhalten (laufende Jobs enden), Stand zeigen
 #   runner.sh update                Abbild neu bauen und jeden Runner ersetzen, sobald er frei ist
 #   runner.sh unregister            alle Runner abmelden; das Token zum Entfernen kommt über die Standardeingabe
@@ -39,22 +40,34 @@ register() {
   read -r token || true
   [ -n "$token" ] || die "Das Anmelde-Token fehlt. Es kommt über die Standardeingabe, den Aufruf zeigt der Kopf dieses Skripts."
   for i in $(seq "$RUNNER_COUNT"); do
-    [ ! -f "$(home "$i")/.runner" ] || { echo "$(name "$i") ist schon angemeldet"; continue; }
+    [ ! -f "$RUNNER_STATE_DIR/runners/$i/.runner" ] || { echo "$(name "$i") ist schon angemeldet"; continue; }
     docker run --rm --user 0 --entrypoint install -v "$RUNNER_ROOT/runners:$RUNNER_ROOT/runners" "$RUNNER_IMAGE" -d -o "$RUNNER_CONTAINER_UID" -g "$RUNNER_CONTAINER_UID" "$(home "$i")"
     mapfile -t args < <(mounts "$i")
     printf '%s\n' "$token" | docker run --rm -i "${args[@]}" "$RUNNER_IMAGE" register --url "https://github.com/$RUNNER_REPOSITORY" --name "$(name "$i")" --labels "$RUNNER_LABEL" --work _work >/dev/null \
       || die "$(name "$i") ließ sich nicht anmelden. Das Token gilt eine Stunde; hol ein neues und starte den Aufruf noch einmal."
+    save "$i"
     echo "$(name "$i") angemeldet"
   done
 }
 
+# Die Anmeldung liegt zusätzlich in RUNNER_STATE_DIR, weil der Platz der Runner einen Neustart des Servers nicht überdauert.
+save() { tar -C "$(home "$1")" -c .runner .credentials .credentials_rsaparams | tar -x --no-same-owner -C "$(install -d -m 0700 "$RUNNER_STATE_DIR/runners/$1"; echo "$RUNNER_STATE_DIR/runners/$1")"; }
+restore() {
+  [ ! -f "$(home "$1")/.runner" ] || return 0
+  [ -f "$RUNNER_STATE_DIR/runners/$1/.runner" ] || die "$(name "$1") ist noch nicht bei GitHub angemeldet. Führe zuerst runner.sh register aus."
+  tar -C "$RUNNER_STATE_DIR/runners/$1" -c . | docker run --rm -i --user 0 --entrypoint sh -v "$RUNNER_ROOT/runners:$RUNNER_ROOT/runners" "$RUNNER_IMAGE" -ec \
+    'mkdir -p "$1" && tar -x -C "$1" && chown -R "$2:$2" "$1" && chmod 0755 "$1"' sh "$(home "$1")" "$RUNNER_CONTAINER_UID"
+}
+
 start_one() {
+  restore "$1"
   local args; mapfile -t args < <(mounts "$1")
   docker rm -f "$(name "$1")" >/dev/null 2>&1 || true
   docker run -d --name "$(name "$1")" --restart unless-stopped --label ci-runner=1 "${args[@]}" "$RUNNER_IMAGE" >/dev/null
   echo "$(name "$1") gestartet"
 }
 up() { local i; for i in $(seq "$RUNNER_COUNT"); do start_one "$i"; done; }
+start() { docker image inspect "$RUNNER_IMAGE" >/dev/null 2>&1 || build; up; }
 running() { docker ps -aq --filter label=ci-runner=1; }
 down() { local ids; mapfile -t ids < <(running); [ "${#ids[@]}" -eq 0 ] || docker stop -t 20 "${ids[@]}" >/dev/null; echo "${#ids[@]} Runner angehalten"; }
 # Ein Runner arbeitet, solange in seinem Container der Prozess Runner.Worker läuft.
@@ -74,13 +87,16 @@ unregister() {
   [ -n "$token" ] || die "Das Token zum Entfernen fehlt (gh api -X POST repos/<konto>/<repo>/actions/runners/remove-token --jq .token)."
   down
   for i in $(seq "$RUNNER_COUNT"); do
-    [ -f "$(home "$i")/.runner" ] || continue
+    [ -f "$RUNNER_STATE_DIR/runners/$i/.runner" ] || continue
+    restore "$i"
     mapfile -t args < <(mounts "$i")
-    printf '%s\n' "$token" | docker run --rm -i "${args[@]}" "$RUNNER_IMAGE" unregister && docker rm -f "$(name "$i")" >/dev/null 2>&1 || true
+    printf '%s\n' "$token" | docker run --rm -i "${args[@]}" "$RUNNER_IMAGE" unregister || die "$(name "$i") ließ sich nicht abmelden. Das Token gilt eine Stunde; hol ein neues und starte den Aufruf noch einmal."
+    docker rm -f "$(name "$i")" >/dev/null 2>&1 || true
+    rm -rf "${RUNNER_STATE_DIR:?}/runners/$i"
   done
 }
 
 case "${1:-}" in
-  build|register|up|down|update|status|unregister) "$1" ;;
-  *) die "Unbekannter Aufruf „${1:-}“. Möglich sind: build, register, up, down, status, update, unregister" ;;
+  build|register|start|up|down|update|status|unregister) "$1" ;;
+  *) die "Unbekannter Aufruf „${1:-}“. Möglich sind: build, register, start, up, down, status, update, unregister" ;;
 esac

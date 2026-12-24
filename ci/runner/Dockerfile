@@ -17,7 +17,7 @@ ARG CARGO_AUDIT_SHA256=4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL -o /runner.tgz "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-x64-$RUNNER_VERSION.tar.gz" \
  && echo "$RUNNER_SHA256  /runner.tgz" | sha256sum -c - \
- && mkdir /runner && tar -xzf /runner.tgz -C /runner
+ && mkdir /runner && tar -xzf /runner.tgz -C /runner && echo "$RUNNER_VERSION" > /runner/.image-version
 RUN curl -fsSL -o /audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$CARGO_AUDIT_VERSION/cargo-audit-x86_64-unknown-linux-musl-v$CARGO_AUDIT_VERSION.tgz" \
  && echo "$CARGO_AUDIT_SHA256  /audit.tgz" | sha256sum -c - \
  && tar -xzf /audit.tgz --strip-components=1 -C /usr/local/bin && cargo-audit --version
