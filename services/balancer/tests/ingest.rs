@@ -66,6 +66,7 @@ async fn gateway_plain(
             connect_timeout: Duration::from_secs(2),
             trusted_proxies: balancer::proxy_protocol::Cidr::parse_list(trusted).unwrap(),
             plain_ports: vec![8010],
+            refuse_wait: Duration::from_secs(1),
             guard,
         },
     ));
@@ -409,4 +410,106 @@ async fn limit_zero_keeps_accepting_after_rejections() {
         let answer = answer_of(addr).await;
         assert!(answer.starts_with("HTTP/1.0 401"), "{answer}");
     }
+}
+
+/// Kopf wie von Traefik mit einer Absender-Adresse nach Wahl, IPv4 oder IPv6.
+fn proxy_header_from(source: std::net::IpAddr) -> Vec<u8> {
+    let mut header = b"\r\n\r\n\0\r\nQUIT\n".to_vec();
+    match source {
+        std::net::IpAddr::V4(ip) => {
+            header.extend_from_slice(&[0x21, 0x11, 0x00, 0x0C]);
+            header.extend_from_slice(&ip.octets());
+            header.extend_from_slice(&[10, 0, 0, 1]);
+        }
+        std::net::IpAddr::V6(ip) => {
+            header.extend_from_slice(&[0x21, 0x21, 0x00, 0x24]);
+            header.extend_from_slice(&ip.octets());
+            header.extend_from_slice(&std::net::Ipv6Addr::LOCALHOST.octets());
+        }
+    }
+    header.extend_from_slice(&[0x13, 0x88, 0x1F, 0x90]);
+    header
+}
+
+/// Öffnet Verbindungen, die nach dem Kopf von Traefik nichts mehr schicken.
+async fn silent_connections(
+    addr: std::net::SocketAddr,
+    senders: impl IntoIterator<Item = std::net::IpAddr>,
+) -> Vec<TcpStream> {
+    let mut open = Vec::new();
+    for sender in senders {
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_all(&proxy_header_from(sender)).await.unwrap();
+        open.push(client);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    open
+}
+
+/// Schickt eine vollständige Anfrage für den Absender; `None` heißt angenommen und an den Encoder weitergegeben.
+async fn answer_for(addr: std::net::SocketAddr, sender: std::net::IpAddr) -> Option<String> {
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client.write_all(&proxy_header_from(sender)).await.unwrap();
+    client.write_all(REQUEST).await.unwrap();
+    let mut answer = String::new();
+    tokio::time::timeout(
+        Duration::from_millis(600),
+        client.read_to_string(&mut answer),
+    )
+    .await
+    .ok()
+    .map(|r| {
+        r.unwrap();
+        answer
+    })
+}
+
+/// Wer Verbindungen öffnet und nichts schickt, belegt höchstens seine eigenen Plätze (Issue 211).
+#[tokio::test]
+async fn silent_connections_of_one_sender_leave_room_for_others() {
+    let port = silent_harbor().await;
+    let guard = GuardSettings {
+        max_connections: 20,
+        max_per_sender: 3,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    let flood = "203.0.113.7".parse().unwrap();
+    let _held = silent_connections(addr, std::iter::repeat_n(flood, 40)).await;
+
+    let other = "198.51.100.9".parse().unwrap();
+    assert_eq!(
+        answer_for(addr, other).await,
+        None,
+        "Ein anderer Sender muss sich verbinden können."
+    );
+    let answer = answer_for(addr, flood)
+        .await
+        .expect("Antwort für den Absender über der Grenze");
+    assert!(answer.starts_with("HTTP/1.0 429"), "{answer}");
+    assert!(answer.contains(TOO_MANY), "{answer}");
+}
+
+/// Ein Anschluss bekommt bei IPv6 ein ganzes Netz; es zählt als ein Absender.
+#[tokio::test]
+async fn an_ipv6_network_counts_as_one_sender() {
+    let port = silent_harbor().await;
+    let guard = GuardSettings {
+        max_connections: 20,
+        max_per_sender: 3,
+        ..GuardSettings::default()
+    };
+    let addr = gateway_with(port, 16384, "127.0.0.0/8", guard).await;
+    let network = (1..=3u16).map(|i| format!("2001:db8:0:7:{i}::1").parse().unwrap());
+    let _held = silent_connections(addr, network).await;
+    let same = answer_for(addr, "2001:db8:0:7:ffff::1".parse().unwrap()).await;
+    assert!(
+        same.is_some_and(|a| a.starts_with("HTTP/1.0 429")),
+        "gleiches /64"
+    );
+    assert_eq!(
+        answer_for(addr, "2001:db8:0:8::1".parse().unwrap()).await,
+        None,
+        "anderes /64"
+    );
 }
