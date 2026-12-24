@@ -275,10 +275,13 @@ last_slot() {
 }
 
 due() {
-  local success finished state
-  state="$(state_get state)"
-  success="$(epoch "$(state_get last_success_at)")"
-  finished="$(epoch "$(state_get finished_at)")"
+  local success="" finished="" state=""
+  # Ein Aufruf für alle drei Werte: Ein Lauf von Hand kann die Datei jederzeit ersetzen, und ein Gemisch aus altem und
+  # neuem Stand ließe eine Sicherung zu früh beginnen.
+  [ ! -s "$STATUS_FILE" ] || IFS='|' read -r state success finished \
+    < <(jq -r '[.state, .last_success_at, .finished_at] | map(. // "") | join("|")' "$STATUS_FILE" 2>/dev/null)
+  success="$(epoch "$success")"
+  finished="$(epoch "$finished")"
   [ "$success" -lt "$(last_slot)" ] || return 1
   # Nach einem Fehlschlag gilt die Pause; ein abgebrochener Lauf („running“ ohne Ende) beginnt gleich neu.
   case "$state" in

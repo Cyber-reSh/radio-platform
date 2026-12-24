@@ -158,6 +158,22 @@ serve() {
 }
 is_state() { [ "$(state serve .state)" = "$1" ]; }
 has_success() { [ "$(state serve '.last_success_at // ""')" != "${1:-}" ]; }
+# Zwei Stände wechseln sich ab, keiner davon ist fällig: heute gesichert, und gestern gesichert mit einem Fehlschlag von
+# eben. Fällig wäre nur ein Gemisch aus beiden (Issue 221). Ausgabe: wie oft „due“ trotzdem zustimmt.
+DUE_RACE="$(cat <<'SCRIPT'
+eval "$(sed -n '/^epoch() /p; /^last_slot() /,/^}/p; /^due() /,/^}/p' "$(command -v radio-backup)")"
+STATUS_FILE=/tmp/status.json; BACKUP_RETRY_MINUTES=60
+at() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
+printf '{"state":"ok","last_success_at":"%s","finished_at":"%s"}' "$(at now)" "$(at now)" > /tmp/a
+printf '{"state":"failed","last_success_at":"%s","finished_at":"%s"}' "$(at '26 hours ago')" "$(at now)" > /tmp/b
+cp /tmp/a "$STATUS_FILE"
+while :; do for f in a b; do cp "/tmp/$f" /tmp/n; mv /tmp/n "$STATUS_FILE"; done; done & writer=$!
+hits=0
+for _ in $(seq 1 200); do due && hits=$((hits + 1)); done
+kill "$writer"; wait "$writer" 2>/dev/null
+echo "$hits"
+SCRIPT
+)"
 service_part() {
   local out success start yesterday now past target
   serve; wait_for 40 is_state ok; same "der dienst sichert nach dem einrichten sofort" ok "$(state serve .state)"
@@ -178,6 +194,7 @@ service_part() {
   same "nach einem fehlschlag gilt die pause" "$yesterday" "$(state serve .last_success_at)"
   docker exec "$RUN-serve" sh -c "jq '. + {finished_at:\"$past\"}' /state/status.json > /state/n && mv /state/n /state/status.json"
   wait_for 40 has_success "$yesterday"; wait_for 20 is_state ok; same "nach der pause folgt der nächste versuch" ok "$(state serve .state)"
+  same "ein stand, der sich beim lesen ändert, gilt nie als fällig" 0 "$(docker run --rm -i --label "rp-bt=$RUN" --entrypoint bash -e BACKUP_TIME=00:00 "$BACKUP_IMAGE" -s <<< "$DUE_RACE")"
   serve -e BACKUP_TIME=99:99; wait_for 10 is_state failed; sleep 2
   same "mit falschen einstellungen läuft der dienst weiter" "true failed" "$(docker inspect -f '{{.State.Running}}' "$RUN-serve") $(state serve .state)"
 }
