@@ -9,6 +9,7 @@ import StatusIcon from '@/components/StatusIcon.vue'
 import { api, errorMessage } from '@/api'
 import { loadSession, session } from '@/session'
 import { useForm } from '@/lib/useForm'
+import { useFormFocus } from '@/lib/formFocus'
 import type { StationDetail, StationSummary } from '@/types'
 
 const route = useRoute()
@@ -19,6 +20,9 @@ const showCreate = ref(route.query.new === '1')
 const slug = ref('')
 const name = ref('')
 const { busy, error, fields, run } = useForm()
+const createForm = ref<HTMLElement | null>(null)
+const createButton = ref<HTMLElement | null>(null)
+useFormFocus(() => showCreate.value, createForm, createButton)
 
 async function load(): Promise<void> {
   try {
@@ -56,7 +60,7 @@ onMounted(load)
   <section v-if="session.user?.is_operator && showCreate" class="bc-panel">
     <div class="bc-panel__head"><h2 class="bc-panel__title">Neuer Sender</h2></div>
     <p class="bc-panel__body rp-hint" style="padding-bottom: 0">Die Hörer-Streams legt die Plattform aus den Stream-Formaten von selbst an. Danach führt dich eine Liste durch die Einrichtung.</p>
-    <form @submit.prevent="create">
+    <form ref="createForm" @submit.prevent="create">
       <div class="bc-panel__body">
         <ErrorAlert title="Sender nicht angelegt" :message="error" />
         <div class="bc-formgrid">
@@ -81,7 +85,7 @@ onMounted(load)
   <section class="bc-panel">
     <div class="bc-panel__head">
       <h2 class="bc-panel__title">Alle Sender</h2>
-      <button v-if="session.user?.is_operator && !showCreate" class="bc-button" type="button" @click="showCreate = true">Neuer Sender</button>
+      <button v-if="session.user?.is_operator && !showCreate" ref="createButton" class="bc-button" type="button" @click="showCreate = true">Neuer Sender</button>
     </div>
     <p v-if="!stations && !loadError" class="rp-loading bc-panel__body">Lade Sender …</p>
     <p v-else-if="stations && stations.length === 0" class="rp-empty">

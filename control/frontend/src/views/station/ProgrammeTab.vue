@@ -4,6 +4,7 @@ import { Pencil, Plus, Trash2, X } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
+import { useFormFocus } from '@/lib/formFocus'
 import { confirmAction } from '@/lib/confirm'
 import { WEEKDAYS, isoDate } from '@/lib/stats'
 import type { StationDetail } from '@/types'
@@ -23,6 +24,11 @@ const exceptionFor = ref<Show | null>(null)
 const exception = ref({ kind: 'cancelled' as 'cancelled' | 'moved' | 'extra', cancelled_date: '', start: '', end: '', note: '' })
 const form = useForm()
 const exceptionForm = useForm()
+const showFields = ref<HTMLElement | null>(null)
+const createButton = ref<HTMLElement | null>(null)
+const exceptionFields = ref<HTMLElement | null>(null)
+useFormFocus(() => editing.value, showFields, createButton)
+useFormFocus(() => exceptionFor.value, exceptionFields)
 
 const base = computed(() => `/api/stations/${props.station.slug}`)
 const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
@@ -162,9 +168,9 @@ onMounted(load)
   <section class="bc-panel__body rp-tab-part" aria-labelledby="shows-title">
     <div class="rp-stats__head">
       <h3 id="shows-title" class="rp-subtitle">Sendungen</h3>
-      <button v-if="manage && !editing" class="bc-button" type="button" @click="edit(null)"><Plus aria-hidden="true" />Sendung anlegen</button>
+      <button v-if="manage && !editing" ref="createButton" class="bc-button" type="button" @click="edit(null)"><Plus aria-hidden="true" />Sendung anlegen</button>
     </div>
-    <form v-if="editing" class="rp-stack rp-show-form" @submit.prevent="save">
+    <form v-if="editing" ref="showFields" class="rp-stack rp-show-form" @submit.prevent="save">
       <ErrorAlert title="Sendung nicht gespeichert" :message="form.error.value" />
       <div><label for="show-name">Name</label><input id="show-name" v-model="editing.name" class="bc-input" required maxlength="120" /></div>
       <div><label for="show-description">Beschreibung (optional)</label><textarea id="show-description" v-model="editing.description" class="bc-textarea" maxlength="2000" rows="2"></textarea></div>
@@ -219,7 +225,7 @@ onMounted(load)
         </tbody>
       </table>
     </div>
-    <form v-if="exceptionFor" class="rp-stack rp-show-form" @submit.prevent="addException">
+    <form v-if="exceptionFor" ref="exceptionFields" class="rp-stack rp-show-form" @submit.prevent="addException">
       <h4 class="rp-subtitle">Ausnahme für {{ exceptionFor.name }}</h4>
       <ErrorAlert title="Ausnahme nicht gespeichert" :message="exceptionForm.error.value" />
       <div>

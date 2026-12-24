@@ -58,6 +58,23 @@ describe('Domains', () => {
     expect(wrapper.find('[data-testid="records-h1"]').exists()).toBe(true)
   })
 
+  it('zeigt jeden DNS-Eintrag mit Art, Name und einem Wert zum Kopieren (#195)', async () => {
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const records = [
+      { name: 'listen.radio-beispiel.example', type: 'CNAME', value: 'stream.radio.example' },
+      { name: '_radio-verify.listen.radio-beispiel.example', type: 'TXT', value: 'radio-verify=0123456789abcdef' },
+    ]
+    respond({ '/api/stations/visador/hosts': { ...hosts, hosts: [{ ...hosts.hosts[1]!, records }] }, '/api/stations/visador/streams': streams })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    const list = wrapper.get('[data-testid="records-h2"]')
+    expect(list.findAll('dt').map((x) => x.text())).toEqual(records.map((r) => `${r.type} ${r.name}`))
+    expect(list.findAll('dd code').map((x) => x.text())).toEqual(records.map((r) => r.value))
+    await list.get('button[title="TXT-Wert für _radio-verify.listen.radio-beispiel.example kopieren"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('radio-verify=0123456789abcdef')
+  })
+
   it('nennt beim Entfernen einer Domain die Player darauf und schickt die Bestätigung mit (Issue 192)', async () => {
     const calls: { method: string; url: string; body: unknown }[] = []
     const used = { ...hosts.hosts[0]!, players: ['Seitenleiste'] }
@@ -177,7 +194,7 @@ describe('Domains', () => {
     const wrapper = mount(HostsTab, { props: { station, manage: false } })
     await flushPromises()
     expect(wrapper.find('form').exists()).toBe(false)
-    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.findAll('button').filter((b) => !b.text().endsWith('kopieren'))).toEqual([])
   })
 })
 

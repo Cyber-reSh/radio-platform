@@ -69,6 +69,7 @@ async function downloadPdf(): Promise<void> {
 <template>
   <div class="bc-brandbar" aria-hidden="true"></div>
   <main id="content" class="rp-shared">
+    <h1 class="bc-sr">Mediadaten</h1>
     <ErrorAlert v-if="error" title="Mediadaten nicht verfügbar" :message="error" />
     <p v-else-if="!report" class="rp-loading">Lade die Mediadaten …</p>
     <template v-else>
