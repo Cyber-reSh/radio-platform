@@ -17,6 +17,7 @@ import PlayersTab from './station/PlayersTab.vue'
 import MigrationTab from './station/MigrationTab.vue'
 import TeamTab from './station/TeamTab.vue'
 import GeneralTab from './station/GeneralTab.vue'
+import AlertChannels from './station/AlertChannels.vue'
 import SoundTab from './station/SoundTab.vue'
 import StatsTab from './station/StatsTab.vue'
 import ProgrammeTab from './station/ProgrammeTab.vue'
@@ -48,7 +49,7 @@ const tabs = computed<StationTab[]>(() => [
   { key: 'addresses', label: 'Adressen', group: 'setup', parts: [HostsTab, MigrationTab] },
   { key: 'players', label: 'Player', group: 'setup', parts: [PlayersTab] },
   ...(manage.value ? [{ key: 'team', label: 'Team', group: 'setup' as const, parts: [TeamTab] }] : []),
-  { key: 'general', label: 'Allgemein', group: 'setup', parts: [GeneralTab] },
+  { key: 'general', label: 'Allgemein', group: 'setup', parts: manage.value ? [GeneralTab, AlertChannels] : [GeneralTab] },
 ])
 const GROUP_LABELS: Record<StationTab['group'], string> = { live: 'Im Betrieb', setup: 'Einrichtung' }
 /** Reiter je Gruppe: Passen nicht alle in eine Zeile, bekommt jede Gruppe ihre eigene. */

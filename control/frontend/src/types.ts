@@ -268,6 +268,19 @@ export interface RelayOutput {
   enabled: boolean
 }
 
+export type AlertChannelType = 'ntfy' | 'telegram' | 'webhook'
+
+export interface AlertChannel {
+  id: string
+  type: AlertChannelType
+  label: string | null
+  target: string
+  enabled: boolean
+  last_delivered_at: string | null
+  last_failed_at: string | null
+  last_error: string | null
+}
+
 export type TlsMethod = 'http' | 'dns-alias'
 
 export interface DnsRecord {

@@ -57,6 +57,12 @@ Stereobreite und Begrenzer aus Liquidsoap, einstellbar im Reiter „Klang“ mit
 Ein- und Ausschalten lässt sich planen: zu einer Uhrzeit, zur ruhigsten Zeit laut Hörerverlauf oder sobald niemand
 zuhört. Anleitung: [docs/sound-processing.md](docs/sound-processing.md).
 
+## Alarme
+
+Fällt die Zuspielung aus oder kommt nur Stille an, bekommen die Kontakte des Senders eine Mail. Je Sender kommen Kanäle
+fürs Handy dazu: ntfy, Telegram oder ein Webhook, mit Testalarm und sichtbarem Zustand je Kanal. Anleitung:
+[docs/alert-channels.md](docs/alert-channels.md).
+
 ## Player einbetten
 
 Im Reiter „Player“ einer Senderseite legt der Sender Player für seine Websites an. Jeder Player hat drei Stile
