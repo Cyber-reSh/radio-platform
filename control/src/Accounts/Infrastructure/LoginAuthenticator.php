@@ -30,6 +30,9 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
 final class LoginAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
     public const ACCOUNT_LIMIT = 'auth.login_account_attempts';
+    public const EMAIL_ATTRIBUTE = '_login_email';
+    /** Weg der Anmeldung fürs Protokoll; ohne Angabe war es das Passwort. */
+    public const METHOD_ATTRIBUTE = '_login_method';
 
     public function __construct(
         private readonly LoginThrottle $throttle,
@@ -50,7 +53,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
         $input = JsonInput::of($request);
         $email = mb_strtolower(trim((string) $input->raw('email')));
         $password = (string) $input->raw('password');
-        $request->attributes->set('_login_email', $email);
+        $request->attributes->set(self::EMAIL_ATTRIBUTE, $email);
 
         if ($this->throttle->isBlocked($this->throttleKey($request))
             || ($email !== '' && $this->throttle->isBlocked(self::accountKey($email), self::ACCOUNT_LIMIT))) {
@@ -81,13 +84,13 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
     {
         // Die Sperre der Adresse läuft weiter: Sonst setzte ein gültiges Konto sie für Versuche an fremden Konten zurück.
-        $this->throttle->clear(self::accountKey((string) $request->attributes->get('_login_email')), self::ACCOUNT_LIMIT);
+        $this->throttle->clear(self::accountKey((string) $request->attributes->get(self::EMAIL_ATTRIBUTE)), self::ACCOUNT_LIMIT);
         $user = $token->getUser();
         if (!$user instanceof User) {
             return null;
         }
         $user->recordLogin($this->clock->now());
-        $this->audit->record($user, 'auth.login', 'user', $user->id()->toRfc4122());
+        $this->audit->record($user, 'auth.login', 'user', $user->id()->toRfc4122(), ['method' => $request->attributes->get(self::METHOD_ATTRIBUTE, 'password')]);
         $this->em->flush();
 
         return new JsonResponse(UserPresenter::me($user));
@@ -101,7 +104,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
             return new JsonResponse(['error' => ['code' => $code, 'message' => $exception->getMessageKey()]], $exception->getCode());
         }
         $this->throttle->recordFailure($this->throttleKey($request));
-        $this->throttle->recordFailure(self::accountKey((string) $request->attributes->get('_login_email')), self::ACCOUNT_LIMIT);
+        $this->throttle->recordFailure(self::accountKey((string) $request->attributes->get(self::EMAIL_ATTRIBUTE)), self::ACCOUNT_LIMIT);
 
         return new JsonResponse(['error' => [
             'code' => 'invalid_credentials',

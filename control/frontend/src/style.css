@@ -132,7 +132,12 @@
 
 /* Auf schmalen Bildschirmen blendet die Kopfzeile Name und Abmelden aus; beides steht dann im Fuß der Leiste. */
 .rp-rail-user { margin: 0 0 8px; color: var(--bc-rail-text); }
-.rp-rail-user .bc-logout { color: var(--bc-rail-text); }
+.rp-rail-user .bc-logout, .rp-rail-user a { color: var(--bc-rail-text); }
+.rp-rail-user a { font-size: 12.5px; text-underline-offset: 3px; }
+a.bc-avatar, a.bc-user__name { text-decoration: none; }
+a.bc-user__name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rp-passkey-name { flex: 1 1 14rem; width: auto; min-width: 0; }
+.rp-stack > .bc-button svg, .bc-panel__foot > .bc-button svg { flex: none; width: 17px; height: 17px; }
 /* Technische Pfade in der leisen Zeile brechen an Schrägstrichen, nie mitten im Wort. */
 .bc-row-sub .rp-mono { overflow-wrap: normal; word-break: normal; }
 

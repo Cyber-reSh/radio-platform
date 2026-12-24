@@ -23,11 +23,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const STATION_TABS = ['', 'stats', 'programme', 'reports', 'source', 'streams', 'sound', 'addresses', 'players', 'team', 'general']
-const PUBLIC_ROUTES = ['/login', '/password/forgot', '/password/reset', '/invite', '/shared']
+const PUBLIC_ROUTES = ['/login', '/login/link', '/password/forgot', '/password/reset', '/invite', '/shared']
 
-function fail(code, message) {
+export function fail(code, message) {
   console.error(message)
   process.exit(code)
 }
@@ -60,7 +60,7 @@ export function policyForBase(policy, base) {
   return base.startsWith('http://') ? policy.replace(/(^|\s)https:(?=\s|;|$)/g, '$1https: http:') : policy
 }
 
-function browserPath() {
+export function browserPath() {
   const candidates = [
     process.env.CHROME_BIN,
     'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge',
@@ -78,14 +78,14 @@ function browserPath() {
   return null
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * Proxy vor der Oberfläche: reicht jede Anfrage an control weiter und setzt auf HTML-Seiten die Richtlinie. Der Browser
  * sieht so echte Antworten von der eigenen Adresse; die Namen der Kopfzeile Host gehen unverändert an control, damit
- * dessen Prüfung der Herkunft (Origin gegen Host) wie im Betrieb greift.
+ * dessen Prüfung der Herkunft (Origin gegen Host) wie im Betrieb greift. Ohne `port` nimmt der Proxy einen freien.
  */
-function startProxy(upstream, policy) {
+export function startProxy(upstream, policy, port = 0) {
   const target = new URL(upstream)
   const server = http.createServer((request, response) => {
     const forward = http.request({ host: target.hostname, port: target.port || 80, method: request.method, path: request.url, headers: request.headers }, (answer) => {
@@ -105,11 +105,11 @@ function startProxy(upstream, policy) {
   })
   return new Promise((resolve, reject) => {
     server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve({ origin: `http://localhost:${server.address().port}`, close: () => server.close() }))
+    server.listen(port, '127.0.0.1', () => resolve({ origin: `http://localhost:${server.address().port}`, close: () => server.close() }))
   })
 }
 
-async function devtoolsAddress(profile) {
+export async function devtoolsAddress(profile) {
   const file = join(profile, 'DevToolsActivePort')
   for (let i = 0; i < 150; i++) {
     if (existsSync(file)) {
@@ -122,7 +122,7 @@ async function devtoolsAddress(profile) {
 }
 
 /** Kleinster Client für das DevTools-Protokoll: Befehle mit Antwort, Ereignisse je Sitzung. */
-function devtools(socket) {
+export function devtools(socket) {
   let next = 1
   const waiting = new Map()
   const listeners = []
@@ -158,7 +158,7 @@ async function main() {
     : [
         ...PUBLIC_ROUTES.map((path) => ({ path, login: false })),
         ...['/', '/stations', ...STATION_TABS.map((tab) => `/stations/${opt.station}${tab ? `/${tab}` : ''}`), '/reports',
-          `/reports/${opt.station}/${period}`, '/templates', '/settings', '/audit', '/diese-seite-gibt-es-nicht'].map((path) => ({ path, login: true })),
+          `/reports/${opt.station}/${period}`, '/account', '/templates', '/settings', '/audit', '/diese-seite-gibt-es-nicht'].map((path) => ({ path, login: true })),
       ]
   for (const url of (opt['own-policy-pages'] ?? '').split(',').map((u) => u.trim()).filter(Boolean)) {
     if (!/^https?:\/\//.test(url)) fail(2, `„${url}“ bei --own-policy-pages ist keine vollständige Adresse. Beispiel: http://e2e.out.radio.test/player/<Kennung>`)
@@ -309,7 +309,7 @@ async function main() {
   process.exit(code)
 }
 
-// Als Programm gestartet läuft die Prüfung; als Modul geladen stehen nur die beiden Hilfen für die Richtlinie bereit.
+// Als Programm gestartet läuft die Prüfung; als Modul geladen stehen nur die Hilfen bereit (Richtlinie, Browser, Proxy; siehe passkey-check.mjs).
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('/csp-check.mjs')) {
   await main()
 }

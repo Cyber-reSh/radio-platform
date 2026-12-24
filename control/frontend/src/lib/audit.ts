@@ -4,6 +4,10 @@ import type { AuditEntry } from '@/types'
 export const ACTIONS: Record<string, string> = {
   'setup.completed': 'Ersteinrichtung abgeschlossen',
   'auth.login': 'Angemeldet',
+  'login_link.created': 'Anmeldelink auf dem Server erzeugt',
+  'passkey.added': 'Passkey eingerichtet',
+  'passkey.renamed': 'Passkey umbenannt',
+  'passkey.removed': 'Passkey entfernt',
   'password.reset_requested': 'Link zum Zurücksetzen angefordert',
   'password.reset': 'Passwort neu gesetzt',
   'setting.changed': 'Einstellung geändert',
@@ -86,6 +90,8 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
 
+const LOGIN_METHODS: Record<string, string> = { password: 'mit Passwort', passkey: 'mit Passkey', link: 'über einen Anmeldelink' }
+
 /** Einzelheiten eines Eintrags in Worten: Domain, Adresse, Name oder E-Mail statt Kennungen. */
 export function details(entry: AuditEntry): string {
   const parts: string[] = []
@@ -96,6 +102,8 @@ export function details(entry: AuditEntry): string {
     const value = text(data[key])
     if (value && !parts.includes(value)) parts.push(value)
   }
+  const method = text(data.method)
+  if (method) parts.push(LOGIN_METHODS[method] ?? method)
   const role = text(data.role)
   if (role) parts.push(`Rolle ${role}`)
   if (typeof data.recipients === 'number') parts.push(`${data.recipients} Empfänger`)

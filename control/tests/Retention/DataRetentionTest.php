@@ -78,6 +78,7 @@ final class DataRetentionTest extends ApiTestCase
         $user = $this->createUser();
         foreach ([1, 8] as $days) {
             $this->db()->insert('password_resets', ['id' => $this->id(), 'token_hash' => hash('sha256', 'r'.$days), 'user_id' => $user->id()->toRfc4122(), 'expires_at' => $this->ago($days)]);
+            $this->db()->insert('login_links', ['id' => $this->id(), 'token_hash' => hash('sha256', 'l'.$days), 'user_id' => $user->id()->toRfc4122(), 'created_at' => $this->ago($days), 'expires_at' => $this->ago($days)]);
         }
         // Offen, vor Kurzem und vor Langem abgelaufen, vor Langem angenommen.
         foreach ([['offen', -5, null], ['kurz', 10, null], ['lang', 31, null], ['angenommen', -1, 40]] as [$name, $expired, $accepted]) {
@@ -87,7 +88,7 @@ final class DataRetentionTest extends ApiTestCase
             ]);
         }
         $this->clean();
-        self::assertSame(1, $this->rows('password_resets'));
+        self::assertSame([1, 1], [$this->rows('password_resets'), $this->rows('login_links')]);
         self::assertSame(['kurz@example.org', 'offen@example.org'], $this->db()->fetchFirstColumn('SELECT email FROM invitations ORDER BY email'));
     }
 

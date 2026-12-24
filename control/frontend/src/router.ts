@@ -17,6 +17,7 @@ declare module 'vue-router' {
 export const routes: RouteRecordRaw[] = [
   { path: '/setup', component: () => import('./views/SetupView.vue'), meta: { public: true, title: 'Ersteinrichtung' } },
   { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, title: 'Anmelden' } },
+  { path: '/login/link', component: () => import('./views/LoginLinkView.vue'), meta: { public: true, title: 'Anmelden' } },
   { path: '/password/forgot', component: () => import('./views/ForgotPasswordView.vue'), meta: { public: true, title: 'Passwort vergessen' } },
   // Das Token dieser Links steht im Fragment (#…), das der Browser nie an einen Server schickt. Links aus älteren
   // Mails tragen es im Pfad und werden auf die neue Form umgeleitet.
@@ -39,6 +40,7 @@ export const routes: RouteRecordRaw[] = [
       { path: 'stations/:slug/:tab?', component: () => import('./views/StationView.vue'), meta: { title: 'Sender' } },
       { path: 'reports', component: () => import('./views/AdvertiserView.vue'), meta: { title: 'Mediadaten' } },
       { path: 'reports/:slug/:period(\\d{4}-\\d{2})', component: () => import('./views/ReportView.vue'), meta: { title: 'Mediadaten' } },
+      { path: 'account', component: () => import('./views/AccountView.vue'), meta: { title: 'Mein Konto' } },
       { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Formate', operator: true } },
       { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
       { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Protokoll', operator: true } },
@@ -58,8 +60,8 @@ router.beforeEach(async (to, from) => {
   if (to.meta.public) return true
   if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }
   if (to.meta.operator && !session.user.is_operator) return { path: '/' }
-  // Werbekunden sehen nur Mediadaten; Übersicht und Senderseiten führen sie dorthin.
-  if (isAdvertiserOnly() && !to.path.startsWith('/reports')) return { path: '/reports' }
+  // Werbekunden sehen nur Mediadaten und ihr Konto; Übersicht und Senderseiten führen sie zu den Mediadaten.
+  if (isAdvertiserOnly() && !to.path.startsWith('/reports') && to.path !== '/account') return { path: '/reports' }
 
   return true
 })

@@ -71,6 +71,23 @@ Beim ersten Start gibt es noch kein Admin-Konto. Jede Adresse der Oberfläche f�
 
 Mit dem Code legst du das erste Admin-Konto an. Danach ist die Einrichtung geschlossen und antwortet mit 404.
 
+### Anmelden ohne Passwort
+
+```bash
+./deploy.sh login-link <e-mail>        # einmaliger Link, der dieses Konto direkt anmeldet
+./deploy.sh login-link <e-mail> 1440   # derselbe Link, gültig für 1440 Minuten
+```
+
+Der Link gilt ein Mal und ohne Angabe so lange, wie `auth.login_link_ttl_minutes` in den Einstellungen sagt (Vorgabe
+60 Minuten). Wer ihn hat, ist in diesem Konto angemeldet; gib ihn deshalb nur der Person selbst. Gespeichert ist nur seine
+Prüfsumme, und das Protokoll der Oberfläche hält fest, dass er erzeugt und benutzt wurde. Hat das Konto noch keinen Passkey,
+führt der Link zu „Mein Konto“. Dort legt „Passkey einrichten“ einen Passkey auf dem Gerät an; danach genügt auf der
+Anmeldeseite „Mit Passkey anmelden“ samt Fingerabdruck, Gesicht oder PIN. Das Passwort gilt weiter.
+
+Passkeys hängen am Namen der Oberfläche (`APP_HOST`, abweichend `PASSKEY_ORIGIN`). Zieht sie auf einen anderen Namen um,
+richten alle Konten neue Passkeys ein. Wie viele ein Konto haben darf und wie lange das Gerät Zeit für die Bestätigung hat,
+steht in den Einstellungen unter „Anmeldung und Konten“.
+
 ### Icecast läuft über ein Ausrollen weiter
 
 Die Hörer hängen an Icecast. Solange sich an Icecast nichts ändert, läuft sein Container deshalb über ein Ausrollen
@@ -422,6 +439,7 @@ Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`
 | Protokoll der Oberfläche | `retention.audit_days` | 730 Tage |
 | Verschickte Alarme | `retention.alert_days` | 365 Tage |
 | Abgelaufene Links zum Zurücksetzen des Passworts | `retention.password_reset_days` | 7 Tage |
+| Abgelaufene Anmeldelinks | `retention.login_link_days` | 7 Tage |
 | Abgelaufene und angenommene Einladungen | `retention.invitation_days` | 30 Tage |
 | Gefundene Cover | `retention.cover_days` | 180 Tage |
 | Gescheiterte Hintergrundaufgaben | `retention.failed_message_days` | 30 Tage |

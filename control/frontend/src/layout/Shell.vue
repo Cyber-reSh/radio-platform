@@ -113,7 +113,7 @@ function setFirstItem(element: unknown, index: number): void {
         </template>
       </ul>
       <div class="bc-rail__foot">
-        <p class="bc-only-narrow rp-rail-user">{{ session.user?.name }} · <button class="bc-logout" type="button" @click="logout">Abmelden</button></p>
+        <p class="bc-only-narrow rp-rail-user"><RouterLink to="/account">Mein Konto</RouterLink> · <button class="bc-logout" type="button" @click="logout">Abmelden</button></p>
         Version {{ session.meta?.version ?? '–' }}
       </div>
     </nav>
@@ -146,9 +146,9 @@ function setFirstItem(element: unknown, index: number): void {
           </button>
         </div>
         <div class="bc-user">
-          <span class="bc-avatar" aria-hidden="true">{{ initial }}</span>
+          <RouterLink class="bc-avatar" to="/account" title="Mein Konto" aria-hidden="true" tabindex="-1">{{ initial }}</RouterLink>
           <span class="bc-user__text">
-            <span class="bc-user__name">{{ session.user?.name }}</span>
+            <RouterLink class="bc-user__name" to="/account" title="Mein Konto" data-testid="account-link">{{ session.user?.name }}</RouterLink>
             <button class="bc-logout" type="button" @click="logout">Abmelden</button>
           </span>
         </div>
