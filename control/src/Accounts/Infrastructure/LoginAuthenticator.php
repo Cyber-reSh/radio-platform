@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Accounts\Infrastructure;
 
+use App\Accounts\Application\InvitationClaims;
 use App\Accounts\Application\LoginThrottle;
 use App\Accounts\Domain\User;
 use App\Accounts\Presentation\UserPresenter;
@@ -35,6 +36,7 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
         private readonly EntityManagerInterface $em,
         private readonly ClockInterface $clock,
         private readonly AuditRecorder $audit,
+        private readonly InvitationClaims $claims,
     ) {
     }
 
@@ -64,9 +66,21 @@ final class LoginAuthenticator extends AbstractAuthenticator implements Authenti
         return new Passport(new UserBadge($email), new PasswordCredentials($password));
     }
 
+    /** Löst offene Einladungen ein, bevor die Sitzung die Rechte des Kontos festhält; spätere Änderungen beendeten sie. */
+    public function createToken(Passport $passport, string $firewallName): TokenInterface
+    {
+        $user = $passport->getUser();
+        if ($user instanceof User && $this->claims->claim($user) > 0) {
+            $this->em->flush();
+            $this->em->refresh($user);
+        }
+
+        return parent::createToken($passport, $firewallName);
+    }
+
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
     {
-        $this->throttle->clear($this->throttleKey($request));
+        // Die Sperre der Adresse läuft weiter: Sonst setzte ein gültiges Konto sie für Versuche an fremden Konten zurück.
         $this->throttle->clear(self::accountKey((string) $request->attributes->get('_login_email')), self::ACCOUNT_LIMIT);
         $user = $token->getUser();
         if (!$user instanceof User) {

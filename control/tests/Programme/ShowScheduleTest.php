@@ -135,7 +135,7 @@ final class ShowScheduleTest extends ApiTestCase
     {
         $show = $this->createShow('Frühstück', [['weekday' => 2, 'start' => '06:00', 'end' => '10:00']]);
         $team = $this->createUser('team@example.org', operator: false);
-        $this->addMember($team, $this->station, Membership::ROLE_STATION_TEAM);
+        $this->addMember($team, $this->fresh($this->station), Membership::ROLE_STATION_TEAM);
         $this->login($team);
         $this->json('GET', '/api/stations/visador/shows');
         $this->assertStatus(200);

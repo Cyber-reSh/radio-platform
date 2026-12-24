@@ -68,11 +68,38 @@ final class LoginThrottleTest extends ApiTestCase
             $this->signIn('betrieb@example.org', 'falsch', '203.0.113.'.$i);
         }
         $this->json('POST', '/api/password/forgot', ['email' => 'betrieb@example.org']);
+        $this->runQueue();
         $token = $this->mailToken('/password/reset#');
         $this->json('POST', '/api/password/reset', ['token' => $token, 'password' => 'ein neues langes Passwort']);
         $this->assertStatus(200);
         $this->signIn('betrieb@example.org', 'ein neues langes Passwort', '203.0.113.99');
         $this->assertStatus(200);
+    }
+
+    /** Ein gültiges Konto genügt sonst, um von einer Adresse aus endlos fremde Passwörter zu probieren (Issue 200). */
+    public function testASuccessfulLoginKeepsTheFailuresOfTheAddress(): void
+    {
+        $this->createUser();
+        $this->createUser('zweite@example.org');
+        $this->limits(3, 100);
+        $this->signIn('betrieb@example.org', 'falsch', '203.0.113.5');
+        $this->signIn('betrieb@example.org', 'falsch', '203.0.113.5');
+        $this->signIn('zweite@example.org', 'ein langes Passwort', '203.0.113.5');
+        $this->assertStatus(200);
+        $this->signIn('betrieb@example.org', 'falsch', '203.0.113.5');
+        $this->assertStatus(401);
+        $this->signIn('betrieb@example.org', 'falsch', '203.0.113.5');
+        $this->assertStatus(429);
+    }
+
+    public function testASuccessfulLoginClearsTheFailuresOfTheAccount(): void
+    {
+        $this->createUser();
+        $this->limits(100, 3);
+        foreach (['falsch', 'falsch', 'ein langes Passwort', 'falsch', 'falsch', 'ein langes Passwort'] as $i => $password) {
+            $this->signIn('betrieb@example.org', $password, '203.0.113.'.$i);
+            $this->assertStatus($password === 'falsch' ? 401 : 200);
+        }
     }
 
     public function testBehindTrustedProxiesTheVisitorAddressCounts(): void

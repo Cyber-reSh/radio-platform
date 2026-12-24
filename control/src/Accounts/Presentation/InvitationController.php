@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Accounts\Presentation;
 
+use App\Accounts\Application\InvitationClaims;
 use App\Accounts\Application\PasswordPolicy;
 use App\Accounts\Domain\Invitation;
 use App\Accounts\Domain\Membership;
@@ -43,6 +44,7 @@ final readonly class InvitationController
         private PasswordPolicy $passwordPolicy,
         private UserPasswordHasherInterface $hasher,
         private Security $security,
+        private InvitationClaims $claims,
     ) {
     }
 
@@ -139,17 +141,13 @@ final readonly class InvitationController
             throw ApiException::invalid($problem, ['password' => $problem]);
         }
         if ($this->em->getRepository(User::class)->findOneBy(['email' => $invitation->email()]) !== null) {
-            throw ApiException::conflict('user_exists', 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.');
+            throw ApiException::conflict('user_exists', 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an, dann gilt auch diese Einladung.');
         }
 
-        $user = new User($invitation->email(), $name, $invitation->role() === self::ROLE_OPERATOR, $this->clock->now());
+        $user = new User($invitation->email(), $name, false, $this->clock->now());
         $user->setPasswordHash($this->hasher->hashPassword($user, $password));
         $this->em->persist($user);
-        if ($invitation->station() !== null) {
-            $this->em->persist(new Membership($user, $invitation->station(), $invitation->role(), $this->clock->now()));
-        }
-        $invitation->accept($this->clock->now());
-        $this->audit->record($user, 'invitation.accepted', 'user', $user->id()->toRfc4122(), ['role' => $invitation->role(), 'station' => $invitation->station()?->slug()]);
+        $this->claims->claim($user, $invitation);
         $this->em->flush();
         $this->em->refresh($user);
 

@@ -66,7 +66,7 @@ final class InternalApiTest extends ApiTestCase
         self::assertStringContainsString('"input_gain":0.0', $raw);
         self::assertStringContainsString('"active":false', $raw);
 
-        $sound = new StationSound($station, new \DateTimeImmutable('2026-12-16 12:00:00'));
+        $sound = new StationSound($this->fresh($station), new \DateTimeImmutable('2026-12-16 12:00:00'));
         $sound->setDraft([...$sound->draft(), 'input_gain' => 4.5], new \DateTimeImmutable('2026-12-16 12:01:00'));
         $sound->apply('Test', new \DateTimeImmutable('2026-12-16 12:02:00'));
         $this->em()->persist($sound);

@@ -83,7 +83,8 @@ final class OverviewTest extends LiveTestCase
         $entry = $body['stations'][0];
         self::assertSame('error', $entry['state']);
         self::assertSame(['Zuspielung getrennt', 'Encoder gestoppt'], $entry['problems']);
-        self::assertSame(['kind' => 'source_down', 'sent_at' => '2026-12-16T07:12:00+01:00'], $entry['last_alert']);
+        self::assertSame('source_down', $entry['last_alert']['kind']);
+        self::assertEquals(new \DateTimeImmutable('2026-12-16T07:12:00+01:00'), new \DateTimeImmutable($entry['last_alert']['sent_at']));
         self::assertSame(1, $body['totals']['disturbed']);
     }
 
