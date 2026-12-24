@@ -175,7 +175,7 @@
     mask-image: linear-gradient(to right, transparent, var(--bc-ink) 20px, var(--bc-ink) calc(100% - 20px), transparent);
   }
   .rp-station-tabs::-webkit-scrollbar { display: none; }
-  .rp-station-tabs li { flex: none; }
+  .rp-station-tabs li, .rp-station-tabs ul { flex: none; }
   .rp-station-tabs a { white-space: nowrap; }
 }
 
@@ -357,12 +357,23 @@
 
 /* Reitergruppen der Senderseite: „Im Betrieb“ und „Einrichtung“ als leise Beschriftung vor dem ersten Reiter. */
 .rp-tab-group {
-  align-self: center; padding: 0 6px 0 4px; color: var(--bc-text-quiet);
+  flex: none; padding: 0 6px 0 4px; color: var(--bc-text-quiet);
   font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
 }
-.rp-tab-group--next { margin-left: 14px; padding-left: 18px; border-left: 1px solid var(--bc-rule); }
 /* Mit den Gruppen brauchen die Reiter etwas weniger Innenabstand, damit sie auf einem Laptop in eine Zeile passen. */
-.bc .rp-station-tabs a { padding-left: 11px; padding-right: 11px; }
+.bc .rp-station-tabs a { padding-left: 9px; padding-right: 9px; }
+.rp-tab-section, .rp-tab-section > ul { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rp-tab-section + .rp-tab-section > .rp-tab-group { margin-left: 14px; padding-left: 18px; border-left: 1px solid var(--bc-rule); }
+/* Ist der Platz knapper, steht jede Gruppe in ihrer eigenen Zeile. So bleibt nie ein einzelner Reiter übrig. */
+nav:has(> .rp-station-tabs) { container: station-tabs / inline-size; }
+@media (min-width: 641px) {
+  @container station-tabs (max-width: 1099px) {
+    .rp-tab-section { flex: 1 0 100%; }
+    .rp-tab-section .rp-tab-group { min-width: 7.5rem; }
+    .rp-tab-section > ul { flex-wrap: wrap; }
+    .rp-tab-section + .rp-tab-section > .rp-tab-group { margin-left: 0; padding-left: 4px; border-left: 0; }
+  }
+}
 
 /* Einrichtungsliste über den Reitern. */
 .rp-setup__count { margin: 0; color: var(--bc-text-quiet); font-size: 13px; font-variant-numeric: tabular-nums; }

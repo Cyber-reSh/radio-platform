@@ -134,9 +134,10 @@ final readonly class PublicPlayerController
         $length = (int) ($options['history_length'] ?? min(5, $this->settings->int('player.history_max')));
         $listeners = (bool) ($options['listeners'] ?? false);
 
-        // Viele Hörer fragen gleichzeitig: dieselbe Antwort je Sender und Zuschnitt kurz zwischenspeichern.
+        // Viele Hörer fragen gleichzeitig: dieselbe Antwort je Sender, Zuschnitt und Domain kurz zwischenspeichern.
+        $host = \is_string($options['host'] ?? null) ? $options['host'] : '';
         $ttl = $this->settings->int('player.json_cache_seconds');
-        $item = $this->cache->getItem(\sprintf('player_now_%s_%d_%d', $station->slug(), $length, (int) $listeners));
+        $item = $this->cache->getItem(\sprintf('player_now_%s_%d_%d_%s', $station->slug(), $length, (int) $listeners, sha1($host)));
         $staleMs = $this->settings->int('player.json_stale_seconds') * 1000;
         if ($ttl > 0 && $item->isHit() && \is_array($data = $item->get())) {
             return self::edgeCached($this->json($data), $ttl * 1000, $staleMs);

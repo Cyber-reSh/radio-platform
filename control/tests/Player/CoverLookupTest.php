@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Tests\Player;
 
 use App\Player\Application\CoverLookup;
+use App\Player\Domain\CoverArt;
 use App\Settings\Application\SettingsRegistry;
 use App\Tests\Support\ApiTestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -26,7 +28,7 @@ final class CoverLookupTest extends ApiTestCase
             return array_shift($responses) ?? new MockResponse('', ['error' => 'keine Antwort vorgesehen']);
         });
 
-        return new CoverLookup($this->em(), $client, $this->service(SettingsRegistry::class), $clock, new NullLogger());
+        return new CoverLookup($this->em(), $client, $this->service(SettingsRegistry::class), $clock, new NullLogger(), new ArrayAdapter());
     }
 
     private static function itunes(string $art): MockResponse
@@ -76,6 +78,37 @@ final class CoverLookupTest extends ApiTestCase
         $lookup = $this->lookup([new MockResponse('', ['error' => 'Idle timeout reached'])], new MockClock());
         self::assertNull($lookup->find('Fleetwood Mac', 'Dreams'));
         self::assertSame(1.0, $this->requests[0][2]['max_duration']);
+    }
+
+    /** Issue 198: Ein Ausfall der Bilddatenbank galt wie „kein Cover vorhanden“ und sperrte den Titel für Tage. */
+    public function testOutageIsRetriedAfterAShortPause(): void
+    {
+        $this->service(SettingsRegistry::class)->set('player.cover_retry_seconds', 60, null);
+        $clock = new MockClock('2026-12-19 12:00:00');
+        $lookup = $this->lookup([
+            new MockResponse('', ['error' => 'Idle timeout reached']),
+            new MockResponse('Wartung', ['http_code' => 503]),
+            self::itunes('https://is1.example/abc/100x100bb.jpg'),
+        ], $clock);
+
+        self::assertNull($lookup->find('Fleetwood Mac', 'Dreams'));
+        $clock->modify('+59 seconds');
+        self::assertNull($lookup->find('Fleetwood Mac', 'Dreams'));
+        self::assertCount(1, $this->requests, 'Während der Pause fragt niemand erneut');
+
+        $clock->modify('+2 seconds');
+        self::assertNull($lookup->find('Fleetwood Mac', 'Dreams'));
+        self::assertCount(2, $this->requests);
+        $clock->modify('+61 seconds');
+        self::assertSame('https://is1.example/abc/600x600bb.jpg', $lookup->find('Fleetwood Mac', 'Dreams'));
+        self::assertSame('https://is1.example/abc/600x600bb.jpg', $lookup->cached('Fleetwood Mac', 'Dreams'));
+    }
+
+    public function testOutageLeavesNoMissBehind(): void
+    {
+        $lookup = $this->lookup([new MockResponse('', ['error' => 'Idle timeout reached'])], new MockClock());
+        $lookup->find('Fleetwood Mac', 'Dreams');
+        self::assertSame(0, $this->em()->getRepository(CoverArt::class)->count([]));
     }
 
     public function testCoverSourceOff(): void

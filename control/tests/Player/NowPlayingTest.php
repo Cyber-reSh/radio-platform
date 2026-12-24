@@ -38,7 +38,7 @@ final class NowPlayingTest extends ApiTestCase
         /** @var CacheItemPoolInterface $cache */
         $cache = $this->service(CacheItemPoolInterface::class);
 
-        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger()), $sound, $cache, $clock);
+        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger(), $cache), $sound, $cache, $clock);
     }
 
     /** @param list<array{string, string}> $titles */
@@ -78,6 +78,35 @@ final class NowPlayingTest extends ApiTestCase
         self::assertNull($data['track']);
         self::assertSame([], $data['history']);
         self::assertSame('Visador Radio', $data['station']['name']);
+    }
+
+    /** Issue 201: Ausgeblendete Titel zählten auf den Verlauf und machten ihn kürzer als eingestellt. */
+    public function testHiddenTitlesDoNotShortenTheHistory(): void
+    {
+        $station = $this->createStation();
+        $this->service(SettingsRegistry::class)->set('player.title_ignore_patterns', ['jingle'], null);
+        $this->play($station, [
+            ['20:40', 'A - Eins'], ['20:44', 'B - Zwei'], ['20:48', 'Jingle 1'], ['20:49', 'Jingle 2'], ['20:50', 'Jingle 3'],
+            ['20:51', 'C - Drei'], ['20:55', 'Jingle 4'], ['20:56', 'D - Vier'],
+        ]);
+        $data = $this->nowPlaying()->for($station, 2, false);
+        self::assertSame('Vier', $data['track']['title']);
+        self::assertSame(['Drei', 'Zwei'], array_column($data['history'], 'title'));
+    }
+
+    public function testSearchForVisibleTitlesEndsAtTheConfiguredCount(): void
+    {
+        $station = $this->createStation();
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('player.title_ignore_patterns', ['jingle'], null);
+        $titles = [['19:00', 'A - Eins']];
+        for ($i = 0; $i < 14; ++$i) {
+            $titles[] = [\sprintf('20:%02d', $i), 'Jingle '.$i];
+        }
+        $this->play($station, $titles);
+        self::assertSame(['Eins'], array_column($this->nowPlaying()->for($station, 3, false)['history'], 'title'));
+        $settings->set('player.history_scan', 10, null);
+        self::assertSame([], $this->nowPlaying()->for($station, 3, false)['history']);
     }
 
     public function testEndedTrackIsHistoryOnly(): void

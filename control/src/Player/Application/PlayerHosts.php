@@ -25,7 +25,7 @@ final readonly class PlayerHosts
 
             return $station instanceof Station && $station->isEnabled() ? $station : null;
         }
-        $custom = $this->em->getRepository(CustomHost::class)->findOneBy(['host' => $host, 'dnsOk' => true]);
+        $custom = $this->em->getRepository(CustomHost::class)->findOneBy(['host' => $host] + CustomHost::READY);
 
         return $custom instanceof CustomHost && $custom->station()->isEnabled() ? $custom->station() : null;
     }

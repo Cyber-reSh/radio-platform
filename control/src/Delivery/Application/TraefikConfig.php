@@ -44,7 +44,7 @@ final readonly class TraefikConfig
     public function build(): array
     {
         /** @var list<CustomHost> $hosts */
-        $hosts = $this->em->getRepository(CustomHost::class)->findBy(['ownershipOk' => true, 'dnsOk' => true, 'tlsOk' => true], ['host' => 'ASC']);
+        $hosts = $this->em->getRepository(CustomHost::class)->findBy(CustomHost::READY, ['host' => 'ASC']);
         $routers = [];
         foreach ($hosts as $host) {
             if (!$host->station()->isEnabled()) {

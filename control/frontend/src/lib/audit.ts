@@ -61,6 +61,21 @@ export const ACTIONS: Record<string, string> = {
   'stream_template.updated': 'Stream-Format geändert',
 }
 
+/** Woran der Vorgang hängt; unbekannte Arten erscheinen mit ihrem Kürzel. Auch diese Liste hält der Wächtertest vollständig. */
+export const SUBJECTS: Record<string, string> = {
+  station: 'Sender',
+  platform: 'Plattform',
+  user: 'Konto',
+  setting: 'Einstellung',
+  show: 'Sendung',
+  stream_template: 'Stream-Format',
+  ingest: 'Hörerdaten',
+}
+
+export function subjectLabel(entry: AuditEntry): string {
+  return entry.subject_type ? SUBJECTS[entry.subject_type] ?? entry.subject_type : ''
+}
+
 export function actionLabel(action: string): string {
   return ACTIONS[action] ?? action
 }

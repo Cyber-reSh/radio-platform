@@ -21,6 +21,8 @@ class CustomHost
     public const TLS_HTTP = 'http';
     public const TLS_DNS_ALIAS = 'dns-alias';
     public const TLS_METHODS = [self::TLS_HTTP, self::TLS_DNS_ALIAS];
+    /** Prüfungen, die eine Domain bestanden haben muss, bevor sie Player und Streams ausliefert; auch als Suchbedingung. */
+    public const READY = ['ownershipOk' => true, 'dnsOk' => true, 'tlsOk' => true];
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
@@ -183,7 +185,13 @@ class CustomHost
     /** Bereit für Traefik: Besitz belegt, zeigt auf die Plattform, und der gewählte Weg zum Zertifikat ist eingerichtet. */
     public function isReady(): bool
     {
-        return $this->ownershipOk === true && $this->dnsOk === true && $this->tlsOk === true;
+        foreach (self::READY as $check => $passed) {
+            if ($this->{$check} !== $passed) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function dnsOk(): ?bool

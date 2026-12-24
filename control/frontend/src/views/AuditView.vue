@@ -5,7 +5,7 @@ import PageTitle from '@/components/PageTitle.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, errorMessage } from '@/api'
 import { formatDateTime } from '@/format'
-import { actionLabel, details } from '@/lib/audit'
+import { actionLabel, details, subjectLabel } from '@/lib/audit'
 import type { AuditEntry } from '@/types'
 
 const route = useRoute()
@@ -42,7 +42,7 @@ watch(() => route.query.page, load, { immediate: true })
           <tr v-for="entry in events" :key="entry.id">
             <td>
               <span class="bc-row-title">{{ actionLabel(entry.action) }}</span>
-              <span class="bc-row-sub">{{ entry.subject_type ?? '' }}<span class="bc-only-narrow"> · {{ entry.actor ?? 'System' }} · {{ formatDateTime(entry.created_at) }}<template v-if="details(entry)"> · {{ details(entry) }}</template></span></span>
+              <span class="bc-row-sub">{{ subjectLabel(entry) }}<span class="bc-only-narrow">{{ subjectLabel(entry) ? ' · ' : '' }}{{ entry.actor ?? 'System' }} · {{ formatDateTime(entry.created_at) }}<template v-if="details(entry)"> · {{ details(entry) }}</template></span></span>
             </td>
             <td class="bc-hide-narrow">{{ entry.actor ?? 'System' }}</td>
             <td class="bc-hide-narrow">{{ formatDateTime(entry.created_at) }}</td>
