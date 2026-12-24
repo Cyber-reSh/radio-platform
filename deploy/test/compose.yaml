@@ -12,6 +12,9 @@ x-control-env: &control-env
   CONTROL_WORKERS: ${CONTROL_WORKERS:-4}
   CONTROL_WORKER_MAX_REQUESTS: ${CONTROL_WORKER_MAX_REQUESTS:-500}
   DATABASE_IDLE_CHECK_SECONDS: ${DATABASE_IDLE_CHECK_SECONDS:-2}
+  # PostgreSQL übersetzt größere Abfragen sonst erst in Maschinencode (JIT). Mit einer Ablage je Monat dauert das bei
+  # der Statistik Sekunden, die Abfrage selbst Millisekunden. libpq liest die Einstellung beim Verbinden.
+  PGOPTIONS: -c jit=${DATABASE_JIT:-0}
   SESSION_DB_PERSISTENT: ${SESSION_DB_PERSISTENT:-1}
   MESSENGER_TRANSPORT_DSN: doctrine://default?queue_name=async&auto_setup=1
   MAILER_DSN: null://null

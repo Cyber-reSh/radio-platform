@@ -452,7 +452,7 @@ final readonly class KpiQuery
         $limit = $filter->cut ? min($filter->to, $this->clock->now()) : $this->clock->now();
         $average = ['day' => null, 'week' => null, 'month' => null];
         $running = ['day' => false, 'week' => false, 'month' => false];
-        $values = $filter->isFiltered() ? $this->liveListeners($filter, $limit) : $this->storedListeners($filter, $limit);
+        $values = $this->storedListeners($filter, $limit);
         foreach (array_keys($average) as $kind) {
             $average[$kind] = $values[$kind]['complete'] ?? $values[$kind]['running'] ?? null;
             $running[$kind] = !isset($values[$kind]['complete']) && isset($values[$kind]['running']);
@@ -465,78 +465,20 @@ final readonly class KpiQuery
     private function storedListeners(StatsFilter $filter, \DateTimeImmutable $limit): array
     {
         $values = [];
+        $scope = $filter->listenerScope();
+        [$table, $scopeParams] = $scope === null ? ['stats_uniques', []] : ['stats_filtered_uniques', [$scope]];
         foreach ($this->db->fetchAllAssociative(
             "SELECT period_kind, round(avg(listeners))::int AS listeners,
                     (period_start + CASE period_kind WHEN 'day' THEN interval '1 day' WHEN 'week' THEN interval '1 week' ELSE interval '1 month' END)
                         AT TIME ZONE ? > ?::timestamptz AS running
-               FROM stats_uniques
-              WHERE station_id = ? AND listeners > 0 AND period_start >= ? AND period_start <= ? GROUP BY 1, 3",
-            [self::zone()->getName(), self::ts($limit), $filter->stationId, $filter->from->format('Y-m-d'), $filter->to->modify('-1 second')->format('Y-m-d')],
+               FROM $table
+              WHERE station_id = ? ".($scope === null ? '' : 'AND scope = ? ').'AND listeners > 0 AND period_start >= ? AND period_start <= ? GROUP BY 1, 3',
+            [self::zone()->getName(), self::ts($limit), $filter->stationId, ...$scopeParams, $filter->from->format('Y-m-d'), $filter->to->modify('-1 second')->format('Y-m-d')],
         ) as $row) {
             $values[(string) $row['period_kind']][$row['running'] === true ? 'running' : 'complete'] = (int) $row['listeners'];
         }
 
         return $values;
-    }
-
-    /** @return array<string, array{complete?: int, running?: int}> */
-    private function liveListeners(StatsFilter $filter, \DateTimeImmutable $limit): array
-    {
-        $values = [];
-        foreach (['day' => '1 day', 'week' => '1 week', 'month' => '1 month'] as $kind => $interval) {
-            $starts = self::periodStarts($filter, $kind);
-            if ($starts === []) {
-                continue;
-            }
-            $where = 's.station_id = ? AND s.counted';
-            $params = [$filter->stationId];
-            if ($filter->streamId !== null) {
-                $where .= ' AND s.streams->>0 = ?';
-                $params[] = $filter->streamId;
-            }
-            if ($filter->channel !== null) {
-                $where .= ' AND s.channel = ?';
-                $params[] = $filter->channel;
-            }
-            $zone = self::zone()->getName();
-            foreach ($this->db->fetchAllAssociative(
-                "SELECT running, round(avg(n))::int AS listeners FROM (
-                    SELECT p.start, (p.start + interval '$interval') AT TIME ZONE ? > ?::timestamptz AS running, count(DISTINCT s.listener_key) AS n
-                      FROM unnest(?::timestamp[]) AS p(start)
-                      JOIN stats_sessions s ON s.started_at < (p.start + interval '$interval') AT TIME ZONE ? AND s.ended_at > p.start AT TIME ZONE ?
-                     WHERE $where GROUP BY p.start) AS x GROUP BY 1",
-                [$zone, self::ts($limit), '{'.implode(',', array_map(static fn (string $s): string => '"'.$s.'"', $starts)).'}', $zone, $zone, ...$params],
-            ) as $row) {
-                $values[$kind][$row['running'] === true ? 'running' : 'complete'] = (int) $row['listeners'];
-            }
-        }
-
-        return $values;
-    }
-
-    /**
-     * Beginn der Tage, Wochen (Montag) und Monate, die im Zeitraum beginnen, als Ortszeit.
-     *
-     * @return list<string>
-     */
-    private static function periodStarts(StatsFilter $filter, string $kind): array
-    {
-        $cursor = match ($kind) {
-            'day' => $filter->from,
-            'week' => $filter->from->format('N') === '1' ? $filter->from : $filter->from->modify('next monday'),
-            default => $filter->from->format('j') === '1' ? $filter->from : $filter->from->modify('first day of next month'),
-        };
-        $starts = [];
-        while ($cursor < $filter->to) {
-            $starts[] = $cursor->format('Y-m-d 00:00:00');
-            $cursor = $cursor->modify(match ($kind) {
-                'day' => '+1 day',
-                'week' => '+1 week',
-                default => '+1 month',
-            });
-        }
-
-        return $starts;
     }
 
     /** @return array{string, list<string>} */

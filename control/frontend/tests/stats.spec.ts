@@ -146,6 +146,9 @@ describe('Statistik', () => {
   it('zeigt Kennzahlen mit Vergleich und filtert nach Stream und Weg', async () => {
     const calls = respond(4)
     const { wrapper, router } = await open('/stations/visador/stats?from=2026-12-01&to=2026-12-17')
+    const figures = calls.filter((c) => /\/stats\?/.test(c))
+    expect(figures).toHaveLength(3)
+    expect(figures.filter((c) => !c.includes('totals=0')), 'Die Kennzahlen rechnet der Server einmal je Ansicht').toHaveLength(1)
     expect(wrapper.find('[data-testid="kpi-sessions"] .bc-kpi__value').text()).toBe('4')
     expect(wrapper.find('[data-testid="kpi-listening_hours"]').text()).toContain('+200,0 %')
     expect(wrapper.text()).toContain('Sitzungen ab 90 Sekunden')

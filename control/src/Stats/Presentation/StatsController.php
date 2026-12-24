@@ -48,16 +48,12 @@ final readonly class StatsController
     ) {
     }
 
+    /** Mit `totals=0` kommen nur die Zeilen der Gruppierung; die Kennzahlen samt Vergleichen rechnet eine Anfrage je Ansicht. */
     #[Route('/api/stations/{slug}/stats', name: 'api_stats_show', methods: ['GET'])]
     public function show(string $slug, Request $request): JsonResponse
     {
         $station = $this->access->view($slug);
         [$filter, $group] = $this->filter($station, $request);
-        // Ein laufender Zeitraum wird bis zur letzten vollen Stunde verglichen, der frühere bis zur selben Uhrzeit und
-        // ohne Sitzungen, die damals um diese Zeit noch liefen: Die von heute fehlen noch.
-        $now = $this->clock->now()->setTimezone(new \DateTimeZone(date_default_timezone_get()));
-        $until = $filter->to > $now ? $now->setTime((int) $now->format('G'), 0) : null;
-        $comparable = $until === null || $until > $filter->from;
 
         return new JsonResponse([
             'station' => $station->slug(),
@@ -70,6 +66,21 @@ final readonly class StatsController
                 'min_session_duration_seconds' => $this->settings->int('stats.min_session_duration'),
                 'session_merge_gap_seconds' => $this->settings->int('stats.session_merge_gap'),
             ],
+        ] + (self::choice($request, 'totals', ['1', '0'], 'Die Angabe zu den Kennzahlen') === '1' ? $this->totals($filter) : []) + [
+            'rows' => $this->kpis->rows($filter, $group),
+        ]);
+    }
+
+    /** @return array<string, mixed> Kennzahlen des Zeitraums und seine Vergleiche */
+    private function totals(StatsFilter $filter): array
+    {
+        // Ein laufender Zeitraum wird bis zur letzten vollen Stunde verglichen, der frühere bis zur selben Uhrzeit und
+        // ohne Sitzungen, die damals um diese Zeit noch liefen: Die von heute fehlen noch.
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone(date_default_timezone_get()));
+        $until = $filter->to > $now ? $now->setTime((int) $now->format('G'), 0) : null;
+        $comparable = $until === null || $until > $filter->from;
+
+        return [
             'totals' => $this->kpis->totals($filter),
             // Vergleiche nur, wenn die Erfassung den Vergleichszeitraum abdeckt; sonst null („kein Vergleich“).
             'compared_until' => $comparable ? $until?->format(\DATE_ATOM) : null,
@@ -77,8 +88,7 @@ final readonly class StatsController
             'previous' => $comparable ? $this->covered($filter->previous($until, $now)) : null,
             'previous_year' => $comparable ? $this->covered($filter->previousYear($until, $now)) : null,
             'recorded_since' => $this->kpis->recordedSince($filter->stationId)?->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d'),
-            'rows' => $this->kpis->rows($filter, $group),
-        ]);
+        ];
     }
 
     #[Route('/api/stations/{slug}/stats.csv', name: 'api_stats_csv', methods: ['GET'])]

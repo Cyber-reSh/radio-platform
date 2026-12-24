@@ -11,8 +11,9 @@ use Doctrine\DBAL\Connection;
  * Sitzungen, die im Fenster beginnen, Sitzungen, die im Fenster laufen (active), Hörsekunden im Fenster (Anteil wie in
  * den Stundenwerten) und einzelne Hörer mit Sitzung im Fenster.
  *
- * Damit die Suche je Fenster den Index über den Beginn nutzt, begrenzt sie den Beginn nach unten mit der längsten
- * Sitzung im Zeitraum.
+ * Die Abfrage liest jede Sitzung einmal und findet ihre Fenster über zwei aufsteigende Listen (width_bucket): die
+ * Anfänge der Fenster und das späteste Ende bis zu jedem Fenster. So bleiben auch viele kurze Fenster hintereinander
+ * schnell, in denen dieselbe lange Sitzung immer wieder vorkommt.
  */
 final readonly class OverlapQuery
 {
@@ -30,54 +31,59 @@ final readonly class OverlapQuery
         if ($windows === []) {
             return [];
         }
-        $from = min(array_column($windows, 0));
-        $to = max(array_column($windows, 1));
         $filters = '';
         $params = [];
         if ($filter->streamId !== null) {
-            $filters .= ' AND s.streams->>0 = ?';
+            $filters .= ' AND streams->>0 = ?';
             $params[] = $filter->streamId;
         }
         if ($filter->channel !== null) {
-            $filters .= ' AND s.channel = ?';
+            $filters .= ' AND channel = ?';
             $params[] = $filter->channel;
         }
-        $longest = (int) $this->db->fetchOne(
-            'SELECT COALESCE(max(s.duration_seconds), 0) FROM stats_sessions s
-              WHERE s.station_id = ? AND s.counted AND s.started_at < to_timestamp(?) AND s.ended_at > to_timestamp(?)'.$filters,
-            [$filter->stationId, $to, $from, ...$params],
-        );
+        $sorted = $windows;
+        asort($sorted);
+        $starts = array_column($sorted, 0);
+        $ends = array_column($sorted, 1);
+        $latestEnds = [];
+        foreach ($ends as $end) {
+            $latestEnds[] = max($end, end($latestEnds) ?: $end);
+        }
 
+        // s und f: Beginn abgerundet und Ende aufgerundet auf volle Sekunden, damit nur ganze Zahlen verglichen werden.
         $rows = $this->db->fetchAllAssociative(
-            'SELECT w.idx, x.sessions, x.active, x.seconds, x.listeners
-               FROM unnest(?::int[], ?::bigint[], ?::bigint[]) AS w(idx, ws, we)
-              CROSS JOIN LATERAL (
-                    SELECT count(*) FILTER (WHERE s.started_at >= to_timestamp(w.ws)) AS sessions,
-                           count(*) FILTER (WHERE floor(extract(epoch FROM s.started_at))::bigint + s.duration_seconds > w.ws) AS active,
-                           COALESCE(sum(GREATEST(0, LEAST(floor(extract(epoch FROM s.started_at))::bigint + s.duration_seconds, w.we)
-                                                    - GREATEST(floor(extract(epoch FROM s.started_at))::bigint, w.ws))), 0) AS seconds,
-                           count(DISTINCT s.listener_key) AS listeners
-                      FROM stats_sessions s
-                     WHERE s.station_id = ? AND s.counted
-                       AND s.started_at >= to_timestamp(w.ws - ? - 1) AND s.started_at < to_timestamp(w.we)
-                       AND s.ended_at > to_timestamp(w.ws)'.$filters.'
-              ) AS x
-              ORDER BY w.idx',
-            [
-                '{'.implode(',', array_keys($windows)).'}',
-                '{'.implode(',', array_column($windows, 0)).'}',
-                '{'.implode(',', array_column($windows, 1)).'}',
-                $filter->stationId,
-                $longest,
-                ...$params,
-            ],
+            'WITH w AS (SELECT * FROM unnest(?::bigint[], ?::bigint[]) WITH ORDINALITY AS w(ws, we, i)),
+                  x AS (SELECT listener_key, duration_seconds AS d, floor(extract(epoch FROM started_at))::bigint AS s, ceil(extract(epoch FROM ended_at))::bigint AS f
+                          FROM stats_sessions
+                         WHERE station_id = ? AND counted AND started_at < to_timestamp(?) AND ended_at > to_timestamp(?)'.$filters.')
+             SELECT i, sum(sessions) AS sessions, sum(active) AS active, sum(seconds) AS seconds, count(*) AS listeners
+               FROM (SELECT w.i, x.listener_key, count(*) FILTER (WHERE x.s >= w.ws) AS sessions, count(*) FILTER (WHERE x.s + x.d > w.ws) AS active,
+                            sum(GREATEST(0, LEAST(x.s + x.d, w.we) - GREATEST(x.s, w.ws))) AS seconds
+                       FROM x
+                      CROSS JOIN LATERAL generate_series(width_bucket(x.s, ?::bigint[]) + 1, width_bucket(x.f - 1, ?::bigint[])) AS n(i)
+                       JOIN w ON w.i = n.i AND w.we > x.s
+                      GROUP BY 1, 2) AS per_listener
+              GROUP BY 1',
+            [self::list($starts), self::list($ends), $filter->stationId, max($ends), min($starts), ...$params, self::list($latestEnds), self::list($starts)],
         );
 
-        return array_map(static fn (array $row): array => [
-            'sessions' => (int) $row['sessions'],
-            'active' => (int) $row['active'],
-            'seconds' => (int) $row['seconds'],
-            'listeners' => (int) $row['listeners'],
-        ], $rows);
+        $order = array_keys($sorted);
+        $measured = array_fill(0, \count($windows), ['sessions' => 0, 'active' => 0, 'seconds' => 0, 'listeners' => 0]);
+        foreach ($rows as $row) {
+            $measured[$order[(int) $row['i'] - 1]] = [
+                'sessions' => (int) $row['sessions'],
+                'active' => (int) $row['active'],
+                'seconds' => (int) $row['seconds'],
+                'listeners' => (int) $row['listeners'],
+            ];
+        }
+
+        return $measured;
+    }
+
+    /** @param list<int> $values */
+    private static function list(array $values): string
+    {
+        return '{'.implode(',', $values).'}';
     }
 }

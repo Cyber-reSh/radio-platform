@@ -10,7 +10,7 @@ import ListeningHabits from '@/components/ListeningHabits.vue'
 import { api, errorMessage } from '@/api'
 import {
   PRESETS, change, formatConcurrent, formatDuration, formatHours, formatInt, formatPercent, presetRange, rangeDays, rowLabel, statsParams,
-  type PresetKey, type StatsQuery, type StatsResponse, type StatsRow, type StatsTotals,
+  type PresetKey, type StatsQuery, type StatsResponse, type StatsRow, type StatsRows, type StatsTotals,
 } from '@/lib/stats'
 import type { StationDetail, StationStream } from '@/types'
 
@@ -38,8 +38,8 @@ const query = ref<StatsQuery>({
 const group = ref(GROUPS.some((g) => g.key === route.query.group) ? String(route.query.group) : 'region')
 const streams = ref<StationStream[]>([])
 const timeline = ref<StatsResponse | null>(null)
-const weekday = ref<StatsResponse | null>(null)
-const breakdown = ref<StatsResponse | null>(null)
+const weekday = ref<StatsRows | null>(null)
+const breakdown = ref<StatsRows | null>(null)
 const error = ref<string | null>(null)
 const busy = ref(false)
 
@@ -138,8 +138,8 @@ async function load(): Promise<void> {
   try {
     const [t, w, b] = await Promise.all([
       api<StatsResponse>('GET', base + statsParams(query.value, unit.value)),
-      api<StatsResponse>('GET', base + statsParams(query.value, 'weekday')),
-      api<StatsResponse>('GET', base + statsParams(query.value, group.value)),
+      api<StatsRows>('GET', base + statsParams(query.value, 'weekday', false)),
+      api<StatsRows>('GET', base + statsParams(query.value, group.value, false)),
     ])
     timeline.value = t
     weekday.value = w
@@ -153,7 +153,7 @@ async function load(): Promise<void> {
 
 async function loadBreakdown(): Promise<void> {
   try {
-    breakdown.value = await api<StatsResponse>('GET', `/api/stations/${props.station.slug}/stats?${statsParams(query.value, group.value)}`)
+    breakdown.value = await api<StatsRows>('GET', `/api/stations/${props.station.slug}/stats?${statsParams(query.value, group.value, false)}`)
   } catch (e) {
     error.value = errorMessage(e)
   }
