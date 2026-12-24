@@ -81,7 +81,10 @@ case "\$1" in
   start)
     if mountpoint -q "\$root"; then exit 0; fi
     [ -f "\$file" ] || { umask 077; fallocate -l ${RUNNER_DISK_GB}G "\$file"; mkfs.ext4 -q -F -m 0 -O ^has_journal -L ci-runner "\$file"; }
-    device="\$(losetup --find --show --direct-io=on "\$file")"
+    # Hier liegen nur Zwischenstände. Schreibzugriffe gehen deshalb in den Arbeitsspeicher und von dort gesammelt auf die
+    # Platte (direct-io=off, barrier=0, kein Journal): Docker verlangt sonst für jede kleine Datei einen eigenen Zugriff
+    # und bremst damit auch die Dienste des Servers. Nach einem Absturz entsteht das Dateisystem notfalls neu.
+    device="\$(losetup --find --show --direct-io=off "\$file")"
     e2fsck -p "\$device" >/dev/null || [ \$? -le 2 ] || { echo "Das Dateisystem der CI-Runner ist beschädigt und wird neu angelegt. Es enthält nur Zwischenstände."; mkfs.ext4 -q -F -m 0 -O ^has_journal -L ci-runner "\$device"; }
     mount -t ext4 -o noatime,nodev,nosuid,barrier=0 "\$device" "\$root" || { losetup -d "\$device"; exit 1; }
     # Losgelöst verschwindet das Gerät von selbst, sobald niemand das Dateisystem mehr benutzt.
@@ -229,6 +232,9 @@ Environment=HOME=$RUNNER_ROOT/home
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=true
+# Mit der Vorgabe „true“ steckt „--network host“ im Netz des Servers. So ist es das eigene Netz dieses Docker, in dem die
+# Runner ihre Container über deren Adresse und über 127.0.0.1 erreichen.
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false
 ExecStart=$RUNNER_LIB/docker/dockerd-rootless.sh --config-file $RUNNER_LIB/daemon.json
 ExecReload=/bin/kill -s HUP \$MAINPID
 Restart=always
@@ -242,6 +248,7 @@ LimitNOFILE=1048576
 WantedBy=default.target
 UNIT
 
+  local needs_restart="$CHANGED" # das Aufräumen läuft für sich, Docker bleibt bei einer Änderung daran stehen
   write "$RUNNER_LIB/clean.sh" 0755 <<CLEAN
 #!/usr/bin/env bash
 # Räumt im Docker der CI-Runner auf: Container abgebrochener Läufe, danach Netze, Volumes und Abbilder ohne Nutzer.
@@ -289,6 +296,8 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 
+  CHANGED="$needs_restart"
+
   systemctl daemon-reload
   systemctl --quiet --global enable ci-docker.service
   if [ "$CHANGED" -eq 1 ] && systemctl --quiet is-active "user@$RUNNER_UID.service"; then
@@ -297,7 +306,7 @@ UNIT
     say "Die Einstellungen haben sich geändert: Docker der Runner startet neu."
     systemctl stop "user@$RUNNER_UID.service"
     for _ in $(seq 50); do [ -d "/sys/fs/cgroup/user.slice/user-$RUNNER_UID.slice/user@$RUNNER_UID.service" ] || break; sleep 0.2; done
-    systemctl restart "$UNIT_FIREWALL"
+    systemctl restart "$UNIT_DISK" "$UNIT_FIREWALL"
   fi
   systemctl enable --quiet --now "$UNIT_DISK" "$UNIT_FIREWALL" "$UNIT_CLEAN.timer"
   loginctl enable-linger "$RUNNER_USER"
@@ -336,6 +345,11 @@ check() {
   [ -z "$path" ]; report $? "Sockets anderer Dienste sind unsichtbar${path:+ – sichtbar bleiben: $(tr '\n' ' ' <<< "$path")}"
   path="$(grep -c '^prozess' <<< "$seen")"
   [ -n "$foreign" ] && [ "$path" -eq 0 ]; report $? "Umgebung fremder Prozesse ist gesperrt ($(wc -w <<< "$foreign") geprüft)"
+
+  # Auch „--network host“ führt nur in das Netz dieses Docker: Keine Adresse des Servers taucht darin auf.
+  seen="$(as_runner docker run --rm --network host debian:trixie-slim sh -c 'cat /proc/net/fib_trie /proc/net/if_inet6; echo vollständig' 2>&1)"
+  path=''; for host in $(hostname -I); do case "$host" in *:*) ;; *) ! grep -qwF -- "$host" <<< "$seen" || path+=" $host" ;; esac; done
+  [[ "$seen" == *vollständig ]] && [ -z "$path" ]; report $? "die Runner haben ihr eigenes Netz${path:+ – darin stehen Adressen des Servers:$path}"
 
   # Lokale Dienste: Was root auf 127.0.0.1 erreicht, darf der Benutzer der Runner nicht erreichen.
   reach() { "$@" timeout 1 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; }
