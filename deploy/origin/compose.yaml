@@ -303,6 +303,9 @@ services:
       # Stille für die Überbrückung: Zeitgrenze je Lauf und Pause nach einem Fehlschlag.
       AGENT_STANDBY_TIMEOUT: ${AGENT_STANDBY_TIMEOUT:-120s}
       AGENT_STANDBY_RETRY: ${AGENT_STANDBY_RETRY:-60s}
+      # Startet ein geändertes Skript nicht, läuft der Sender mit der letzten bewährten Fassung weiter.
+      AGENT_ROLLBACK_ATTEMPTS: ${AGENT_ROLLBACK_ATTEMPTS:-3}
+      AGENT_PROVEN_AFTER: ${AGENT_PROVEN_AFTER:-60s}
       # Speicherverwaltung von Liquidsoap (OCaml): o=60 räumt früher auf und spart je Sender rund ein Sechstel Speicher.
       OCAMLRUNPARAM: ${ENCODER_OCAMLRUNPARAM:-o=60}
       ICECAST_HOST: icecast

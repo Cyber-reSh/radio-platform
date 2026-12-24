@@ -25,6 +25,11 @@ pub struct Config {
     pub standby_dir: PathBuf,
     pub standby_timeout: Duration,
     pub standby_retry: Duration,
+    /// So lange muss ein Skript laufen, bis es als bewährt gilt.
+    pub proven_after: Duration,
+    /// Nach so vielen Abbrüchen kurz nach dem Start läuft das bewährte Skript weiter; 0 schaltet das ab.
+    pub rollback_attempts: u32,
+    pub proven_path: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -111,8 +116,33 @@ impl Config {
                 .into(),
             standby_timeout: duration(&get, "AGENT_STANDBY_TIMEOUT", "120s", 10, 900)?,
             standby_retry: duration(&get, "AGENT_STANDBY_RETRY", "60s", 5, 3600)?,
+            proven_after: duration(&get, "AGENT_PROVEN_AFTER", "60s", 10, 3600)?,
+            rollback_attempts: count(&get, "AGENT_ROLLBACK_ATTEMPTS", 3, 0, 20)?,
+            proven_path: get("AGENT_PROVEN_PATH")
+                .unwrap_or_else(|| "/data/proven-scripts.json".into())
+                .into(),
         })
     }
+}
+
+fn count(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: u32,
+    min: u32,
+    max: u32,
+) -> Result<u32, ConfigError> {
+    let Some(raw) = get(name) else {
+        return Ok(default);
+    };
+    raw.parse::<u32>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| {
+            ConfigError(format!(
+                "{name} muss eine ganze Zahl zwischen {min} und {max} sein, etwa {default}, ist aber „{raw}“."
+            ))
+        })
 }
 
 fn duration(
@@ -177,6 +207,9 @@ mod tests {
         assert_eq!(c.standby_dir, PathBuf::from("/standby"));
         assert_eq!(c.standby_timeout, Duration::from_secs(120));
         assert_eq!(c.standby_retry, Duration::from_secs(60));
+        assert_eq!(c.proven_after, Duration::from_secs(60));
+        assert_eq!(c.rollback_attempts, 3);
+        assert_eq!(c.proven_path, PathBuf::from("/data/proven-scripts.json"));
         assert_eq!(
             c.events_url,
             "http://control:8080/api/internal/encoder/events"
@@ -193,8 +226,14 @@ mod tests {
             ("AGENT_STANDBY_DIR", "/srv/stille"),
             ("AGENT_STANDBY_TIMEOUT", "30s"),
             ("AGENT_STANDBY_RETRY", "5m"),
+            ("AGENT_PROVEN_AFTER", "2m"),
+            ("AGENT_ROLLBACK_ATTEMPTS", "0"),
+            ("AGENT_PROVEN_PATH", "/srv/skripte.json"),
         ])
         .unwrap();
+        assert_eq!(c.proven_after, Duration::from_secs(120));
+        assert_eq!(c.rollback_attempts, 0);
+        assert_eq!(c.proven_path, PathBuf::from("/srv/skripte.json"));
         assert_eq!(c.standby_dir, PathBuf::from("/srv/stille"));
         assert_eq!(c.standby_timeout, Duration::from_secs(30));
         assert_eq!(c.standby_retry, Duration::from_secs(300));
@@ -253,6 +292,19 @@ mod tests {
             let err = config(&[(name, bad)]).unwrap_err().to_string();
             assert!(err.starts_with(start), "{err}");
             assert!(err.contains(&format!("„{bad}“")), "{err}");
+        }
+    }
+
+    #[test]
+    fn rejects_rollback_attempts_outside_bounds() {
+        for bad in ["-1", "21", "drei"] {
+            let err = config(&[("AGENT_ROLLBACK_ATTEMPTS", bad)])
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                err,
+                format!("AGENT_ROLLBACK_ATTEMPTS muss eine ganze Zahl zwischen 0 und 20 sein, etwa 3, ist aber „{bad}“.")
+            );
         }
     }
 

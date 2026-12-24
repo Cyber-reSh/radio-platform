@@ -24,6 +24,9 @@ class AlertSent
     public const SOUND_BACK = 'sound_back';
     /** DNS-Einträge eigener Domains fehlen, die Domain geht bald vom Netz. */
     public const HOST_MISSING = 'host_missing';
+    /** Der Encoder startet mit den neuen Einstellungen nicht und läuft mit der vorherigen Fassung. */
+    public const ENCODER_FALLBACK = 'encoder_fallback';
+    public const ENCODER_CURRENT = 'encoder_current';
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

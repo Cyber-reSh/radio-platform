@@ -75,6 +75,23 @@ describe('LiveTab', () => {
     fine.unmount()
   })
 
+  it('sagt, dass die letzte Änderung nicht läuft und die vorherige Fassung auf Sendung ist (#216)', async () => {
+    respond(live({ encoder_fallback: 'beendet mit Exit-Code 1' }))
+    const wrapper = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    const alert = wrapper.get('[data-testid="live-fallback"]').text()
+    expect(alert).toContain('Die letzte Änderung läuft nicht')
+    expect(alert).toContain('(beendet mit Exit-Code 1)')
+    expect(alert).toContain('Der Sender läuft mit der vorherigen Fassung weiter.')
+    wrapper.unmount()
+
+    respond(live({ encoder_fallback: null }))
+    const fine = mount(LiveTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(fine.find('[data-testid="live-fallback"]').exists()).toBe(false)
+    fine.unmount()
+  })
+
   it('zeigt Störungen im Datenstrom der Quelle mit Anzahl, Zeitraum und letztem Zeitpunkt (#3)', async () => {
     respond(live({ stream_errors: 3, stream_error_hours: 12, last_stream_error_at: '2026-12-21T14:05:00+01:00' }))
     const wrapper = mount(LiveTab, { props: { station, manage: true } })

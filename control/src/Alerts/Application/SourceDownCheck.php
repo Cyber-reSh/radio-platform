@@ -116,6 +116,37 @@ final readonly class SourceDownCheck
     }
 
     /**
+     * Sender, für die zuletzt gemeldet wurde, dass der Encoder mit der vorherigen Fassung läuft.
+     *
+     * @return array<string, true> Kennungen der Sender als Schlüssel
+     */
+    public function openFallbacks(): array
+    {
+        $rows = $this->em->getConnection()->fetchAllKeyValue(
+            'SELECT DISTINCT ON (station_id) station_id, kind FROM alerts_sent WHERE kind IN (?, ?) ORDER BY station_id, sent_at DESC, id DESC',
+            [AlertSent::ENCODER_FALLBACK, AlertSent::ENCODER_CURRENT],
+        );
+
+        return array_fill_keys(array_map(strval(...), array_keys($rows, AlertSent::ENCODER_FALLBACK, true)), true);
+    }
+
+    /**
+     * Der Encoder eines Senders läuft mit der vorherigen Fassung seiner Einstellungen, weil die neue nicht startet
+     * (`$reason`), oder wieder mit der aktuellen (null). Jeder Wechsel geht einmal raus.
+     */
+    public function encoderFallback(Station $station, ?string $reason): bool
+    {
+        $last = $this->lastAlert($station, AlertSent::ENCODER_FALLBACK, AlertSent::ENCODER_CURRENT)?->kind();
+        if ($reason !== null) {
+            return $last !== AlertSent::ENCODER_FALLBACK
+                && $this->send($station, AlertSent::ENCODER_FALLBACK, \sprintf('%s: Die letzte Änderung läuft nicht', $station->name()), 'encoder_fallback', ['reason' => $reason]);
+        }
+
+        return $last === AlertSent::ENCODER_FALLBACK
+            && $this->send($station, AlertSent::ENCODER_CURRENT, \sprintf('%s: Die aktuellen Einstellungen laufen', $station->name()), 'encoder_current', []);
+    }
+
+    /**
      * Warnung, bevor eigene Domains wegen fehlender DNS-Einträge vom Netz gehen, oder die Meldung darüber ($offline).
      * Die Wiederholsperre gilt hier nicht: Der Aufrufer meldet jeden Ausfall genau einmal.
      *

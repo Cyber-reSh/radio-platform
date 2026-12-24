@@ -71,11 +71,18 @@ async fn run(config: Config) -> ExitCode {
         stop_timeout: config.stop_timeout,
         socket_timeout: config.socket_timeout,
     };
-    let agent = Arc::new(Mutex::new(Agent::new(
-        runner,
-        config.script_dir.clone(),
-        config.restart_backoff_max,
-    )));
+    let agent = Arc::new(Mutex::new(
+        Agent::new(
+            runner,
+            config.script_dir.clone(),
+            config.restart_backoff_max,
+        )
+        .with_rollback(
+            config.proven_after,
+            config.rollback_attempts,
+            config.proven_path.clone(),
+        ),
+    ));
     let status: SharedStatus = Arc::new(RwLock::new(Vec::new()));
     let standby = Arc::new(Mutex::new(Keeper::new(
         LiquidsoapSilence {

@@ -105,6 +105,14 @@ const number = new Intl.NumberFormat('de-DE')
         <p class="bc-alert__title">Die Live-Daten sind veraltet</p>
         <p>Der letzte Stand ist {{ ageText(age ?? 0) }} entstanden. Icecast antwortet gerade nicht; die Zahlen unten zeigen den letzten bekannten Stand.</p>
       </div>
+      <div v-if="live.encoder_fallback" class="bc-alert bc-alert--warn" role="status" data-testid="live-fallback">
+        <p class="bc-alert__title">Die letzte Änderung läuft nicht</p>
+        <p>
+          Der Encoder startet mit den aktuellen Einstellungen nicht ({{ live.encoder_fallback }}). Der Sender läuft mit der vorherigen Fassung weiter.
+          Nimm zurück, was zuletzt an Streams, Zuspielung, Weitergaben oder Klang geändert wurde, oder trag einen anderen Wert ein.
+          <template v-if="session.user?.is_operator">Den genauen Grund zeigt das Protokoll des Dienstes <code class="rp-mono">encoder</code>.</template>
+        </p>
+      </div>
       <div v-if="live.source_format_mismatch && live.detected_format" class="bc-alert bc-alert--warn" role="status" data-testid="live-mismatch">
         <p class="bc-alert__title">Die Zuspielung kommt in einem anderen Format</p>
         <p>

@@ -99,6 +99,8 @@ const ALERTS: Record<AlertKind, string> = {
   sound_back: 'Entwarnung',
   source_rejected: 'Warnung, Anmeldungen abgelehnt',
   host_missing: 'Warnung, DNS-Eintrag fehlt',
+  encoder_fallback: 'Warnung, letzte Änderung läuft nicht',
+  encoder_current: 'Entwarnung',
 }
 
 export function alertText(alert: OverviewStation['last_alert']): string {

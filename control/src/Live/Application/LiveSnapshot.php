@@ -35,6 +35,8 @@ final readonly class LiveSnapshot
         public ?string $lastRejectedAddress = null,
         /** Die Quelle ist verbunden und sendet nur Stille. */
         public bool $sourceSilent = false,
+        /** Woran die aktuellen Einstellungen scheitern, solange der Encoder mit der vorherigen Fassung läuft. */
+        public ?string $encoderFallback = null,
     ) {
     }
 
@@ -61,6 +63,7 @@ final readonly class LiveSnapshot
             'last_rejected_at' => $this->lastRejectedAt?->format(\DATE_ATOM),
             'last_rejected_address' => $this->lastRejectedAddress,
             'source_silent' => $this->sourceSilent,
+            'encoder_fallback' => $this->encoderFallback,
         ];
     }
 
@@ -93,6 +96,7 @@ final readonly class LiveSnapshot
             isset($data['last_rejected_at']) && \is_string($data['last_rejected_at']) ? new \DateTimeImmutable($data['last_rejected_at']) : null,
             isset($data['last_rejected_address']) && \is_string($data['last_rejected_address']) ? $data['last_rejected_address'] : null,
             (bool) ($data['source_silent'] ?? false),
+            isset($data['encoder_fallback']) && \is_string($data['encoder_fallback']) ? $data['encoder_fallback'] : null,
         );
     }
 }

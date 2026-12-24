@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Live;
 
 use App\Encoder\Domain\SourceEvent;
+use App\Live\Application\StationHealth;
 use App\Settings\Application\SettingsRegistry;
 
 final class LivePollerTest extends LiveTestCase
@@ -58,6 +59,44 @@ final class LivePollerTest extends LiveTestCase
         self::assertFalse($silent(SourceEvent::DISCONNECTED));
         self::assertTrue($silent(SourceEvent::CONNECTED), 'Bis zum ersten Ton bleibt es still.');
         self::assertFalse($silent(SourceEvent::SILENCE_ENDED));
+    }
+
+    /**
+     * Issue 216: Startet der Encoder mit den neuen Einstellungen nicht, läuft die vorherige Fassung. Leitstand und Mail
+     * nennen den Grund; die Entwarnung folgt erst, wenn die aktuellen Einstellungen sich bewährt haben.
+     */
+    public function testFallbackToTheProvenScriptIsShownAndReportedOnce(): void
+    {
+        $visador = $this->createStation('visador');
+        $visador->setAlertEmails(['alarm@example.org']);
+        $this->em()->flush();
+        $poll = function (string $extra): ?string {
+            $this->clock->sleep(10);
+            $this->poller([$this->icecastFixture()], ['[{"station":"visador","hash":"x","state":"running","restarts":2,"last_exit":null'.$extra.'}]'])->poll();
+            $live = $this->poller([])->snapshot('visador');
+            self::assertNotNull($live);
+            self::assertSame($live->encoderFallback, $live->toArray()['encoder_fallback']);
+
+            return $live->encoderFallback;
+        };
+
+        self::assertNull($poll(''), 'Ein älterer Agent meldet das Feld noch nicht.');
+        self::assertEmailCount(0);
+
+        $reason = 'beendet mit Exit-Code 1';
+        self::assertSame($reason, $poll(',"fallback":"'.$reason.'","proven":false'));
+        self::assertSame($reason, $poll(',"fallback":"'.$reason.'","proven":false'));
+        self::assertEmailCount(1);
+        self::assertStringContainsString('bei Visador Radio startet der Encoder mit den zuletzt geänderten Einstellungen nicht (beendet mit Exit-Code 1). Der Sender läuft deshalb mit der vorherigen Fassung weiter', $this->mailText());
+        $health = $this->service(StationHealth::class)->assess($visador, $this->poller([])->snapshot('visador'), $this->clock->now());
+        self::assertContains('Letzte Änderung läuft nicht, vorherige Fassung auf Sendung', $health['problems']);
+
+        self::assertNull($poll(',"fallback":null,"proven":false'));
+        self::assertEmailCount(1, message: 'Die neue Fassung ist noch in der Probe.');
+        self::assertNull($poll(',"fallback":null,"proven":true'));
+        self::assertNull($poll(',"fallback":null,"proven":true'));
+        self::assertEmailCount(2);
+        self::assertStringContainsString('Entwarnung für Visador Radio: Der Encoder läuft wieder mit den aktuellen Einstellungen.', $this->mailText(1));
     }
 
     /** Störungen im Datenstrom der Quelle zählen für das Fenster aus den Einstellungen (Issue 3). */

@@ -304,6 +304,7 @@ So entsteht der Ausweich:
 | `ICECAST_MAX_SOURCES` | `.env` | 400 | Jeder Stream belegt zwei Quellen: den Sender und seinen Ausweich. 400 reichen für 200 Streams. |
 | `ICECAST_STANDBY_RESTART_DELAY` | `.env` | 5 | Pause in Sekunden, bevor ein beendeter Speiser neu startet. |
 | `AGENT_STANDBY_TIMEOUT`, `AGENT_STANDBY_RETRY` | `.env` | 120s, 60s | Zeitgrenze je Stille-Datei und Pause nach einem Fehlschlag. |
+| `AGENT_ROLLBACK_ATTEMPTS`, `AGENT_PROVEN_AFTER` | `.env` | 3, 60s | Endet ein geändertes Skript so oft hintereinander kurz nach dem Start, läuft der Sender mit der letzten Fassung weiter, die so lange lief. 0 Versuche schalten das ab. |
 | `STANDBY_…` | `.env` | siehe `.env.example` | Feinwerte des Speisers: Abgleich, Abfrage der wartenden Hörer, Takt, Vorlauf, Fristen, Obergrenzen. |
 
 Was dabei gilt:
