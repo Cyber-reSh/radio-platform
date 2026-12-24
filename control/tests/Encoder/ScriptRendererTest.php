@@ -149,6 +149,20 @@ final class ScriptRendererTest extends ApiTestCase
     }
 
     /**
+     * Issue 238: playlist() lädt nach zehn erfolglosen Versuchen nie wieder neu, und ohne Ersatzprogramm gibt es den Ordner
+     * noch nicht. Das Skript sieht deshalb selbst nach, im eingestellten Abstand.
+     */
+    public function testFallbackProgrammeIsPickedUpAtAnyTime(): void
+    {
+        $this->service(SettingsRegistry::class)->set('encoder.fallback_reload_seconds', 45, null);
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+
+        self::assertStringContainsString('fallback_file = playlist.list(', $script);
+        self::assertDoesNotMatchRegularExpression('~\bplaylist\(~', (string) preg_replace('~^\s*#.*$~m', '', $script), 'playlist() gibt nach zehn Fehlversuchen auf.');
+        self::assertStringContainsString('thread.run(delay=45., every=45., reload_on_change)', $script);
+    }
+
+    /**
      * Solange die Quelle läuft, holt die Durchleitung den kodierten Ersatz nicht ab. Liquidsoap 2.4.7 kodiert ihn trotzdem
      * bei jedem Takt weiter und sammelt ihn im Speicher (gemessen: nach zwei Stunden 570 MB und 92 % eines Kerns).
      */
