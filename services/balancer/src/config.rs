@@ -162,6 +162,7 @@ impl Config {
                 header_max_bytes,
                 header_timeout: duration(&get, "INGEST_HEADER_TIMEOUT", "10s", 1, 60)?,
                 connect_timeout: duration(&get, "INGEST_CONNECT_TIMEOUT", "5s", 1, 60)?,
+                refuse_wait: duration(&get, "INGEST_REFUSE_WAIT", "2s", 0, 10)?,
                 trusted_proxies: crate::proxy_protocol::Cidr::parse_list(
                     &get("INGEST_TRUSTED_PROXIES").unwrap_or_else(|| DEFAULT_TRUSTED_PROXIES.into()),
                 )
@@ -170,6 +171,8 @@ impl Config {
                 guard: crate::ingest_guard::GuardSettings {
                     max_connections: count(&get, "INGEST_MAX_CONNECTIONS", 200, 1, 100_000)?,
                     max_per_sender: count(&get, "INGEST_MAX_PER_SENDER", 10, 1, 1_000)?,
+                    ipv6_prefix: u8::try_from(count(&get, "INGEST_IPV6_PREFIX", 64, 32, 128)?)
+                        .unwrap_or(64),
                     fail_limit: count(&get, "INGEST_FAIL_LIMIT", 10, 0, 1_000)?,
                     fail_window: duration(&get, "INGEST_FAIL_WINDOW", "10m", 1, 86_400)?,
                     block_duration: duration(&get, "INGEST_BLOCK_DURATION", "15m", 1, 86_400)?,
@@ -496,6 +499,8 @@ mod tests {
         assert_eq!(c.ingest.encoder_host, "encoder");
         assert_eq!(c.ingest.guard.max_connections, 200);
         assert_eq!(c.ingest.guard.max_per_sender, 10);
+        assert_eq!(c.ingest.guard.ipv6_prefix, 64);
+        assert_eq!(c.ingest.refuse_wait, Duration::from_secs(2));
         assert_eq!(c.ingest.guard.fail_limit, 10);
         assert_eq!(c.ingest.guard.fail_window, Duration::from_secs(600));
         assert_eq!(c.ingest.guard.block_duration, Duration::from_secs(900));
@@ -510,6 +515,8 @@ mod tests {
             ("ENCODER_HOST", "encoder-2"),
             ("INGEST_MAX_CONNECTIONS", "5"),
             ("INGEST_MAX_PER_SENDER", "2"),
+            ("INGEST_IPV6_PREFIX", "56"),
+            ("INGEST_REFUSE_WAIT", "0s"),
             ("INGEST_FAIL_LIMIT", "0"),
             ("INGEST_BLOCK_DURATION", "1m"),
             ("CORS_EXPOSE_HEADERS", "icy-name"),
@@ -522,6 +529,8 @@ mod tests {
         assert_eq!(c.ingest.encoder_host, "encoder-2");
         assert_eq!(c.ingest.guard.max_connections, 5);
         assert_eq!(c.ingest.guard.max_per_sender, 2);
+        assert_eq!(c.ingest.guard.ipv6_prefix, 56);
+        assert_eq!(c.ingest.refuse_wait, Duration::ZERO);
         assert_eq!(c.ingest.guard.fail_limit, 0);
         assert_eq!(c.ingest.guard.block_duration, Duration::from_secs(60));
 
@@ -539,6 +548,8 @@ mod tests {
                 "viele",
                 "INGEST_MAX_PER_SENDER muss",
             ),
+            ("INGEST_IPV6_PREFIX", "16", "zwischen 32 und 128"),
+            ("INGEST_REFUSE_WAIT", "1m", "INGEST_REFUSE_WAIT muss"),
             ("INGEST_FAIL_LIMIT", "-1", "zwischen 0 und 1000"),
             ("INGEST_FAIL_WINDOW", "0s", "INGEST_FAIL_WINDOW muss"),
             ("INGEST_BLOCK_DURATION", "2d", "INGEST_BLOCK_DURATION muss"),

@@ -25,6 +25,8 @@ pub struct IngestSettings {
     pub header_timeout: Duration,
     /// So lange wartet das Gateway auf den Encoder.
     pub connect_timeout: Duration,
+    /// So lange wartet eine Abweisung auf den Rest der Anfrage, damit die Meldung beim Sendeprogramm ankommt.
+    pub refuse_wait: Duration,
     /// Nur von diesen Adressen wird ein PROXY-Kopf mit der Adresse des Absenders gelesen.
     pub trusted_proxies: Vec<Cidr>,
     /// Ports des vorgelagerten Proxys, auf denen die Zuspielung ohne TLS ankommt (INGEST_PLAIN_PORTS).
@@ -138,77 +140,149 @@ async fn refuse(stream: &mut TcpStream, status: &str, message: &str) -> std::io:
     stream.shutdown().await
 }
 
+/// Eine Verbindung, von der erst der Anfang gelesen ist.
+struct Incoming {
+    stream: TcpStream,
+    buffer: Vec<u8>,
+    max_bytes: usize,
+    /// Der vorgelagerte Proxy stellt noch seinen Kopf mit der Adresse des Absenders voran.
+    proxy_pending: bool,
+}
+
+impl Incoming {
+    /// `false`, wenn die Verbindung zu Ende ist oder der Anfang die erlaubte Größe erreicht hat.
+    async fn read_more(&mut self) -> std::io::Result<bool> {
+        if self.buffer.len() >= self.max_bytes {
+            return Ok(false);
+        }
+        let mut chunk = [0u8; 2048];
+        let n = self.stream.read(&mut chunk).await?;
+        self.buffer.extend_from_slice(&chunk[..n]);
+        Ok(n > 0)
+    }
+
+    /// Absender und Eingang aus dem PROXY-Kopf, je `None` ohne diese Angabe. Das äußere `None` heißt: ungültiger
+    /// Kopf oder Verbindung zu Ende.
+    async fn proxy_header(&mut self) -> std::io::Result<Option<(Option<SocketAddr>, Option<u16>)>> {
+        while self.proxy_pending {
+            match proxy_protocol::parse(&self.buffer) {
+                Parsed::Header {
+                    length,
+                    source,
+                    entry_port,
+                } => {
+                    self.buffer.drain(..length);
+                    self.proxy_pending = false;
+                    return Ok(Some((source, entry_port)));
+                }
+                Parsed::Absent if !self.buffer.is_empty() => self.proxy_pending = false,
+                Parsed::Invalid => return Ok(None),
+                Parsed::Absent | Parsed::Incomplete => {
+                    if !self.read_more().await? {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        Ok(Some((None, None)))
+    }
+
+    /// Ende des Kopfs der Anfrage; `None`, wenn er unvollständig bleibt oder zu groß ist.
+    async fn head(&mut self) -> std::io::Result<Option<usize>> {
+        loop {
+            if let Some(end) = header_end(&self.buffer) {
+                return Ok(Some(end));
+            }
+            if !self.read_more().await? {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Weist einen Absender ab, bevor seine Anfrage gelesen ist. Die Verbindung belegt dann schon keinen Platz mehr.
+    /// Sie wartet noch kurz auf den Rest der Anfrage: Schließt eine Seite mit ungelesenen Daten, verwirft das Netz
+    /// die Meldung, und das Sendeprogramm zeigt nur „Verbindung getrennt“.
+    async fn refuse_early(
+        mut self,
+        settings: &IngestSettings,
+        guard: &Guard,
+        status: &str,
+        message: &str,
+    ) -> std::io::Result<()> {
+        if let Some(_permit) = guard.refusal_permit() {
+            let rest = async {
+                if let Ok(Some(_)) = self.proxy_header().await {
+                    let _ = self.head().await;
+                }
+            };
+            let _ = tokio::time::timeout(settings.refuse_wait, rest).await;
+        }
+        refuse(&mut self.stream, status, message).await
+    }
+}
+
 async fn handle(
-    mut client: TcpStream,
+    client: TcpStream,
     peer: SocketAddr,
     trusted: bool,
     table: &SharedTable,
     settings: &IngestSettings,
     guard: &Arc<Guard>,
 ) -> std::io::Result<()> {
+    let mut incoming = Incoming {
+        stream: client,
+        buffer: Vec::with_capacity(2048),
+        max_bytes: settings.header_max_bytes,
+        proxy_pending: trusted,
+    };
     let mut slot = match guard.enter() {
         Ok(slot) => slot,
         Err(_) => {
             warn!("Zuspielung von {peer} abgewiesen: Gateway ist voll.");
-            return refuse(&mut client, "503 Service Unavailable", BUSY).await;
+            return incoming
+                .refuse_early(settings, guard, "503 Service Unavailable", BUSY)
+                .await;
         }
     };
-    let mut buffer = Vec::with_capacity(2048);
-    let mut chunk = [0u8; 2048];
-    let mut sender = peer;
-    let mut entry_port = None;
-    let mut proxy_done = !trusted;
-    let read_head = async {
-        loop {
-            if !proxy_done {
-                match proxy_protocol::parse(&buffer) {
-                    Parsed::Absent => proxy_done = !buffer.is_empty(),
-                    Parsed::Header {
-                        length,
-                        source,
-                        entry_port: port,
-                    } => {
-                        sender = source.unwrap_or(peer);
-                        entry_port = port;
-                        buffer.drain(..length);
-                        proxy_done = true;
-                    }
-                    Parsed::Invalid => return Ok(None),
-                    Parsed::Incomplete => {}
-                }
+    // Eine Frist für den ganzen Anfang. Der Absender steht in den ersten Bytes: Seine Grenze gilt sofort, sonst
+    // belegen stumme Verbindungen alle Plätze (Issue 211).
+    let deadline = tokio::time::Instant::now() + settings.header_timeout;
+    let (sender, entry_port) =
+        match tokio::time::timeout_at(deadline, incoming.proxy_header()).await {
+            Ok(Ok(Some((source, entry_port)))) => (source.unwrap_or(peer), entry_port),
+            Ok(Ok(None)) | Err(_) => {
+                return refuse(&mut incoming.stream, "400 Bad Request", BAD_REQUEST).await
             }
-            if proxy_done {
-                if let Some(end) = header_end(&buffer) {
-                    return Ok(Some(end));
-                }
+            Ok(Err(e)) => return Err(e),
+        };
+    if let Err(denied) = guard.identify(&mut slot, sender.ip(), Instant::now()) {
+        drop(slot);
+        let message = match denied {
+            Denied::Blocked(left) => {
+                warn!("Zuspielung von {sender} abgewiesen: wegen Fehlversuchen gesperrt.");
+                blocked_message(left)
             }
-            if buffer.len() >= settings.header_max_bytes {
-                return Ok(None);
+            _ => {
+                warn!("Zuspielung von {sender} abgewiesen: zu viele gleichzeitige Verbindungen.");
+                TOO_MANY.to_owned()
             }
-            let n = client.read(&mut chunk).await?;
-            if n == 0 {
-                return Ok(None);
-            }
-            buffer.extend_from_slice(&chunk[..n]);
-        }
-    };
-    let end = match tokio::time::timeout(settings.header_timeout, read_head).await {
+        };
+        return incoming
+            .refuse_early(settings, guard, "429 Too Many Requests", &message)
+            .await;
+    }
+    let end = match tokio::time::timeout_at(deadline, incoming.head()).await {
         Ok(Ok(Some(end))) => end,
-        Ok(Ok(None)) | Err(_) => return refuse(&mut client, "400 Bad Request", BAD_REQUEST).await,
+        Ok(Ok(None)) | Err(_) => {
+            return refuse(&mut incoming.stream, "400 Bad Request", BAD_REQUEST).await
+        }
         Ok(Err(e)) => return Err(e),
     };
-
-    match guard.identify(&mut slot, sender.ip(), Instant::now()) {
-        Ok(()) => {}
-        Err(Denied::Blocked(left)) => {
-            warn!("Zuspielung von {sender} abgewiesen: wegen Fehlversuchen gesperrt.");
-            return refuse(&mut client, "429 Too Many Requests", &blocked_message(left)).await;
-        }
-        Err(_) => {
-            warn!("Zuspielung von {sender} abgewiesen: zu viele gleichzeitige Verbindungen.");
-            return refuse(&mut client, "429 Too Many Requests", TOO_MANY).await;
-        }
-    }
+    let Incoming {
+        stream: mut client,
+        buffer,
+        ..
+    } = incoming;
     let Some(host) = host_header(&buffer[..end]) else {
         return refuse(&mut client, "400 Bad Request", NO_HOST).await;
     };

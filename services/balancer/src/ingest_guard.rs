@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[derive(Clone, Debug)]
 pub struct GuardSettings {
@@ -12,6 +13,8 @@ pub struct GuardSettings {
     pub max_connections: usize,
     /// Gleichzeitige Verbindungen je Absender-Adresse.
     pub max_per_sender: usize,
+    /// So viele Bits einer IPv6-Adresse nennen den Absender. Ein Anschluss bekommt meist ein ganzes /64.
+    pub ipv6_prefix: u8,
     /// Fehlversuche je Absender im Zeitraum, ab denen gesperrt wird; 0 schaltet die Sperre ab.
     pub fail_limit: usize,
     /// Zeitraum, in dem Fehlversuche zählen.
@@ -25,6 +28,7 @@ impl Default for GuardSettings {
         Self {
             max_connections: 200,
             max_per_sender: 10,
+            ipv6_prefix: 64,
             fail_limit: 10,
             fail_window: Duration::from_secs(600),
             block_duration: Duration::from_secs(900),
@@ -53,6 +57,7 @@ struct State {
 pub struct Guard {
     settings: GuardSettings,
     state: Mutex<State>,
+    refusals: Arc<Semaphore>,
 }
 
 /// Belegt einen Platz, bis sie fällt.
@@ -64,9 +69,28 @@ pub struct Slot {
 impl Guard {
     pub fn new(settings: GuardSettings) -> Arc<Self> {
         Arc::new(Self {
+            refusals: Arc::new(Semaphore::new(settings.max_connections)),
             settings,
             state: Mutex::new(State::default()),
         })
+    }
+
+    /// Erlaubnis, eine abgewiesene Verbindung noch kurz offen zu halten, damit ihre Meldung ankommt. Sie belegt
+    /// keinen Platz mehr; damit eine Flut von Abweisungen nichts anhäuft, gibt es davon höchstens so viele wie Plätze.
+    pub fn refusal_permit(&self) -> Option<OwnedSemaphorePermit> {
+        self.refusals.clone().try_acquire_owned().ok()
+    }
+
+    /// Unter dieser Adresse zählt der Absender: IPv4 einzeln, IPv6 als Netz.
+    fn sender_key(&self, sender: IpAddr) -> IpAddr {
+        match sender.to_canonical() {
+            IpAddr::V6(ip) => {
+                let host_bits = 128 - u32::from(self.settings.ipv6_prefix.min(128));
+                let mask = u128::MAX.checked_shl(host_bits).unwrap_or(0);
+                IpAddr::V6((u128::from(ip) & mask).into())
+            }
+            v4 => v4,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -88,6 +112,7 @@ impl Guard {
 
     /// Ordnet die Verbindung einem Absender zu und prüft Sperre und Grenze je Absender.
     pub fn identify(&self, slot: &mut Slot, sender: IpAddr, now: Instant) -> Result<(), Denied> {
+        let sender = self.sender_key(sender);
         let mut state = self.lock();
         if let Some(until) = state.blocked.get(&sender).copied() {
             if until > now {
@@ -109,6 +134,7 @@ impl Guard {
         if self.settings.fail_limit == 0 {
             return false;
         }
+        let sender = self.sender_key(sender);
         let mut state = self.lock();
         let window = self.settings.fail_window;
         let list = state.fails.entry(sender).or_default();
@@ -163,6 +189,7 @@ mod tests {
         GuardSettings {
             max_connections: max,
             max_per_sender: per,
+            ipv6_prefix: 64,
             fail_limit: limit,
             fail_window: Duration::from_secs(60),
             block_duration: Duration::from_secs(300),
@@ -196,6 +223,64 @@ mod tests {
         guard.identify(&mut other, ip(2), now).unwrap();
         drop(s1);
         guard.identify(&mut s3, ip(1), now).unwrap();
+    }
+
+    #[test]
+    fn ipv6_counts_by_network_of_the_configured_size() {
+        let now = Instant::now();
+        let a: IpAddr = "2001:db8:0:7::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:0:7:ffff::9".parse().unwrap();
+        let next: IpAddr = "2001:db8:0:8::1".parse().unwrap();
+        // Größe des Netzes, dann ob die zweite Adresse und die aus dem Nachbarnetz noch Platz bekommen.
+        for (prefix, second_fits, next_fits) in
+            [(64, false, true), (128, true, true), (56, false, false)]
+        {
+            let guard = Guard::new(GuardSettings {
+                ipv6_prefix: prefix,
+                ..settings(10, 1, 3)
+            });
+            let mut slots: Vec<Slot> = (0..3).map(|_| guard.enter().unwrap()).collect();
+            guard.identify(&mut slots[0], a, now).unwrap();
+            assert_eq!(
+                guard.identify(&mut slots[1], b, now).is_ok(),
+                second_fits,
+                "/{prefix}, gleiches Netz"
+            );
+            assert_eq!(
+                guard.identify(&mut slots[2], next, now).is_ok(),
+                next_fits,
+                "/{prefix}, Nachbarnetz"
+            );
+        }
+    }
+
+    #[test]
+    fn mapped_ipv4_is_the_same_sender_as_ipv4() {
+        let guard = Guard::new(settings(10, 1, 3));
+        let now = Instant::now();
+        let mut first = guard.enter().unwrap();
+        let mut second = guard.enter().unwrap();
+        guard.identify(&mut first, ip(1), now).unwrap();
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        assert_eq!(
+            guard.identify(&mut second, mapped, now),
+            Err(Denied::TooManyFromSender)
+        );
+        // Andere IPv4-Adressen in derselben Schreibweise bleiben eigene Absender.
+        let other: IpAddr = "::ffff:192.0.2.2".parse().unwrap();
+        guard.identify(&mut second, other, now).unwrap();
+    }
+
+    #[test]
+    fn a_blocked_ipv6_network_stays_blocked_from_every_address() {
+        let guard = Guard::new(settings(10, 5, 1));
+        let now = Instant::now();
+        assert!(guard.record_failure("2001:db8:0:7::1".parse().unwrap(), now));
+        let mut slot = guard.enter().unwrap();
+        assert!(matches!(
+            guard.identify(&mut slot, "2001:db8:0:7::2".parse().unwrap(), now),
+            Err(Denied::Blocked(_))
+        ));
     }
 
     #[test]
