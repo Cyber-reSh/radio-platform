@@ -20,6 +20,7 @@ die() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
 [ -x "$RUNNER_LIB/docker/docker" ] || die "Docker der Runner fehlt. Richte zuerst den Platz ein: bash $HERE/setup.sh"
 case "$RUNNER_COUNT" in ''|*[!0-9]*) die "RUNNER_COUNT muss eine ganze Zahl von 1 bis 64 sein, eingetragen ist „$RUNNER_COUNT“." ;; esac
 [ "$RUNNER_COUNT" -ge 1 ] && [ "$RUNNER_COUNT" -le 64 ] || die "RUNNER_COUNT muss zwischen 1 und 64 liegen, eingetragen ist $RUNNER_COUNT."
+case "$RUNNER_DOCKER_WAIT_SECONDS" in ''|*[!0-9]*) die "RUNNER_DOCKER_WAIT_SECONDS muss eine ganze Zahl in Sekunden sein, eingetragen ist „$RUNNER_DOCKER_WAIT_SECONDS“." ;; esac
 
 SOCKET="/run/user/$RUNNER_UID/docker.sock"
 docker() { runuser -u "$RUNNER_USER" -- env -C / "HOME=$RUNNER_ROOT/home" "DOCKER_HOST=unix://$SOCKET" "$RUNNER_LIB/docker/docker" "$@"; }
@@ -67,7 +68,15 @@ start_one() {
   echo "$(name "$1") gestartet"
 }
 up() { local i; for i in $(seq "$RUNNER_COUNT"); do start_one "$i"; done; }
-start() { docker image inspect "$RUNNER_IMAGE" >/dev/null 2>&1 || build; up; }
+# Der Benutzerdienst gilt als gestartet, bevor sein Docker antwortet.
+wait_for_docker() {
+  local until=$((SECONDS + RUNNER_DOCKER_WAIT_SECONDS))
+  until docker version >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$until" ] || die "Docker der Runner antwortet nach $RUNNER_DOCKER_WAIT_SECONDS Sekunden nicht. Ursache steht im Journal: journalctl _UID=$RUNNER_UID -n 50"
+    sleep 1
+  done
+}
+start() { wait_for_docker; docker image inspect "$RUNNER_IMAGE" >/dev/null 2>&1 || build; up; }
 running() { docker ps -aq --filter label=ci-runner=1; }
 down() { local ids; mapfile -t ids < <(running); [ "${#ids[@]}" -eq 0 ] || docker stop -t 20 "${ids[@]}" >/dev/null; echo "${#ids[@]} Runner angehalten"; }
 # Ein Runner arbeitet, solange in seinem Container der Prozess Runner.Worker läuft.

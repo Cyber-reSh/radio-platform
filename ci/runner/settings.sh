@@ -29,6 +29,8 @@ RUNNER_CHECK_MAIL_HOST=smtp.gmail.com
 # Fassung von Docker (statische Programme von download.docker.com), unabhängig vom Docker des Systems.
 RUNNER_DOCKER_VERSION=29.10.2
 RUNNER_DOCKER_URL=https://download.docker.com/linux/static/stable
+# So lange wartet der Start nach einem Neustart des Servers, bis Docker antwortet.
+RUNNER_DOCKER_WAIT_SECONDS=120
 # Größe, ab der BuildKit alte Schichten wegräumt, und Alter, ab dem ungenutzte Abbilder verschwinden.
 RUNNER_BUILD_CACHE_GB=20
 RUNNER_IMAGE_KEEP_HOURS=336
