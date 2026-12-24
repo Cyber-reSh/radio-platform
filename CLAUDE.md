@@ -9,7 +9,7 @@ Entwurf: `docs/superpowers/specs/2026-12-16-radio-platform-design.md`. Pläne: `
 
 ## Code
 - Nichts fest im Code: Schwellen, Fristen, Grenzen, Listen und Adressen sind Einstellungen mit Vorgabe.
-  Laufzeit-Einstellungen: `control/src/Settings/Definitions.php`. Einstellungen für das Ausrollen: `deploy/origin/.env.example`.
+  Laufzeit-Einstellungen: `control/src/Settings/Application/Definitions.php`. Einstellungen für das Ausrollen: `deploy/origin/.env.example`.
   Jede hat Grenzen, eine Prüfung mit deutscher Fehlermeldung und eine Beschreibung. Tests prüfen auch andere Werte als die Vorgabe.
 - Fehlermeldungen nennen Ursache und nächsten Schritt. API-Fehler: `{"error": {"code": "...", "message": "..."}}`.
 - Jede Meldung, die eine Mail ankündigt, nutzt `App\Shared\Mail\SpamFolderNotice` (Wächter-Test `SpamFolderNoticeGuardTest`).

@@ -34,20 +34,26 @@ final readonly class NowPlaying
     {
         $branding = $this->em->getRepository(StationBranding::class)->findOneBy(['station' => $station]);
         $snapshot = $this->poller->snapshot($station->slug());
-        /** @var list<TrackPlay> $plays */
-        $plays = $this->em->createQueryBuilder()
-            ->select('p')->from(TrackPlay::class, 'p')
-            ->where('p.station = :station')->setParameter('station', $station->id(), 'uuid')
-            ->orderBy('p.startedAt', \SortDirection::Descending)
-            ->setMaxResults($historyLength + 1)
-            ->getQuery()->getResult();
-
-        $current = $plays !== [] && $plays[0]->endedAt() === null ? array_shift($plays) : null;
-        $track = $current !== null && !$this->ignored($current) ? $this->track($current, true) : null;
+        // Ausgeblendete Titel zählen nicht auf den Verlauf: Reicht eine Seite nicht, folgt die nächste.
+        $page = $historyLength + 1;
+        $scan = max($page, $this->settings->int('player.history_scan'));
+        $track = null;
         $history = [];
-        foreach ($plays as $play) {
-            if (!$this->ignored($play) && \count($history) < $historyLength) {
-                $history[] = $this->track($play, false);
+        for ($offset = 0; $offset < $scan; $offset += $page) {
+            $plays = $this->plays($station, $offset, min($page, $scan - $offset));
+            foreach ($plays as $index => $play) {
+                $running = $offset === 0 && $index === 0 && $play->endedAt() === null;
+                if ($this->ignored($play)) {
+                    continue;
+                }
+                if ($running) {
+                    $track = $this->track($play, true);
+                } elseif (\count($history) < $historyLength) {
+                    $history[] = $this->track($play, false);
+                }
+            }
+            if (\count($history) >= $historyLength || \count($plays) < $page) {
+                break;
             }
         }
 
@@ -62,6 +68,19 @@ final readonly class NowPlaying
             'history' => $history,
             'listeners' => $withListeners ? ($snapshot->listenersTotal ?? 0) : null,
         ];
+    }
+
+    /** @return list<TrackPlay> neueste zuerst */
+    private function plays(Station $station, int $offset, int $limit): array
+    {
+        /** @var list<TrackPlay> */
+        return $this->em->createQueryBuilder()
+            ->select('p')->from(TrackPlay::class, 'p')
+            ->where('p.station = :station')->setParameter('station', $station->id(), 'uuid')
+            ->orderBy('p.startedAt', \SortDirection::Descending)
+            ->addOrderBy('p.id', \SortDirection::Descending)
+            ->setFirstResult($offset)->setMaxResults($limit)
+            ->getQuery()->getResult();
     }
 
     /**

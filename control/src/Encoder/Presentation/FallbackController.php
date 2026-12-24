@@ -50,7 +50,7 @@ final readonly class FallbackController
         $this->em->flush();
 
         return new JsonResponse($this->presenter->detail($station) + [
-            'message' => sprintf('Das Ersatzprogramm ist gespeichert. Der Encoder nimmt sie spätestens nach %d Sekunden.', $this->settings->int('encoder.fallback_reload_seconds')),
+            'message' => sprintf('Das Ersatzprogramm ist gespeichert. Der Encoder nimmt es spätestens nach %d Sekunden.', $this->settings->int('encoder.fallback_reload_seconds')),
         ]);
     }
 

@@ -318,7 +318,7 @@ function streamLabel(s: StationStream): string {
             <div class="bc-formgrid">
               <label for="player-src">Kennung</label>
               <div>
-                <input id="player-src" v-model="draft.src" class="bc-input rp-mono" required maxlength="40" pattern="[a-z0-9-]{2,40}" :aria-invalid="!!fields.src" :aria-describedby="describedBy(fields.src, 'player-src', 'player-src-hint')" />
+                <input id="player-src" v-model="draft.src" class="bc-input rp-mono" required maxlength="40" pattern="[a-z0-9\-]{2,40}" :aria-invalid="!!fields.src" :aria-describedby="describedBy(fields.src, 'player-src', 'player-src-hint')" />
                 <FieldError for-id="player-src" :message="fields.src" />
                 <p id="player-src-hint" class="rp-hint">Steht als <code class="rp-mono">?src=</code> an jedem Stream dieses Players. In der Statistik siehst du die Hörer je Kennung. Kleinbuchstaben, Ziffern und Bindestrich.</p>
               </div>

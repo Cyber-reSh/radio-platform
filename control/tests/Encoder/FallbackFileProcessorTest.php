@@ -45,7 +45,7 @@ final class FallbackFileProcessorTest extends ApiTestCase
         $body = $this->upload(new UploadedFile($mp3, 'Jingle Ersatz.mp3', 'audio/mpeg', null, true));
         $this->assertStatus(200);
         self::assertSame('Jingle Ersatz.mp3', $body['fallback']['name']);
-        self::assertStringContainsString('spätestens nach 30 Sekunden', $body['message']);
+        self::assertStringContainsString('Der Encoder nimmt es spätestens nach 30 Sekunden.', $body['message']);
 
         $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
         self::assertInstanceOf(Station::class, $station);

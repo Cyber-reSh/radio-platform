@@ -51,11 +51,8 @@ const tabs = computed<StationTab[]>(() => [
   { key: 'general', label: 'Allgemein', group: 'setup', parts: [GeneralTab] },
 ])
 const GROUP_LABELS: Record<StationTab['group'], string> = { live: 'Im Betrieb', setup: 'Einrichtung' }
-/** Beschriftung der Gruppe vor ihrem ersten Reiter, sonst null. */
-function groupStart(index: number): string | null {
-  const tab = tabs.value[index]!
-  return index === 0 || tabs.value[index - 1]!.group !== tab.group ? GROUP_LABELS[tab.group] : null
-}
+/** Reiter je Gruppe: Passen nicht alle in eine Zeile, bekommt jede Gruppe ihre eigene. */
+const tabGroups = computed(() => (['live', 'setup'] as const).map((key) => ({ key, label: GROUP_LABELS[key], tabs: tabs.value.filter((tab) => tab.group === key) })))
 const current = computed(() => tabs.value.find((t) => t.key === String(route.params.tab ?? '')) ?? tabs.value[0]!)
 
 function tabPath(tab: StationTab): string {
@@ -115,12 +112,14 @@ watch([current, station], async () => {
     <section class="bc-panel" aria-labelledby="station-tab-title">
       <nav aria-label="Bereiche des Senders">
         <ul ref="tabList" class="bc-tabs rp-station-tabs" data-testid="station-tabs">
-          <template v-for="(tab, index) in tabs" :key="tab.key">
-            <li v-if="groupStart(index)" class="rp-tab-group" :class="{ 'rp-tab-group--next': index > 0 }" aria-hidden="true">{{ groupStart(index) }}</li>
-            <li>
-              <RouterLink :to="tabPath(tab)" :aria-current="current.key === tab.key ? 'page' : undefined" :aria-label="`${GROUP_LABELS[tab.group]}: ${tab.label}`">{{ tab.label }}</RouterLink>
-            </li>
-          </template>
+          <li v-for="group in tabGroups" :key="group.key" class="rp-tab-section">
+            <span class="rp-tab-group" aria-hidden="true">{{ group.label }}</span>
+            <ul>
+              <li v-for="tab in group.tabs" :key="tab.key">
+                <RouterLink :to="tabPath(tab)" :aria-current="current.key === tab.key ? 'page' : undefined" :aria-label="`${group.label}: ${tab.label}`">{{ tab.label }}</RouterLink>
+              </li>
+            </ul>
+          </li>
         </ul>
       </nav>
       <h2 id="station-tab-title" class="bc-sr">{{ current.label }}</h2>

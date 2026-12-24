@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { ACTIONS, actionLabel, details } from '../src/lib/audit'
+import { ACTIONS, SUBJECTS, actionLabel, details, subjectLabel } from '../src/lib/audit'
 import type { AuditEntry } from '../src/types'
 
 function phpFiles(dir: string): string[] {
@@ -24,6 +24,22 @@ describe('Protokoll', () => {
     expect(recorded.size).toBeGreaterThan(30)
     const missing = [...recorded].filter((action) => !(action in ACTIONS))
     expect(missing, `Bezeichnung fehlt in src/lib/audit.ts für: ${missing.join(', ')}`).toEqual([])
+  })
+
+  // Issue 201: Im Protokoll stand die Art des Eintrags als technisches Wort, etwa „station“.
+  it('nennt jede Art von Eintrag auf Deutsch', () => {
+    const types = new Set<string>()
+    for (const file of phpFiles(join(__dirname, '../../src'))) {
+      for (const match of readFileSync(file, 'utf-8').matchAll(/->record\(\s*[^,]+,\s*'[a-z_.]+',\s*(?:[^,']*\?\s*)?'([a-z_]+)'(?:\s*:\s*'([a-z_]+)')?/g)) {
+        for (const type of [match[1], match[2]]) if (type) types.add(type)
+      }
+    }
+    expect([...types]).toEqual(expect.arrayContaining(['station', 'platform', 'user', 'setting']))
+    const missing = [...types].filter((type) => !(type in SUBJECTS))
+    expect(missing, `Bezeichnung fehlt in src/lib/audit.ts für: ${missing.join(', ')}`).toEqual([])
+    expect(subjectLabel(entry({ subject_type: 'station' }))).toBe('Sender')
+    expect(subjectLabel(entry({ subject_type: 'neu' }))).toBe('neu')
+    expect(subjectLabel(entry({ subject_type: null }))).toBe('')
   })
 
   it('zeigt unbekannte Vorgänge mit ihrem Kürzel', () => {

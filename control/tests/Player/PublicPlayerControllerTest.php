@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests\Player;
 
+use App\Delivery\Domain\CustomHost;
 use App\Encoder\Domain\TrackPlay;
+use App\Reports\Domain\StationBranding;
 use App\Settings\Application\SettingsRegistry;
+use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
 
 final class PublicPlayerControllerTest extends ApiTestCase
@@ -90,6 +93,58 @@ final class PublicPlayerControllerTest extends ApiTestCase
         $body = $this->json('GET', '/player/'.$id.'.json', null, ['Host' => 'radio.localhost']);
         $this->assertStatus(404);
         self::assertSame('station_not_found', $body['error']['code']);
+    }
+
+    /** Issue 201: Eine Domain gilt erst, wenn DNS, Zertifikat und Inhaberschaft geprüft sind, wie im Proxy. */
+    public function testOwnDomainNeedsEveryCheck(): void
+    {
+        $this->createPlayer();
+        $this->addDomain(false);
+        $this->json('GET', '/now-playing.json', null, ['Host' => 'radio.visador.example']);
+        $this->assertStatus(404);
+        $host = $this->em()->getRepository(CustomHost::class)->findOneBy(['host' => 'radio.visador.example']);
+        self::assertInstanceOf(CustomHost::class, $host);
+        $host->recordOwnershipCheck(true, 'ok');
+        $this->em()->flush();
+        $this->json('GET', '/now-playing.json', null, ['Host' => 'radio.visador.example']);
+        $this->assertStatus(200);
+    }
+
+    /** Issue 201: Zwei Player mit gleichem Zuschnitt teilten sich die Antwort, auch mit verschiedenen Domains. */
+    public function testLogoAddressBelongsToTheDomainOfThePlayer(): void
+    {
+        $plain = $this->createPlayer(['stream' => 'mp3']);
+        $this->addDomain(true);
+        $this->login($this->createUser('zweite@example.org'));
+        $own = $this->json('POST', '/api/stations/visador/players', ['name' => 'Eigene Domain', 'src' => 'eigen', 'options' => ['stream' => 'mp3', 'host' => 'radio.visador.example']])['id'];
+        $this->assertStatus(201);
+        $branding = new StationBranding($this->visador(), new \DateTimeImmutable());
+        $branding->setLogo('<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml', new \DateTimeImmutable());
+        $this->em()->persist($branding);
+        $this->em()->flush();
+
+        $first = $this->json('GET', '/now-playing.json?player='.$plain, null, self::HOST);
+        $second = $this->json('GET', '/now-playing.json?player='.$own, null, self::HOST);
+        self::assertSame('https://visador.listen.radio.localhost/player/logo', $first['station']['logo_url']);
+        self::assertSame('https://radio.visador.example/player/logo', $second['station']['logo_url']);
+    }
+
+    private function visador(): Station
+    {
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+
+        return $station;
+    }
+
+    private function addDomain(bool $owned): void
+    {
+        $host = new CustomHost($this->visador(), 'radio.visador.example');
+        $host->recordDnsCheck(true, 'ok', new \DateTimeImmutable());
+        $host->recordTlsCheck(true, 'ok');
+        $host->recordOwnershipCheck($owned, 'geprüft');
+        $this->em()->persist($host);
+        $this->em()->flush();
     }
 
     public function testScriptAndPinnedScript(): void
