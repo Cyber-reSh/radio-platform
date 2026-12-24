@@ -44,6 +44,25 @@ final readonly class SessionPartitions
         return $created;
     }
 
+    /**
+     * Entfernt die Partitionen ganzer Monate vor dem Monat von $month samt ihren Sitzungen.
+     *
+     * @return list<string> entfernte Partitionen
+     */
+    public function dropBefore(\DateTimeImmutable $month): array
+    {
+        $first = self::name($month);
+        $dropped = [];
+        foreach ($this->names() as $name) {
+            if (preg_match('~^stats_sessions_[0-9]{6}$~', $name) === 1 && $name < $first) {
+                $this->db->executeStatement('DROP TABLE '.$this->db->quoteSingleIdentifier($name));
+                $dropped[] = $name;
+            }
+        }
+
+        return $dropped;
+    }
+
     /** @return list<string> */
     public function names(): array
     {
