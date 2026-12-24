@@ -254,6 +254,7 @@ Gemessen auf einem Server mit zwei Kernen (dasselbe Abbild, je 200 Anfragen):
 | `CONTROL_WORKERS` | 4 | So viele Worker beantworten Anfragen gleichzeitig (0 bis 64). Ein laufendes Vorhören belegt einen Worker. |
 | `CONTROL_WORKER_MAX_REQUESTS` | 500 | Nach so vielen Anfragen startet ein Worker frisch (0 lässt ihn durchlaufen). |
 | `DATABASE_IDLE_CHECK_SECONDS` | 2 | Nach so vielen Sekunden Ruhe prüft control die Verbindung zur Datenbank vor der nächsten Anfrage. |
+| `DATABASE_JIT` | 0 | Mit 1 übersetzt PostgreSQL größere Abfragen erst in Maschinencode. Bei der Statistik dauert das länger als die Abfrage selbst. |
 | `SESSION_DB_PERSISTENT` | 1 | Die Verbindung der Sitzungen zur Datenbank bleibt bestehen (0 baut sie bei jeder Anfrage neu auf). |
 
 Die Verbindung zur Datenbank bleibt im Worker-Betrieb offen. Vor jeder Anfrage rollt control eine offen gebliebene

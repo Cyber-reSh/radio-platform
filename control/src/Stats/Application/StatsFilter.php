@@ -67,8 +67,17 @@ final readonly class StatsFilter
         };
     }
 
-    public function isFiltered(): bool
+    /** Bereich für einzelne Hörer in stats_filtered_uniques; null ohne Filter (stats_uniques). */
+    public function listenerScope(): ?string
     {
-        return $this->streamId !== null || $this->channel !== null;
+        $parts = [];
+        if ($this->streamId !== null) {
+            $parts[] = 'stream:'.$this->streamId;
+        }
+        if ($this->channel !== null) {
+            $parts[] = 'channel:'.$this->channel;
+        }
+
+        return $parts === [] ? null : implode(' ', $parts);
     }
 }

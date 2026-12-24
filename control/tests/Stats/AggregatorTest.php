@@ -74,6 +74,25 @@ final class AggregatorTest extends ApiTestCase
         ], $uniques);
     }
 
+    /** Mit Filter zählt die Statistik einzelne Hörer aus vorab gerechneten Werten je Stream, je Weg und für beides. */
+    public function testUniquesPerStreamAndChannel(): void
+    {
+        $this->seedSessions($this->station);
+        $mp3 = 'stream:'.$this->streamIdOf($this->station, 'mp3');
+        $high = 'stream:'.$this->streamIdOf($this->station, 'aac-high');
+        $read = fn (): array => $this->statsDb()->fetchAllKeyValue("SELECT scope, listeners FROM stats_filtered_uniques WHERE period_kind = 'day' AND period_start = '2026-12-01'");
+        $expected = [$mp3 => 2, $high => 1, 'channel:web' => 2, 'channel:radiode' => 1, $mp3.' channel:web' => 2, $high.' channel:radiode' => 1];
+        self::assertEquals($expected, $read());
+
+        // Zählt eine Sitzung nicht mehr, verschwindet ihr Wert; der alte bleibt nicht stehen.
+        $this->statsDb()->executeStatement("UPDATE stats_sessions SET counted = false WHERE channel = 'radiode'");
+        $aggregator = $this->service(Aggregator::class);
+        $aggregator->markRange($this->station->id()->toRfc4122(), new \DateTimeImmutable('2026-12-01 00:00:00'), new \DateTimeImmutable('2026-12-01 01:00:00'));
+        while ($aggregator->run() > 0) {
+        }
+        self::assertEquals([$mp3 => 2, 'channel:web' => 2, $mp3.' channel:web' => 2], $read());
+    }
+
     public function testRecomputingGivesTheSameValues(): void
     {
         $this->seedSessions($this->station);

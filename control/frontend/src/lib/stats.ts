@@ -47,6 +47,9 @@ export interface StatsResponse {
   rows: StatsRow[]
 }
 
+/** Antwort mit totals=0: nur die Zeilen der Gruppierung. */
+export type StatsRows = Pick<StatsResponse, 'station' | 'from' | 'to' | 'timezone' | 'group' | 'definitions' | 'rows'>
+
 /** Hörgewohnheiten: Tage der Woche und Aufteilung, wie die API sie nennt. */
 export type HabitDays = 'all' | 'workdays' | 'weekend'
 export type HabitMedium = 'device' | 'player' | 'channel' | 'stream'
@@ -123,11 +126,13 @@ export function presetRange(key: PresetKey, today: Date = new Date()): { from: s
 }
 
 /** Abfrageparameter ohne leere Filter, damit Adressen kurz und Lesezeichen stabil bleiben. */
-export function statsParams(query: StatsQuery, group?: string): string {
+/** Adresse einer Auswertung; mit totals = false kommen nur die Zeilen, ohne Kennzahlen und Vergleiche. */
+export function statsParams(query: StatsQuery, group?: string, totals = true): string {
   const params = new URLSearchParams({ from: query.from, to: query.to })
   if (query.stream) params.set('stream', query.stream)
   if (query.channel) params.set('channel', query.channel)
   if (group) params.set('group', group)
+  if (!totals) params.set('totals', '0')
 
   return params.toString()
 }

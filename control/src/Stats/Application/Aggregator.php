@@ -9,7 +9,8 @@ use Doctrine\DBAL\Connection;
 
 /**
  * Verdichtet gezählte Sitzungen zu Stundenwerten (stats_hourly), gleichzeitigen Hörern je Viertelstunde
- * (stats_quarter_hours) und einzelnen Hörern je Tag, Woche und Monat (stats_uniques).
+ * (stats_quarter_hours) und einzelnen Hörern je Tag, Woche und Monat (stats_uniques, mit Filter nach Stream und Weg
+ * stats_filtered_uniques).
  *
  * Gerechnet werden nur Stunden, die in stats_dirty_hours warten. Ein Lauf nimmt sie mit FOR UPDATE SKIP LOCKED, damit
  * zwei Worker nie dieselbe Stunde rechnen. Jede Stunde wird vollständig aus den Sitzungen neu gerechnet; ein zweiter
@@ -188,6 +189,19 @@ final readonly class Aggregator
             'INSERT INTO stats_uniques (station_id, period_kind, period_start, listeners) VALUES (?, ?, ?, ?)
              ON CONFLICT (station_id, period_kind, period_start) DO UPDATE SET listeners = EXCLUDED.listeners',
             [$station, $kind, $start, $listeners],
+        );
+
+        // concat_ws lässt aus, was in der Gruppe fehlt; so entstehen dieselben Bereiche wie in StatsFilter::listenerScope().
+        $this->db->executeStatement('DELETE FROM stats_filtered_uniques WHERE station_id = ? AND period_kind = ? AND period_start = ?', [$station, $kind, $start]);
+        $this->db->executeStatement(
+            "INSERT INTO stats_filtered_uniques (station_id, scope, period_kind, period_start, listeners)
+             SELECT ?, scope, ?, ?, count(*)
+               FROM (SELECT concat_ws(' ', 'stream:' || stream_id, 'channel:' || channel) AS scope
+                       FROM (SELECT DISTINCT COALESCE(streams->>0, ?) AS stream_id, channel, listener_key FROM stats_sessions
+                              WHERE station_id = ? AND counted AND started_at < ? AND ended_at > ?) AS s
+                      GROUP BY listener_key, GROUPING SETS ((stream_id), (channel), (stream_id, channel))) AS x
+              GROUP BY scope",
+            [$station, $kind, $start, self::NO_STREAM, $station, $to->format('Y-m-d H:i:sP'), $from->format('Y-m-d H:i:sP')],
         );
     }
 }

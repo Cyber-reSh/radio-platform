@@ -154,6 +154,20 @@ final class StatsControllerTest extends ApiTestCase
         }
     }
 
+    /** Wochenraster und Aufschlüsselung brauchen nur ihre Zeilen; die Kennzahlen kommen einmal je Ansicht. */
+    public function testRowsComeWithoutTotalsOnRequest(): void
+    {
+        $this->login($this->createUser());
+        $path = '/api/stations/visador/stats?from=2026-12-01&to=2026-12-01&group=channel';
+        $full = $this->json('GET', $path);
+        $rows = $this->json('GET', $path.'&totals=0');
+        $this->assertStatus(200);
+        self::assertSame(['totals', 'compared_until', 'compared', 'previous', 'previous_year', 'recorded_since'], array_values(array_diff(array_keys($full), array_keys($rows))));
+        self::assertNotSame([], $rows['rows']);
+        self::assertSame($full['rows'], $rows['rows']);
+        self::assertSame($full, $this->json('GET', $path.'&totals=1'));
+    }
+
     public function testInvalidInputIsExplained(): void
     {
         $this->login($this->createUser());
@@ -163,6 +177,7 @@ final class StatsControllerTest extends ApiTestCase
             '?group=week' => 'Gruppierung „week“ gibt es nicht',
             '?stream=ogg' => 'Stream „ogg“',
             '?channel=Radio%20DE' => 'unerlaubte Zeichen',
+            '?totals=nein' => 'Möglich sind: 1, 0',
         ];
         foreach ($cases as $query => $message) {
             $data = $this->json('GET', '/api/stations/visador/stats'.$query);
