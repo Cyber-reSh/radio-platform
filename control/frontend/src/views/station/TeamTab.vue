@@ -10,6 +10,7 @@ import ApplySelect from '@/components/ApplySelect.vue'
 import { api, errorMessage } from '@/api'
 import { formatDateTime } from '@/format'
 import { session } from '@/session'
+import { ROLE_LABELS } from '@/lib/roles'
 import { useForm } from '@/lib/useForm'
 import { confirmAction } from '@/lib/confirm'
 import type { Member, MembershipRole, StationDetail } from '@/types'
@@ -24,9 +25,9 @@ const invite = useForm()
 const openInvitations = ref<InstanceType<typeof OpenInvitations> | null>(null)
 const roleChange = ref<string | null>(null)
 const roleOptions: { value: MembershipRole; label: string }[] = [
-  { value: 'station_admin', label: 'Sender-Admin' },
-  { value: 'station_team', label: 'Sender-Team' },
-  { value: 'advertiser', label: 'Werbekunde' },
+  { value: 'station_admin', label: ROLE_LABELS.station_admin },
+  { value: 'station_team', label: ROLE_LABELS.station_team },
+  { value: 'advertiser', label: ROLE_LABELS.advertiser },
 ]
 
 async function load(): Promise<void> {

@@ -7,6 +7,7 @@ namespace App\Accounts\Presentation;
 use App\Accounts\Application\LoginLinks;
 use App\Accounts\Domain\User;
 use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\AuditRecorder;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -24,6 +25,7 @@ final class LoginLinkCommand extends Command
         private readonly LoginLinks $links,
         private readonly EntityManagerInterface $em,
         private readonly SettingsRegistry $settings,
+        private readonly AuditRecorder $audit,
     ) {
         parent::__construct();
     }
@@ -32,7 +34,8 @@ final class LoginLinkCommand extends Command
     {
         $this
             ->addArgument('email', InputArgument::REQUIRED, 'E-Mail-Adresse des Kontos')
-            ->addOption('minutes', null, InputOption::VALUE_REQUIRED, 'So viele Minuten gilt der Link; ohne Angabe gilt die Einstellung „Gültigkeit von Anmeldelinks“');
+            ->addOption('minutes', null, InputOption::VALUE_REQUIRED, 'So viele Minuten gilt der Link; ohne Angabe gilt die Einstellung „Gültigkeit von Anmeldelinks“')
+            ->addOption('unlock', null, InputOption::VALUE_NONE, 'Hebt die Sperre des Kontos auf, etwa wenn kein Betreiber mehr hineinkommt');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -51,6 +54,15 @@ final class LoginLinkCommand extends Command
             $output->writeln(sprintf('Für „%s“ gibt es kein Konto. Prüfe die Schreibweise der E-Mail-Adresse.', $email));
 
             return Command::FAILURE;
+        }
+        if ($user->isLocked()) {
+            if (!$input->getOption('unlock')) {
+                $output->writeln(sprintf('Das Konto %s ist gesperrt, ein Link käme nicht hinein. Gib es in der Oberfläche unter „Konten“ frei oder ruf den Befehl mit --unlock auf.', $user->email()));
+
+                return Command::FAILURE;
+            }
+            $user->unlock();
+            $this->audit->record(null, 'account.unlocked', 'user', $user->id()->toRfc4122(), ['email' => $user->email()]);
         }
         $output->writeln($this->links->create($user, $minutes));
         $output->writeln('');

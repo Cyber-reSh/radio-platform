@@ -10,7 +10,7 @@
 #   deploy.sh remote-restore <kennung|latest> --yes  Datenbank und Ersatzdateien vom anderen Server zurückholen
 #   deploy.sh render               Einstellungen prüfen, compose.ports.yaml aus LEGACY_LISTENER_PORTS erzeugen
 #   deploy.sh setup-code           Einrichtungscode für das erste Admin-Konto anzeigen
-#   deploy.sh login-link <e-mail> [minuten]  Einmaligen Link erzeugen, der dieses Konto ohne Passwort anmeldet
+#   deploy.sh login-link <e-mail> [minuten] [--unlock]  Einmaligen Link erzeugen, der dieses Konto ohne Passwort anmeldet; --unlock hebt dabei eine Sperre auf
 # Einstellungen stehen in .env (Vorlage .env.example), Abschnitt „deploy.sh“.
 set -euo pipefail
 
@@ -797,8 +797,16 @@ case "${1:-}" in
     v="$(current_version)"; [ -n "$v" ] || fail "Es läuft noch keine Version; zuerst „deploy.sh deploy <version>“."
     compose "$v" exec -T control php bin/console app:setup-code ;;
   login-link)
-    [ -n "${2:-}" ] || fail "Nenne die E-Mail-Adresse des Kontos: deploy.sh login-link <e-mail> [minuten]"
+    [ -n "${2:-}" ] || fail "Nenne die E-Mail-Adresse des Kontos: deploy.sh login-link <e-mail> [minuten] [--unlock]"
     v="$(current_version)"; [ -n "$v" ] || fail "Es läuft noch keine Version; zuerst „deploy.sh deploy <version>“."
-    compose "$v" exec -T control php bin/console app:login-link ${3:+"--minutes=$3"} -- "$2" ;;
+    link_options=()
+    for option in "${@:3}"; do
+      case "$option" in
+        --unlock) link_options+=(--unlock) ;;
+        *[!0-9]*|'') fail "Die Angabe „$option“ kenne ich nicht. Nach der E-Mail-Adresse gehen eine Zahl (Gültigkeit in Minuten) und --unlock." ;;
+        *) link_options+=("--minutes=$option") ;;
+      esac
+    done
+    compose "$v" exec -T control php bin/console app:login-link ${link_options[@]+"${link_options[@]}"} -- "$2" ;;
   *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -28,14 +28,14 @@ final readonly class PasswordResetLinks
     }
 
     /**
-     * Schickt einen neuen Link an das Konto mit dieser Adresse; ohne Konto geschieht nichts.
+     * Schickt einen neuen Link an das Konto mit dieser Adresse; ohne Konto oder bei einem gesperrten geschieht nichts.
      *
      * @throws \RuntimeException wenn die Mail nicht rausgeht; die Warteschlange versucht es dann noch einmal
      */
     public function send(string $email): void
     {
         $user = $this->em->getRepository(User::class)->findOneBy(['email' => $email]);
-        if ($user === null) {
+        if ($user === null || $user->isLocked()) {
             return;
         }
         $minutes = $this->settings->int('auth.password_reset_ttl_minutes');

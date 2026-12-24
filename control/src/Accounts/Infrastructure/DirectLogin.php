@@ -17,6 +17,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class DirectLogin
 {
+    public const LOCKED = 'Dein Konto ist gesperrt. Wende dich an den Betreiber der Plattform, er kann es wieder freigeben.';
+
     public function __construct(private Security $security, private LoginThrottle $throttle)
     {
     }
@@ -36,6 +38,9 @@ final readonly class DirectLogin
 
     public function login(Request $request, User $user, string $method): Response
     {
+        if ($user->isLocked()) {
+            throw new ApiException(403, 'account_locked', self::LOCKED);
+        }
         $request->attributes->set(LoginAuthenticator::EMAIL_ATTRIBUTE, $user->email());
         $request->attributes->set(LoginAuthenticator::METHOD_ATTRIBUTE, $method);
 

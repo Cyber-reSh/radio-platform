@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { setUnauthorizedHandler } from './api'
+import { setSecondFactorHandler, setUnauthorizedHandler } from './api'
 import { isAdvertiserOnly, loadSession, session } from './session'
 import Shell from './layout/Shell.vue'
 import { pageCrumbs } from './lib/crumbs'
@@ -42,6 +42,7 @@ export const routes: RouteRecordRaw[] = [
       { path: 'reports/:slug/:period(\\d{4}-\\d{2})', component: () => import('./views/ReportView.vue'), meta: { title: 'Mediadaten' } },
       { path: 'account', component: () => import('./views/AccountView.vue'), meta: { title: 'Mein Konto' } },
       { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Formate', operator: true } },
+      { path: 'accounts', component: () => import('./views/AccountsView.vue'), meta: { title: 'Konten', operator: true } },
       { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
       { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Protokoll', operator: true } },
       { path: ':pathMatch(.*)*', component: () => import('./views/NotFoundView.vue'), meta: { title: 'Nicht gefunden' } },
@@ -59,6 +60,8 @@ router.beforeEach(async (to, from) => {
   if (session.error) return to.meta.public ? true : false
   if (to.meta.public) return true
   if (!session.user) return { path: '/login', query: to.fullPath !== '/' ? { from: to.fullPath } : {} }
+  // Verlangt die Plattform einen zweiten Faktor, führt bis zur Einrichtung jede Seite zum eigenen Konto.
+  if (session.user.second_factor?.setup_required && to.path !== '/account') return { path: '/account' }
   if (to.meta.operator && !session.user.is_operator) return { path: '/' }
   // Werbekunden sehen nur Mediadaten und ihr Konto; Übersicht und Senderseiten führen sie zu den Mediadaten.
   if (isAdvertiserOnly() && !to.path.startsWith('/reports') && to.path !== '/account') return { path: '/reports' }
@@ -85,6 +88,11 @@ router.afterEach((to) => {
   sessionStorage.removeItem('radio-chunk-reload')
   const name = session.meta?.platform_name ?? 'Radio-Plattform'
   document.title = to.meta.title ? `${to.meta.title} – ${name}` : name
+})
+
+// Schaltet jemand die Pflicht zum zweiten Faktor ein, während die Oberfläche offen ist, geht es direkt zur Einrichtung.
+setSecondFactorHandler(() => {
+  void loadSession(true).then(() => router.push('/account'))
 })
 
 setUnauthorizedHandler(() => {

@@ -77,7 +77,7 @@ describe('Mediadaten', () => {
   })
 
   it('erkennt Konten, die nur Werbekunde sind', () => {
-    session.user = { id: '1', name: 'w', email: 'w@example.org', is_operator: false, memberships: [{ station: 'visador', station_name: 'Visador', role: 'advertiser' }] }
+    session.user = { id: '1', name: 'w', email: 'w@example.org', is_operator: false, memberships: [{ station: 'visador', station_name: 'Visador', role: 'advertiser' }], second_factor: { enabled: false, recovery_codes_left: 0, setup_required: false } }
     expect(isAdvertiserOnly()).toBe(true)
     session.user.memberships.push({ station: 'luebeck', station_name: 'Lübeck', role: 'station_team' })
     expect(isAdvertiserOnly()).toBe(false)

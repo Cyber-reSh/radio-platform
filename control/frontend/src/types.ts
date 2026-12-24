@@ -5,7 +5,28 @@ export interface Me {
   name: string
   email: string
   is_operator: boolean
-  memberships: { station: string; station_name: string; role: MembershipRole }[]
+  memberships: AccountMembership[]
+  second_factor: SecondFactorState
+}
+
+export interface AccountMembership { station: string; station_name: string; role: MembershipRole }
+
+/** Zweiter Faktor des eigenen Kontos. `setup_required`: Die Plattform verlangt ihn, und er fehlt noch. */
+export interface SecondFactorState { enabled: boolean; recovery_codes_left: number; setup_required: boolean }
+
+/** Konto in der Liste des Betreibers. */
+export interface AccountRow {
+  id: string
+  name: string
+  email: string
+  is_operator: boolean
+  is_self: boolean
+  memberships: AccountMembership[]
+  created_at: string
+  last_login_at: string | null
+  locked_at: string | null
+  second_factor: boolean
+  passkeys: number
 }
 
 /** Passkey des eigenen Kontos. */

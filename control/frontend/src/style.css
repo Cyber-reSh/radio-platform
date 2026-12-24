@@ -67,6 +67,8 @@
 .bc .rp-mono::placeholder { font-family: var(--bc-font-text); }
 .rp-copy__masked { letter-spacing: .08em; }
 .rp-links { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; }
+/* Knopf, der wie ein Link aussieht, weil er in einer Reihe mit Links steht. */
+.rp-textbutton { padding: 0; border: 0; background: none; color: var(--bc-link); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .rp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rp-actions--end { justify-content: flex-end; }
 .rp-grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
@@ -138,7 +140,7 @@
 a.bc-avatar, a.bc-user__name { text-decoration: none; }
 a.bc-user__name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rp-passkey-name { flex: 1 1 14rem; width: auto; min-width: 0; }
-.rp-stack > .bc-button svg, .bc-panel__foot > .bc-button svg { flex: none; width: 17px; height: 17px; }
+.rp-stack > .bc-button svg, .rp-actions > .bc-button:not(.bc-button--icon) svg, .bc-panel__foot > .bc-button svg { flex: none; width: 17px; height: 17px; }
 /* Technische Pfade in der leisen Zeile brechen an Schrägstrichen, nie mitten im Wort. */
 .bc-row-sub .rp-mono { overflow-wrap: normal; word-break: normal; }
 

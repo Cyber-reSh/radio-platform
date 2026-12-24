@@ -304,7 +304,7 @@ describe('Vorlage ändern', () => {
   const template: StreamTemplate = { id: 't1', slug: 'mp3', name: 'MP3 128 kbps', codec: 'mp3', aac_profile: null, bitrate: 128, samplerate: 44100, channels: 2, passthrough_when_source_matches: true, sort: 30, add_to_new_stations: true, format_label: 'MP3 128 kbps' }
 
   beforeEach(() => {
-    session.user = { id: '1', name: 'mia', email: 'mia@example.org', is_operator: true, memberships: [] }
+    session.user = { id: '1', name: 'mia', email: 'mia@example.org', is_operator: true, memberships: [], second_factor: { enabled: false, recovery_codes_left: 0, setup_required: false } }
   })
   afterEach(() => {
     answerConfirm(false)

@@ -33,6 +33,7 @@ final readonly class SetupController
         private Security $security,
         private ClockInterface $clock,
         private LoginThrottle $throttle,
+        private UserPresenter $presenter,
     ) {
     }
 
@@ -71,6 +72,6 @@ final readonly class SetupController
 
         $this->security->login($user, LoginAuthenticator::class, 'main');
 
-        return new JsonResponse(UserPresenter::me($user), 201);
+        return new JsonResponse($this->presenter->me($user), 201);
     }
 }

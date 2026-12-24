@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { AudioLines, Bell, FileChartColumn, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun } from '@lucide/vue'
+import { AudioLines, Bell, FileChartColumn, LayoutDashboard, Menu, Moon, Radio, ScrollText, SlidersHorizontal, Sun, Users } from '@lucide/vue'
 import logo from '@/assets/bc/logo/bc-logo-light-noclaim.svg'
 import { api } from '@/api'
 import { isAdvertiserOnly, session, setUser } from '@/session'
@@ -36,6 +36,7 @@ const navigation = computed(() => {
   const operator = session.user?.is_operator
     ? [
         { to: '/templates', label: 'Stream-Formate', icon: AudioLines, match: (p: string) => p.startsWith('/templates') },
+        { to: '/accounts', label: 'Konten', icon: Users, match: (p: string) => p.startsWith('/accounts') },
         { to: '/settings', label: 'Einstellungen', icon: SlidersHorizontal, match: (p: string) => p.startsWith('/settings') },
         { to: '/audit', label: 'Protokoll', icon: ScrollText, match: (p: string) => p.startsWith('/audit') },
       ]

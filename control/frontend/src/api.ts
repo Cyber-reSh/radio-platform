@@ -44,6 +44,13 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   onUnauthorized = handler
 }
 
+let onSecondFactorMissing: (() => void) | null = null
+
+/** Wird aufgerufen, wenn die Plattform erst nach dem Einrichten eines zweiten Faktors weitere Seiten freigibt. */
+export function setSecondFactorHandler(handler: (() => void) | null): void {
+  onSecondFactorMissing = handler
+}
+
 interface ApiErrorBody {
   error?: { code?: string; message?: string; fields?: Record<string, string>; error_id?: string }
 }
@@ -133,6 +140,7 @@ export async function api<T>(method: string, path: string, body?: unknown, optio
     payload?.error_id ?? null,
   )
   if (response.status === 401 && !options.allowUnauthorized && onUnauthorized) onUnauthorized(error)
+  if (error.code === 'second_factor_setup_required') onSecondFactorMissing?.()
   throw error
 }
 

@@ -53,7 +53,7 @@ final readonly class IngestCheck
     /** @param array<string, mixed> $extra */
     private function send(string $kind, string $subject, string $template, IngestReport $report, array $extra): ?string
     {
-        $operators = $this->em->getRepository(User::class)->findBy(['isOperator' => true], ['email' => 'ASC']);
+        $operators = $this->em->getRepository(User::class)->findBy(['isOperator' => true, 'lockedAt' => null], ['email' => 'ASC']);
         $recipients = array_map(static fn (User $user): string => $user->email(), $operators);
         if ($recipients === [] || !$this->mailer->send($recipients, $subject, $template, $extra + ['message' => $report->message])) {
             return null;

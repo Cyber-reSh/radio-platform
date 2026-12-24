@@ -184,14 +184,17 @@ final readonly class SourceDownCheck
         return $recipients;
     }
 
-    /** @return list<string> Alarm-Kontakte des Senders, sonst die Adressen der Sender-Admins */
+    /** @return list<string> Alarm-Kontakte des Senders, sonst die Adressen der Sender-Admins, deren Konto offen ist */
     public function recipients(Station $station): array
     {
         if ($station->alertEmails() !== []) {
             return $station->alertEmails();
         }
         /** @var list<Membership> $admins */
-        $admins = $this->em->getRepository(Membership::class)->findBy(['station' => $station, 'role' => Membership::ROLE_STATION_ADMIN]);
+        $admins = array_filter(
+            $this->em->getRepository(Membership::class)->findBy(['station' => $station, 'role' => Membership::ROLE_STATION_ADMIN]),
+            static fn (Membership $m): bool => !$m->user()->isLocked(),
+        );
 
         return array_values(array_unique(array_map(static fn (Membership $m): string => $m->user()->email(), $admins)));
     }

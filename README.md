@@ -29,6 +29,11 @@ Anmelden geht mit Passwort oder mit einem Passkey (Fingerabdruck, Gesicht oder P
 unter „Mein Konto“ ein; dorthin führt der eigene Name oben rechts. Auf dem Server erzeugt `./deploy.sh login-link <E-Mail>`
 einen Link, der ein Konto ein Mal direkt anmeldet, lokal `php bin/console app:login-link <E-Mail>`.
 
+Unter „Mein Konto“ ändert jede Person ihren Namen und ihr Passwort, schaltet einen zweiten Faktor ein (Code aus einer
+Authenticator-App, dazu Wiederherstellungscodes) und meldet andere Geräte ab. Betreiber sehen unter „Konten“ alle Personen mit
+Zugang, sperren sie, geben sie wieder frei und setzen einen verlorenen zweiten Faktor zurück. Ob Betreiber einen zweiten Faktor
+haben müssen, steht in den Einstellungen unter „Anmeldung und Konten“.
+
 Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README.md](deploy/origin/README.md).
 
 ## Begriffe der Oberfläche

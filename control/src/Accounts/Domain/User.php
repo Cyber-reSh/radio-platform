@@ -9,6 +9,7 @@ use Doctrine\Common\Collections\Collection;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Bridge\Doctrine\Types\UuidType;
+use Symfony\Component\Security\Core\User\EquatableInterface;
 use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Uid\Uuid;
@@ -16,7 +17,7 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Entity]
 #[ORM\Table(name: 'users')]
 #[ORM\UniqueConstraint(name: 'users_email_key', columns: ['email'])]
-class User implements UserInterface, PasswordAuthenticatedUserInterface
+class User implements UserInterface, PasswordAuthenticatedUserInterface, EquatableInterface
 {
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
@@ -33,6 +34,13 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
 
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE, nullable: true)]
     private ?\DateTimeImmutable $lastLoginAt = null;
+
+    #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $lockedAt = null;
+
+    /** Jede Sitzung hält den Stand bei ihrer Anmeldung fest; eine höhere Zahl beendet alle älteren. */
+    #[ORM\Column(options: ['default' => 0])]
+    private int $sessionVersion = 0;
 
     /** @var Collection<int, Membership> */
     #[ORM\OneToMany(targetEntity: Membership::class, mappedBy: 'user', cascade: ['remove'])]
@@ -95,6 +103,51 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function lastLoginAt(): ?\DateTimeImmutable
     {
         return $this->lastLoginAt;
+    }
+
+    public function createdAt(): \DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+
+    /** Gesperrt kommt das Konto auf keinem Weg mehr herein, und seine Sitzungen enden. */
+    public function lock(\DateTimeImmutable $at): void
+    {
+        $this->lockedAt = $at;
+        $this->endSessions();
+    }
+
+    public function unlock(): void
+    {
+        $this->lockedAt = null;
+    }
+
+    public function isLocked(): bool
+    {
+        return $this->lockedAt !== null;
+    }
+
+    public function lockedAt(): ?\DateTimeImmutable
+    {
+        return $this->lockedAt;
+    }
+
+    /** Beendet alle Sitzungen außer der, die gerade das geänderte Konto speichert. */
+    public function endSessions(): void
+    {
+        ++$this->sessionVersion;
+    }
+
+    /** Vergleicht das Konto der Sitzung mit dem aktuellen Stand; bei einem Unterschied endet die Sitzung. */
+    public function isEqualTo(UserInterface $user): bool
+    {
+        return $user instanceof self
+            && $user->id->equals($this->id)
+            && $user->email === $this->email
+            && $user->passwordHash === $this->passwordHash
+            && $user->isOperator === $this->isOperator
+            && $user->sessionVersion === $this->sessionVersion
+            && !$user->isLocked();
     }
 
     /** @return list<Membership> */
