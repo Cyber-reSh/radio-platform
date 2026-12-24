@@ -124,6 +124,24 @@ final readonly class SourceDownCheck
     }
 
     /**
+     * Warnung, bevor eigene Domains wegen fehlender DNS-Einträge vom Netz gehen, oder die Meldung darüber ($offline).
+     * Die Wiederholsperre gilt hier nicht: Der Aufrufer meldet jeden Ausfall genau einmal.
+     *
+     * @param list<array{name: string, reason: string}> $hosts Domain und Grund
+     */
+    public function hostsMissing(Station $station, array $hosts, bool $offline): bool
+    {
+        $names = implode(', ', array_column($hosts, 'name'));
+        $subject = \sprintf($offline ? '%s: %s vom Netz, DNS-Eintrag fehlt' : '%s: DNS-Eintrag fehlt für %s', $station->name(), $names);
+
+        return $this->send($station, AlertSent::HOST_MISSING, mb_strimwidth($subject, 0, 160, '…'), 'host_missing', [
+            'offline' => $offline,
+            'hosts' => $hosts,
+            'minutes' => max(1, intdiv($this->settings->int('delivery.dns_recheck_interval_seconds'), 60)),
+        ]);
+    }
+
+    /**
      * Testmail an die Alarm-Kontakte. Gibt die Empfänger zurück; leer, wenn niemand erreichbar ist oder der Versand scheitert.
      *
      * @return list<string>

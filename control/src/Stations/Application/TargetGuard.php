@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stations\Application;
 
+use App\Delivery\Application\DnsQueryFailed;
 use App\Delivery\Application\DnsResolver;
 use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\HttpFoundation\IpUtils;
@@ -41,7 +42,13 @@ final readonly class TargetGuard
         if (\count($labels) < 2 || preg_match('~^(\d+|0x[0-9a-f]+)$~', $labels[\count($labels) - 1]) === 1) {
             return $refused;
         }
-        foreach ($this->dns->addresses($host) as $address) {
+        try {
+            $addresses = $this->dns->addresses($host);
+        } catch (DnsQueryFailed) {
+            // Antwortet DNS nicht, bleibt das Ziel erlaubt, wie ein Name ohne Eintrag: Ein laufender Sender darf daran nicht hängen.
+            $addresses = [];
+        }
+        foreach ($addresses as $address) {
             if ($this->blocked($address, $allowed)) {
                 return $refused;
             }

@@ -1,0 +1,20 @@
+Hallo,
+
+{% if offline %}
+{% if hosts|length == 1 %}bei {{ station }} ist eine eigene Domain seit dieser Prüfung nicht mehr erreichbar{% else %}bei {{ station }} sind seit dieser Prüfung nicht mehr erreichbar{% endif %}:
+{% else %}
+bei {{ station }} fehlen DNS-Einträge für {{ hosts|length == 1 ? 'eine eigene Domain' : 'eigene Domains' }}. Noch erreichen Hörer den Sender darüber. Fehlen die Einträge auch bei der nächsten Prüfung in etwa {{ minutes }} {{ minutes == 1 ? 'Minute' : 'Minuten' }}, nimmt die Plattform {{ hosts|length == 1 ? 'die Domain' : 'die Domains' }} vom Netz:
+{% endif %}
+
+{% for host in hosts %}
+- {{ host.name }}: {{ host.reason }}
+{% endfor %}
+
+Bitte prüfe:
+- Stimmen die Einträge beim Anbieter der Domain noch? Du findest die nötigen Werte im Reiter „Adressen“ des Senders.
+- Ist die Domain noch bezahlt und aktiv?
+
+Sobald die Einträge wieder stimmen, {{ offline ? 'schaltet die Plattform die Domain von selbst wieder frei' : 'ist alles wie vorher' }}. Sofort prüfen kannst du mit dem Knopf zum Neuladen neben der Domain.
+
+Viele Grüße
+{{ platform_name }}

@@ -35,6 +35,10 @@ class CustomHost
     #[ORM\Column(length: 500, nullable: true)]
     private ?string $dnsMessage = null;
 
+    /** So viele regelmäßige Prüfungen in Folge fehlte ein Eintrag, während die Domain am Netz war. */
+    #[ORM\Column(options: ['default' => 0])]
+    private int $dnsMisses = 0;
+
     /** Weg zum Zertifikat: http (HTTP-01, Port 80) oder dns-alias (DNS-01 über CNAME von _acme-challenge). */
     #[ORM\Column(length: 10, options: ['default' => 'http'])]
     private string $tlsMethod = self::TLS_HTTP;
@@ -87,6 +91,50 @@ class CustomHost
         $this->dnsOk = $ok;
         $this->dnsMessage = mb_substr($message, 0, 500);
         $this->dnsCheckedAt = $at;
+    }
+
+    /** Die Prüfung ändert am Stand nichts, hinterlässt aber ihren Hinweis. */
+    public function keepDnsState(string $message, \DateTimeImmutable $at): void
+    {
+        $this->dnsMessage = mb_substr($message, 0, 500);
+        $this->dnsCheckedAt = $at;
+    }
+
+    public function keepTlsState(?string $message): void
+    {
+        if ($message !== null) {
+            $this->tlsMessage = mb_substr($message, 0, 500);
+        }
+    }
+
+    public function keepOwnershipState(string $message): void
+    {
+        $this->ownershipMessage = mb_substr($message, 0, 500);
+    }
+
+    public function countDnsMiss(): void
+    {
+        ++$this->dnsMisses;
+    }
+
+    public function clearDnsMisses(): void
+    {
+        $this->dnsMisses = 0;
+    }
+
+    public function dnsMisses(): int
+    {
+        return $this->dnsMisses;
+    }
+
+    public function dnsMessage(): ?string
+    {
+        return $this->dnsMessage;
+    }
+
+    public function tlsMessage(): ?string
+    {
+        return $this->tlsMessage;
     }
 
     public function setTlsMethod(string $method): void
@@ -156,6 +204,7 @@ class CustomHost
             'host' => $this->host,
             'dns_ok' => $this->dnsOk,
             'dns_message' => $this->dnsMessage,
+            'dns_misses' => $this->dnsMisses,
             'dns_checked_at' => $this->dnsCheckedAt?->format(\DATE_ATOM),
             'tls_method' => $this->tlsMethod,
             'tls_ok' => $this->tlsOk,

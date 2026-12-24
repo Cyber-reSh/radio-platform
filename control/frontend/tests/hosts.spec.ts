@@ -46,6 +46,17 @@ function respond(routes: Record<string, unknown>, calls: { method: string; url: 
 describe('Domains', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('warnt, solange der Eintrag einer erreichbaren Domain fehlt (Issue 191)', async () => {
+    const missing = { ...hosts.hosts[0]!, dns_misses: 2, dns_message: 'Der Eintrag fehlt. Die Domain bleibt vorerst erreichbar.' }
+    respond({ '/api/stations/visador/hosts': { ...hosts, hosts: [missing] }, '/api/stations/visador/streams': streams })
+    const wrapper = mount(HostsTab, { props: { station, manage: true } })
+    await flushPromises()
+    expect(wrapper.get('.rp-status--warn').attributes('title')).toBe('Eintrag fehlt, Domain noch erreichbar')
+    expect(wrapper.text()).toContain('Die Domain bleibt vorerst erreichbar.')
+    // Die nötigen Einträge stehen wieder da, damit der Sender sie anlegen kann.
+    expect(wrapper.find('[data-testid="records-h1"]').exists()).toBe(true)
+  })
+
   it('zeigt DNS-Prüfung und Altadressen mit ihrem Ziel', async () => {
     respond({ '/api/stations/visador/hosts': hosts, '/api/stations/visador/streams': streams })
     const wrapper = mount(HostsTab, { props: { station, manage: true } })

@@ -98,6 +98,7 @@ const ALERTS: Record<AlertKind, string> = {
   source_silent: 'Alarm, nur Stille',
   sound_back: 'Entwarnung',
   source_rejected: 'Warnung, Anmeldungen abgelehnt',
+  host_missing: 'Warnung, DNS-Eintrag fehlt',
 }
 
 export function alertText(alert: OverviewStation['last_alert']): string {

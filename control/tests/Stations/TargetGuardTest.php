@@ -36,6 +36,17 @@ final class TargetGuardTest extends ApiTestCase
         self::assertStringContainsString('internes Netz', $problem);
     }
 
+    /** Eine Störung im DNS darf einen laufenden Sender nicht anhalten (Issue 191). */
+    public function testATargetStaysAllowedWhileDnsDoesNotAnswer(): void
+    {
+        FakeDnsResolver::outage();
+        try {
+            self::assertNull($this->service(TargetGuard::class)->problem('stream.sender.example'));
+        } finally {
+            FakeDnsResolver::outage(false);
+        }
+    }
+
     public function testPublicTargetsAreAccepted(): void
     {
         FakeDnsResolver::address('partner.example.org', ['93.184.216.34']);

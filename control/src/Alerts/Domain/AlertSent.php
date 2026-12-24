@@ -22,6 +22,8 @@ class AlertSent
     /** Die Zuspielung ist verbunden und sendet nur Stille. */
     public const SOURCE_SILENT = 'source_silent';
     public const SOUND_BACK = 'sound_back';
+    /** DNS-Einträge eigener Domains fehlen, die Domain geht bald vom Netz. */
+    public const HOST_MISSING = 'host_missing';
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
