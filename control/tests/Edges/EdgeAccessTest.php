@@ -220,6 +220,8 @@ final class EdgeAccessTest extends ApiTestCase
         self::assertContains('ORIGIN_URL=https://origin.radio.localhost', $lines);
         self::assertContains('ICECAST_MAX_CLIENTS=7000', $lines);
         self::assertContains('RELAY_UPDATE_SECONDS=45', $lines);
+        // Der Schlüssel für die Links von HLS reist mit: Der Edge-Server prüft damit dieselben Links wie der Origin.
+        self::assertContains('HLS_SIGNING_KEY=test-hls-signing-key-0123456789abcdef', $lines);
         $images = array_values(array_filter($lines, static fn (string $l): bool => str_contains($l, '_IMAGE=')));
         self::assertCount(2, $images);
         self::assertMatchesRegularExpression('~^ICECAST_IMAGE=registry\.example/funk/radio-platform-icecast:[0-9A-Za-z.-]+$~', $images[0]);
@@ -264,6 +266,18 @@ final class EdgeAccessTest extends ApiTestCase
                 self::fail("„{$extra}“ darf nicht gelten.");
             } catch (\InvalidArgumentException $e) {
                 self::assertStringContainsString($expected, $e->getMessage());
+            }
+        }
+        $withKey = static fn (string $key, string $extra = '') => new EdgeDeployment('https://app.radio.example', 'https://origin.radio.example', 'ghcr.io/beispiel', '', '', $extra, '/nirgends/edge.pem', '/nirgends/bundle.tar.gz', \dirname(__DIR__, 2), $key);
+        self::assertContains('HLS_SIGNING_KEY=anderer-schluessel_0123456789.abcdef', $withKey(' anderer-schluessel_0123456789.abcdef ')->configLines());
+        self::assertSame([], array_values(array_filter($withKey('')->configLines(), static fn (string $l): bool => str_starts_with($l, 'HLS_'))), 'Ohne Schlüssel am Origin bleibt HLS auf den Edge-Servern aus.');
+        foreach ([[str_repeat('a', 31), ''], ['schluessel mit leerzeichen 0123456789abcdef', ''], ['', 'HLS_SIGNING_KEY='.str_repeat('b', 40)]] as [$key, $extra]) {
+            try {
+                $withKey($key, $extra);
+                self::fail("Schlüssel „{$key}“ mit EDGE_ENV „{$extra}“ darf nicht gelten.");
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('HLS_SIGNING_KEY', $e->getMessage());
+                self::assertStringNotContainsString(str_repeat('b', 40), $e->getMessage(), 'Die Meldung zeigt den Schlüssel nicht.');
             }
         }
         $pinned = 'ghcr.io/beispiel/radio-platform-icecast@sha256:'.str_repeat('a', 64);

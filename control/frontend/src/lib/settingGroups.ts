@@ -13,6 +13,7 @@ export const SETTING_GROUPS: Record<string, string> = {
   delivery: 'Adressen und Domains',
   edges: 'Edge-Server',
   sound: 'Klang',
+  hls: 'HLS mit wechselnder Qualität',
   planning: 'Geplante Umstellungen',
   stats: 'Statistik',
   recording: 'Mitschnitt',

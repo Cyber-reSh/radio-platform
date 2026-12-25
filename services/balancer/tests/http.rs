@@ -73,6 +73,7 @@ async fn balancer(table: Option<RoutingTable>) -> (SocketAddr, SharedTable) {
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
         edges: no_edges(),
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     };
     (serve(router(state)).await, shared)
 }
@@ -124,6 +125,7 @@ async fn forwarded_for(trusted_list: &str, header_value: Option<&str>) -> String
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
         edges: no_edges(),
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     }))
     .await;
     let mut request = client()
@@ -380,6 +382,7 @@ async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
         edges: no_edges(),
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     }))
     .await;
     let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;

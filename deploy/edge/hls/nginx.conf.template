@@ -1,0 +1,88 @@
+# Zwischenspeicher für HLS-Segmente auf einem Edge-Server. entrypoint.sh prüft die Einstellungen und setzt sie hier ein.
+# Jeder Abruf trägt einen signierten Link des Verteilers; hls.js prüft ihn, bevor der Speicher oder der Origin gefragt
+# wird. Ein Segment wird einmal am Origin geholt, auch wenn es viele Hörer gleichzeitig abrufen, und liegt danach für
+# die Dauer bereit, die der Origin nennt.
+load_module modules/ngx_http_js_module.so;
+worker_processes auto;
+# Je Verbindung eines Hörers eine zum Speicher oder zum Origin.
+worker_rlimit_nofile ${HLS_CACHE_OPEN_FILES};
+error_log /dev/stderr ${HLS_CACHE_LOG_LEVEL};
+pid /tmp/nginx.pid;
+env HLS_SIGNING_KEY;
+
+events {
+    worker_connections ${HLS_CACHE_CONNECTIONS};
+}
+
+http {
+    default_type text/plain;
+    charset utf-8;
+    server_tokens off;
+    # Die Hörer stehen im Zugriffsprotokoll von Traefik; von dort liest die Statistik.
+    access_log off;
+    client_body_temp_path /tmp/client-body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    js_import hls from /edge/hls.js;
+    js_set $hls_link hls.check;
+    # Antworten ohne Segment bleiben in keinem Zwischenspeicher.
+    map $hls_link $hls_refusal_cache {
+        ok "";
+        default "no-store";
+    }
+
+    # Die Adresse des Origin-Wegs sucht nginx beim Abruf: So gilt sie auch, nachdem Traefik neu entstanden ist.
+    resolver ${HLS_CACHE_RESOLVER} valid=${HLS_CACHE_RESOLVE_SECONDS}s ipv6=off;
+
+    proxy_cache_path /cache levels=1:2 keys_zone=hls:${HLS_CACHE_KEYS_MB}m max_size=${HLS_CACHE_MAX_MB}m
+        inactive=${HLS_CACHE_INACTIVE_SECONDS}s use_temp_path=off;
+
+    server {
+        listen 8080;
+
+        location = /healthz {
+            return 204;
+        }
+
+        location /hls/ {
+            # Der Origin setzt die Kopfzeile selbst; hier steht sie einmal, auch auf Ablehnungen.
+            proxy_hide_header Access-Control-Allow-Origin;
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Cache-Control $hls_refusal_cache always;
+
+            if ($hls_link = off) {
+                return 404 "HLS ist auf diesem Server nicht eingerichtet. Frag beim Betreiber der Plattform nach.\n";
+            }
+            if ($hls_link = expired) {
+                return 403 "Der Link ist abgelaufen. Lade die Wiedergabeliste neu.\n";
+            }
+            if ($hls_link != ok) {
+                return 403 "Der Link ist ungültig. Lade die Wiedergabeliste neu.\n";
+            }
+
+            set $hls_upstream ${HLS_CACHE_UPSTREAM};
+            proxy_pass $hls_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_connect_timeout ${HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS}s;
+            proxy_read_timeout ${HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS}s;
+
+            proxy_cache hls;
+            # Ohne Parameter: Jeder Hörer hat einen eigenen Link auf dasselbe Segment.
+            proxy_cache_key $uri;
+            proxy_cache_lock on;
+            proxy_cache_lock_timeout ${HLS_CACHE_LOCK_SECONDS}s;
+            proxy_cache_lock_age ${HLS_CACHE_LOCK_SECONDS}s;
+            # Die Dauer nennt der Origin (Cache-Control); dieser Wert gilt nur, wenn die Angabe fehlt.
+            proxy_cache_valid 200 ${HLS_CACHE_FALLBACK_SECONDS}s;
+            proxy_ignore_headers Set-Cookie Vary;
+        }
+
+        location / {
+            return 404 "Diese Adresse gibt es auf dem Edge-Server nicht. Prüfe die Adresse oder frag beim Sender nach.\n";
+        }
+    }
+}

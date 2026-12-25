@@ -28,9 +28,15 @@ pub struct Config {
     pub edge: crate::edge::EdgeSettings,
     /// Edge-Server für Hörer aus Consul (CONSUL_HTTP_ADDR, BALANCER_EDGE_*).
     pub edges: crate::edge_pool::EdgePoolSettings,
+    /// Volume und Schlüssel für HLS (HLS_ROOT, HLS_SIGNING_KEY).
+    pub hls: crate::hls::HlsSettings,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
+/// Vorgabe für den Ordner, in den der Encoder HLS schreibt.
+pub const DEFAULT_HLS_ROOT: &str = "/hls";
+/// Kürzester Schlüssel für die Signatur der Segmentlinks.
+pub const HLS_SIGNING_KEY_MIN: usize = 32;
 /// Vorgabe für vertraute Proxys: die privaten Netze, in denen Traefik und der Verteiler miteinander sprechen.
 pub const DEFAULT_TRUSTED_PROXIES: &str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 /// Vorgabe für die Pfade im Kurzzeitspeicher: Titel und Pegel des Players.
@@ -195,9 +201,29 @@ impl Config {
             .unwrap_or(5),
         };
 
+        let hls_root = get("HLS_ROOT").unwrap_or_else(|| DEFAULT_HLS_ROOT.into());
+        if !hls_root.starts_with('/') {
+            return Err(format!(
+                "HLS_ROOT muss ein ganzer Pfad sein, etwa {DEFAULT_HLS_ROOT}, ist aber „{hls_root}“."
+            ));
+        }
+        let hls_key = get("HLS_SIGNING_KEY");
+        if let Some(key) = &hls_key {
+            if key.len() < HLS_SIGNING_KEY_MIN {
+                return Err(format!(
+                    "HLS_SIGNING_KEY ist kürzer als {HLS_SIGNING_KEY_MIN} Zeichen. Erzeuge ihn mit „openssl rand -hex 32“ und trage ihn in .env ein; leer lassen schaltet HLS ab."
+                ));
+            }
+        }
+        let hls = crate::hls::HlsSettings {
+            root: PathBuf::from(hls_root),
+            key: hls_key.map(String::into_bytes),
+        };
+
         Ok(Self {
             edge,
             edges,
+            hls,
             cors_expose: cors_expose.trim().to_owned(),
             trusted_proxies,
             ingest_listen,

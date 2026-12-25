@@ -38,6 +38,7 @@ x-control-env: &control-env
   EDGE_ICECAST_IMAGE: ${ICECAST_IMAGE:-radio-platform-icecast:test}
   EDGE_NSS_IMAGE: ${NSS_IMAGE:-radio-platform-nss:test}
   EDGE_ENV: ${E2E_EDGE_ENV:-}
+  HLS_SIGNING_KEY: e2e-hls-signing-key-0123456789abcdef
   EDGE_CERTIFICATE_FILE: /app/var/edge/edge.pem
   ICECAST_INTERNAL_URL: http://icecast:8000
   ENCODER_AGENT_URL: http://encoder:9100
@@ -148,10 +149,12 @@ services:
       ICECAST_HOST: icecast
       ICECAST_PORT: '8000'
       ICECAST_SOURCE_PASSWORD: e2e-icecast-source
+      ENCODER_HLS_DIR: /hls
     volumes:
       - fallback:/fallback:ro
       - encoder-data:/data
       - standby:/standby
+      - hls:/hls
     depends_on:
       - control
       - icecast
@@ -171,8 +174,11 @@ services:
       INGEST_GATEWAY_LISTEN: 0.0.0.0:9000
       INGEST_PLAIN_PORTS: '8000'
       ENCODER_HOST: encoder
+      HLS_ROOT: /hls
+      HLS_SIGNING_KEY: e2e-hls-signing-key-0123456789abcdef
     volumes:
       - balancer-data:/data
+      - hls:/hls:ro
     depends_on:
       - control
 
@@ -253,3 +259,5 @@ volumes:
   encoder-data:
   standby:
   balancer-data:
+  # Im Prüfaufbau ein gewöhnliches Volume; das Encoder-Abbild gibt ihm Besitzer und Rechte.
+  hls:

@@ -11,7 +11,9 @@ namespace App\Edges\Application;
 final readonly class EdgeDeployment
 {
     /** Diese Werte setzt der Start des Servers selbst; EDGE_ENV darf sie nicht ersetzen. */
-    private const RESERVED = ['CONTROL_URL', 'EDGE_TOKEN', 'RELAY_PASSWORD', 'RELAY_AUTH', 'EDGE_HOSTNAME', 'EDGE_FQDN', 'NODE_GROUP', 'NSS_TOKEN', 'ORIGIN_URL', 'ICECAST_IMAGE', 'NSS_IMAGE'];
+    private const RESERVED = ['CONTROL_URL', 'EDGE_TOKEN', 'RELAY_PASSWORD', 'RELAY_AUTH', 'EDGE_HOSTNAME', 'EDGE_FQDN', 'NODE_GROUP', 'NSS_TOKEN', 'ORIGIN_URL', 'ICECAST_IMAGE', 'NSS_IMAGE', 'HLS_SIGNING_KEY'];
+    /** Kürzester Schlüssel für die Links von HLS; dieselbe Grenze wie beim Verteiler und in deploy.sh. */
+    private const HLS_SIGNING_KEY_MIN = 32;
     private const IMAGES = ['ICECAST_IMAGE' => 'radio-platform-icecast', 'NSS_IMAGE' => 'radio-platform-nss'];
 
     public string $controlUrl;
@@ -21,6 +23,8 @@ final readonly class EdgeDeployment
     private array $images;
     /** @var list<string> */
     private array $extra;
+    /** Schlüssel, mit dem der Verteiler HLS-Links signiert; leer heißt: HLS ist auf den Edge-Servern aus. */
+    private string $hlsSigningKey;
 
     public function __construct(
         string $controlUrl,
@@ -32,7 +36,13 @@ final readonly class EdgeDeployment
         private string $certificateFile,
         private string $bundleFile,
         private string $projectDir,
+        string $hlsSigningKey = '',
     ) {
+        $hlsSigningKey = trim($hlsSigningKey);
+        if ($hlsSigningKey !== '' && preg_match('~^[A-Za-z0-9._-]{'.self::HLS_SIGNING_KEY_MIN.',}$~', $hlsSigningKey) !== 1) {
+            throw new \InvalidArgumentException(\sprintf('HLS_SIGNING_KEY muss mindestens %d Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben. deploy.sh erzeugt den Schlüssel, wenn die Zeile in .env leer ist.', self::HLS_SIGNING_KEY_MIN));
+        }
+        $this->hlsSigningKey = $hlsSigningKey;
         $this->controlUrl = self::url('EDGE_CONTROL_URL', $controlUrl, 'die Adresse, unter der Edge-Server control erreichen, etwa https://app.radio.example');
         $this->originUrl = self::url('ORIGIN_PUBLIC_URL', $originUrl, 'die Adresse des Origin, etwa https://origin.radio.example');
         $imageRegistry = trim($imageRegistry);
@@ -80,7 +90,7 @@ final readonly class EdgeDeployment
 
     /**
      * Zeilen für die Umgebung des Edge-Servers (NAME=wert): Origin, Abbilder in der Version dieser Plattform (oder die
-     * eigenen aus EDGE_ICECAST_IMAGE und EDGE_NSS_IMAGE) und die Einträge aus EDGE_ENV.
+     * eigenen aus EDGE_ICECAST_IMAGE und EDGE_NSS_IMAGE), der Schlüssel für die Links von HLS und die Einträge aus EDGE_ENV.
      *
      * @return list<string>
      */
@@ -89,6 +99,10 @@ final readonly class EdgeDeployment
         $lines = ['ORIGIN_URL='.$this->originUrl];
         foreach (self::IMAGES as $name => $image) {
             $lines[] = $name.'='.($this->images[$name] !== '' ? $this->images[$name] : \sprintf('%s/%s:%s', $this->imageRegistry, $image, $this->version()));
+        }
+
+        if ($this->hlsSigningKey !== '') {
+            $lines[] = 'HLS_SIGNING_KEY='.$this->hlsSigningKey;
         }
 
         return [...$lines, ...$this->extra];

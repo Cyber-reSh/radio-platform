@@ -172,6 +172,7 @@ async fn balancer_with(control_addr: SocketAddr, edge: EdgeSettings) -> SocketAd
         edge: Arc::new(EdgeCache::new(edge)),
         control_timeout: Duration::from_secs(2),
         edges: no_edges(),
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     }))
     .await
 }
@@ -399,6 +400,7 @@ async fn without_a_kept_answer_a_failing_control_is_explained() {
         edge: Arc::new(EdgeCache::new(settings())),
         control_timeout: Duration::from_millis(500),
         edges: no_edges(),
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     }))
     .await;
 

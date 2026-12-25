@@ -80,9 +80,10 @@ USER root
 COPY --from=agent-build /out/encoder-agent /usr/local/bin/encoder-agent
 # /standby nimmt die Stille für die Überbrückung auf; ein neues Volume übernimmt Besitzer und Rechte von hier, und der
 # Icecast-Container liest es unter einem anderen Nutzer.
-RUN mkdir -p /run/encoder /data /fallback /standby && chown encoder:encoder /run/encoder /data /standby && chmod 0755 /standby
+# /hls nimmt Listen und Segmente für HLS auf; der Verteiler liest sie unter einem anderen Nutzer.
+RUN mkdir -p /run/encoder /data /fallback /standby /hls && chown encoder:encoder /run/encoder /data /standby /hls && chmod 0755 /standby /hls
 USER encoder
-ENV AGENT_SCRIPT_DIR=/run/encoder AGENT_CACHE_PATH=/data/scripts.json LIQUIDSOAP_BIN=/usr/local/bin/liquidsoap ENCODER_FALLBACK_DIR=/fallback
+ENV AGENT_SCRIPT_DIR=/run/encoder AGENT_CACHE_PATH=/data/scripts.json LIQUIDSOAP_BIN=/usr/local/bin/liquidsoap ENCODER_FALLBACK_DIR=/fallback ENCODER_HLS_DIR=/hls
 EXPOSE 9100
 HEALTHCHECK --interval=15s --timeout=3s CMD ["/usr/local/bin/encoder-agent", "--healthcheck"]
 CMD ["/usr/local/bin/encoder-agent"]

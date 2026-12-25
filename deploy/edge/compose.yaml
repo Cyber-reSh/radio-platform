@@ -1,5 +1,6 @@
-# Edge-Server der Plattform: Traefik (HTTPS), Icecast als Relay des Origin, nss (Messwerte für eas), Vector
-# (Zugriffsprotokoll für die Statistik) und die Drehung dieses Protokolls. Start und Pflege über setup.sh.
+# Edge-Server der Plattform: Traefik (HTTPS), Icecast als Relay des Origin, hls-cache (Segmente für HLS), nss
+# (Messwerte für eas), Vector (Zugriffsprotokoll für die Statistik) und die Drehung dieses Protokolls. Start und
+# Pflege über setup.sh.
 # Die Werte kommen aus .env (Startdaten des Servers), .env.control (von control) und .env.local (auf dem Server
 # erzeugt); die Vorgaben stehen hier. Der Betreiber ändert sie für alle Edge-Server über EDGE_ENV am Origin.
 name: radio-edge
@@ -92,6 +93,48 @@ services:
     volumes:
       - ./icecast:/edge:ro
       - icecast-logs:/var/log/icecast2
+    depends_on:
+      - traefik
+
+  # Zwischenspeicher für HLS: prüft den signierten Link jedes Abrufs, holt ein Segment einmal über Traefik am Origin und
+  # liefert es danach allen Hörern von diesem Server. Ohne HLS_SIGNING_KEY bleibt HLS hier aus.
+  hls-cache:
+    <<: [*restart, *hardening]
+    image: ${HLS_CACHE_IMAGE:-nginx:1.28-alpine}
+    user: "101:101"
+    entrypoint: ["/bin/sh", "/edge/entrypoint.sh"]
+    environment:
+      # Derselbe Schlüssel wie am Origin; setup.sh holt ihn mit den Einstellungen von control nach .env.control.
+      HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
+      # Der Weg zum Origin führt wie bei den Streams über Traefik auf diesem Server.
+      HLS_CACHE_UPSTREAM: http://traefik:8001
+      # Platz für Segmente im Arbeitsspeicher (MB). Ein Sender mit drei Qualitäten belegt etwa 2 MB.
+      HLS_CACHE_MAX_MB: ${HLS_CACHE_MAX_MB:-256}
+      HLS_CACHE_KEYS_MB: ${HLS_CACHE_KEYS_MB:-16}
+      # Ein Segment, das so lange niemand abruft, weicht.
+      HLS_CACHE_INACTIVE_SECONDS: ${HLS_CACHE_INACTIVE_SECONDS:-120}
+      # Haltedauer eines Segments, wenn der Origin keine nennt.
+      HLS_CACHE_FALLBACK_SECONDS: ${HLS_CACHE_FALLBACK_SECONDS:-24}
+      # So lange warten gleichzeitige Abrufe desselben Segments auf den ersten, bevor sie selbst den Origin fragen.
+      HLS_CACHE_LOCK_SECONDS: ${HLS_CACHE_LOCK_SECONDS:-5}
+      HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS: ${HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS:-10}
+      HLS_CACHE_CONNECTIONS: ${HLS_CACHE_CONNECTIONS:-4096}
+      # Namensdienst für den Weg zum Origin; leer gilt der des Containers. Die Adresse wird so oft neu gesucht.
+      HLS_CACHE_RESOLVER: ${HLS_CACHE_RESOLVER:-}
+      HLS_CACHE_RESOLVE_SECONDS: ${HLS_CACHE_RESOLVE_SECONDS:-10}
+      HLS_CACHE_LOG_LEVEL: ${HLS_CACHE_LOG_LEVEL:-warn}
+    tmpfs:
+      - /tmp:mode=1777
+      # Etwas größer als HLS_CACHE_MAX_MB: nginx räumt erst auf, wenn die Grenze überschritten ist.
+      - /cache:uid=101,gid=101,mode=0700,size=${HLS_CACHE_TMPFS_MB:-320}m
+    volumes:
+      - ./hls:/edge:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     depends_on:
       - traefik
 

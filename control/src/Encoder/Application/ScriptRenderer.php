@@ -34,6 +34,7 @@ final readonly class ScriptRenderer
         private Crypto $crypto,
         private EntityManagerInterface $em,
         private PlatformConfig $platform,
+        private HlsLadder $hlsLadder,
     ) {
     }
 
@@ -130,6 +131,7 @@ final readonly class ScriptRenderer
             'outputs' => $outputs,
             'relays' => $relays,
             'passthrough' => $passthroughFormat,
+            'hls' => $station->isHlsEnabled() ? $this->hls($station) : null,
             'sound' => [
                 'defaults' => SoundParameters::effective(SoundParameters::defaults()),
                 'bounds' => SoundParameters::bounds(),
@@ -141,6 +143,35 @@ final readonly class ScriptRenderer
                 'preview_mount' => SoundParameters::PREVIEW_MOUNT,
             ],
         ]);
+    }
+
+    /**
+     * Angaben für die HLS-Ausgaben. `probe_bytes` ist ein Segment jeder Qualität: So viel schreibt das Skript zur Probe,
+     * bevor es die Ausgaben anlegt.
+     *
+     * @return array<string, mixed>
+     */
+    private function hls(Station $station): array
+    {
+        $seconds = $this->settings->int('hls.segment_seconds');
+        $variants = [];
+        $kbps = 0;
+        foreach ($this->hlsLadder->variants() as $variant) {
+            $kbps += $variant['kbps'];
+            $variants[] = [
+                'id' => self::identifier($station->slug().'_hls_'.$variant['variant']),
+                'name' => $variant['variant'],
+                'encoder' => HlsLadder::encoder($variant['kbps'], $variant['aot']),
+            ];
+        }
+
+        return [
+            'segment_seconds' => $seconds,
+            'segments' => $this->settings->int('hls.playlist_segments'),
+            'spare_segments' => $this->settings->int('hls.spare_segments'),
+            'probe_bytes' => intdiv($kbps * 1000 * $seconds, 8),
+            'variants' => $variants,
+        ];
     }
 
     /** @return array<string, mixed> Angaben zur Zuspielung für `_input.liq.twig` und `_sound_gate.liq.twig` */

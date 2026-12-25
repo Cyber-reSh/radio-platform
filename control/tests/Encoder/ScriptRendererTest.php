@@ -381,6 +381,84 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertStringNotContainsString('reserve_auth', $this->render($station));
     }
 
+    public function testHlsBlockIsRenderedOnlyWhenEnabled(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $without = $this->render($station);
+        self::assertStringNotContainsString('hls', $without, 'Ein Sender ohne HLS trägt keine Spur davon im Skript.');
+
+        $station->setHlsEnabled(true);
+        $script = $this->render($station);
+        self::assertSame(3, substr_count($script, 'output.file.hls('), 'Je Qualität eine eigene Ausgabe.');
+        foreach ([['he-aac-48', 48, 'mpeg4_he_aac'], ['aac-96', 96, 'mpeg4_aac_lc'], ['aac-192', 192, 'mpeg4_aac_lc']] as [$variant, $kbps, $aot]) {
+            self::assertStringContainsString(sprintf('[("%s", %%fdkaac(channels=2, samplerate=44100, bitrate=%d, aot="%s", afterburner=true, transmux="adts"))]', $variant, $kbps, $aot), $script);
+            self::assertStringContainsString(sprintf('persist_at="%s.state"', $variant), $script);
+        }
+        self::assertSame(3, substr_count($script, "segment_duration=4.,\n"));
+        self::assertSame(3, substr_count($script, "segments=6,\n"));
+        self::assertSame(3, substr_count($script, "segments_overhead=5,\n"));
+        self::assertSame(3, substr_count($script, "main_playlist_writer=null,\n"), 'Die Hauptliste schreibt der Verteiler je Hörer.');
+        self::assertStringContainsString('hls_root = environment.get(default="/hls", "ENCODER_HLS_DIR")', $script);
+        // Eine Segmentlänge jeder Qualität: (48 + 96 + 192) kbit/s × 4 s ÷ 8.
+        self::assertStringContainsString('hls_probe_bytes = 168000', $script);
+        self::assertLessThan(strpos($script, 'output.file.hls('), strpos($script, 'hls_problem ='), 'Der Ordner wird geprüft, bevor eine Ausgabe entsteht.');
+        self::assertStringContainsString('Der Sender läuft ohne HLS weiter.', $script);
+        self::assertNotSame(ScriptRenderer::hash($without), ScriptRenderer::hash($script));
+    }
+
+    public function testLadderComesFromSetting(): void
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $without = $this->render($station);
+        $settings->set('hls.audio_ladder', ['aac:128'], null);
+        $settings->set('hls.segment_seconds', 6, null);
+        $settings->set('hls.playlist_segments', 10, null);
+        $settings->set('hls.spare_segments', 3, null);
+        self::assertSame($without, $this->render($station), 'Die Leiter ändert nur Sender mit HLS.');
+
+        $station->setHlsEnabled(true);
+        $script = $this->render($station);
+        self::assertSame(1, substr_count($script, 'output.file.hls('));
+        self::assertStringContainsString('[("aac-128", %fdkaac(channels=2, samplerate=44100, bitrate=128, aot="mpeg4_aac_lc", afterburner=true, transmux="adts"))]', $script);
+        self::assertStringContainsString("segment_duration=6.,\n", $script);
+        self::assertStringContainsString("segments=10,\n", $script);
+        self::assertStringContainsString("segments_overhead=3,\n", $script);
+        self::assertStringContainsString('hls_probe_bytes = 96000', $script);
+        self::assertStringNotContainsString('he-aac', $script);
+    }
+
+    public function testLadderRejectsUnknownCodecWithMessage(): void
+    {
+        $settings = $this->service(SettingsRegistry::class);
+        foreach (['opus:96', 'aac:63', 'aac:321', 'he-aac:23', 'he-aac:96', 'aac', 'AAC:96', 'aac:96k'] as $entry) {
+            try {
+                $settings->set('hls.audio_ladder', ['aac:96', $entry], null);
+                self::fail(sprintf('Der Eintrag „%s“ wurde angenommen.', $entry));
+            } catch (\App\Settings\Application\SettingValidationError $error) {
+                self::assertSame(sprintf('Der Eintrag „%s“ in „Qualitäten für HLS“ passt nicht. Die Leiter kennt nur he-aac mit 24 bis 64 kbit/s und aac mit 64 bis 320 kbit/s, geschrieben wie aac:96.', $entry), $error->getMessage());
+            }
+        }
+        foreach ([[], ['aac:64', 'aac:96', 'aac:128', 'aac:160', 'aac:192', 'aac:256']] as $ladder) {
+            try {
+                $settings->set('hls.audio_ladder', $ladder, null);
+                self::fail(sprintf('Eine Leiter mit %d Einträgen wurde angenommen.', \count($ladder)));
+            } catch (\App\Settings\Application\SettingValidationError $error) {
+                self::assertSame('„Qualitäten für HLS“ braucht zwischen 1 und 5 Einträge.', $error->getMessage());
+            }
+        }
+        $settings->set('hls.audio_ladder', ['he-aac:24', 'he-aac:64', 'aac:64', 'aac:320'], null);
+        self::assertSame(['he-aac:24', 'he-aac:64', 'aac:64', 'aac:320'], $settings->list('hls.audio_ladder'));
+        foreach ([['hls.segment_seconds', 1], ['hls.segment_seconds', 11], ['hls.playlist_segments', 2], ['hls.playlist_segments', 31], ['hls.spare_segments', 0], ['hls.spare_segments', 61]] as [$key, $value]) {
+            try {
+                $settings->set($key, $value, null);
+                self::fail(sprintf('%s nahm %d an.', $key, $value));
+            } catch (\App\Settings\Application\SettingValidationError $error) {
+                self::assertStringContainsString('muss zwischen', $error->getMessage());
+            }
+        }
+    }
+
     public function testGoldenFixturesAreUpToDate(): void
     {
         // Der Encoder-Integrationslauf verbindet absichtlich zu Containern im eigenen Netz (Issue 60).
@@ -396,6 +474,7 @@ final class ScriptRendererTest extends ApiTestCase
             'pull' => $this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'http://icecast:8000/test/mp3'),
             'reserve-push' => $this->withReserve($this->fixtureStation('reserve', 'Reservesender', 8130)),
             'reserve-pull' => $this->withReserve($this->fixtureStation('spare', 'Ersatzsender', 8140), 'http://icecast:8000/test/mp3'),
+            'hls' => $this->withHls($this->fixtureStation('adaptive', 'Leitersender', 8150)),
         ];
         $update = getenv('UPDATE_ENCODER_FIXTURES') === '1';
         foreach ($fixtures as $name => $station) {
@@ -433,6 +512,14 @@ final class ScriptRendererTest extends ApiTestCase
     {
         $station->configureReserve($pullUrl === null ? Station::RESERVE_PUSH : Station::RESERVE_PULL, $pullUrl);
         $station->setReservePasswordEncrypted($this->service(Crypto::class)->encrypt(self::FIXTURE_RESERVE_PASSWORD));
+        $this->em()->flush();
+
+        return $station;
+    }
+
+    private function withHls(Station $station): Station
+    {
+        $station->setHlsEnabled(true);
         $this->em()->flush();
 
         return $station;

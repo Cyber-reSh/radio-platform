@@ -208,6 +208,130 @@ def event(args):
     fail(name, "nicht erhalten; Meldungen dieses Senders: %s" % (matching or "keine"))
 
 
+def hls_playlist(directory, variant):
+    """Medienliste einer Qualität: ihre Zeilen und je Segment (Dauer, Datei, liegt hinter einer Sprungstelle)."""
+    with open(os.path.join(directory, variant + ".m3u8"), encoding="utf-8") as fh:
+        lines = [line.strip() for line in fh if line.strip()]
+    segments, duration, jumped = [], 0.0, False
+    for line in lines:
+        if line == "#EXT-X-DISCONTINUITY":
+            jumped = True
+        elif line.startswith("#EXTINF:"):
+            duration = float(line[len("#EXTINF:"):].split(",")[0])
+        elif not line.startswith("#"):
+            segments.append((duration, line, jumped))
+    return lines, segments
+
+
+def segment_title(path):
+    """Titel aus dem ID3-Kopf eines Segments, leer ohne Titel."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json", path], capture_output=True, text=True)
+    return (json.loads(out.stdout or "{}").get("format", {}).get("tags", {}) or {}).get("title", "")
+
+
+def hls_variant(args):
+    """hls_variant ORDNER QUALITÄT PROFIL KBPS SEKUNDEN HÖCHSTZAHL: Liste und Segmente einer Qualität. Die Bitrate
+    eines vollen Segments liegt höchstens 15 % neben der eingestellten."""
+    directory, variant, profile, kbps, seconds, most = args[0], args[1], args[2], int(args[3]), int(args[4]), int(args[5])
+    name = "hls %s" % variant
+    try:
+        lines, segments = hls_playlist(directory, variant)
+    except OSError as err:
+        fail(name, "Liste fehlt (%s)" % err)
+    if not lines or lines[0] != "#EXTM3U":
+        fail(name, "Liste beginnt nicht mit #EXTM3U: %s" % lines[:2])
+    target = [int(line.split(":")[1]) for line in lines if line.startswith("#EXT-X-TARGETDURATION:")]
+    if target != [seconds]:
+        fail(name, "erwartet #EXT-X-TARGETDURATION:%d, gefunden %s" % (seconds, target))
+    if not 3 <= len(segments) <= most:
+        fail(name, "erwartet 3 bis %d Segmente in der Liste, gefunden %d" % (most, len(segments)))
+    for _, entry, _ in segments:
+        number, _, extension = entry.partition(".")
+        if not number.isdigit() or extension != "aac":
+            fail(name, "unerwarteter Eintrag in der Liste: %s" % entry)
+        if not os.path.isfile(os.path.join(directory, variant, entry)):
+            fail(name, "Segment %s steht in der Liste und fehlt im Ordner" % entry)
+    full = [entry for duration, entry, _ in segments if duration >= seconds - 0.5]
+    if not full:
+        fail(name, "kein Segment mit voller Länge in der Liste: %s" % [round(d, 2) for d, _, _ in segments])
+    path = os.path.join(directory, variant, full[-1])
+    info = probe(path, "aac")
+    measured = packet_kbps(path, "aac")
+    details = "%d Segmente, %s: codec=%s profile=%s rate=%s ch=%s %.0f kbps" % (
+        len(segments), full[-1], info.get("codec_name"), info.get("profile"), info.get("sample_rate"), info.get("channels"), measured)
+    if info.get("codec_name") != "aac" or info.get("profile") != profile:
+        fail(name, "erwartet AAC mit Profil %s, gefunden %s" % (profile, details))
+    if abs(measured - kbps) > kbps * 0.15:
+        fail(name, "erwartet etwa %d kbps, gemessen %s" % (kbps, details))
+    ok(name, details)
+
+
+def hls_title(args):
+    """hls_title ORDNER QUALITÄT TITEL STATUS-URL MOUNT SEKUNDEN: Der Titel steht als ID3 in einem Segment der Liste,
+    höchstens SEKUNDEN nachdem Icecast ihn für den Mount zeigt. Bei Icecast zählt das erste Wort des Titels, weil
+    dessen Statusseite Umlaute je nach Zeichensatz anders schreibt."""
+    directory, variant, title, status_url, mount_path, limit = args[0], args[1], args[2], args[3], args[4], float(args[5])
+    name = "hls titel %s" % variant
+    deadline = time.monotonic() + 45
+    at_icecast = at_hls = None
+    while time.monotonic() < deadline and (at_icecast is None or at_hls is None):
+        now = time.monotonic()
+        if at_icecast is None:
+            try:
+                with urllib.request.urlopen(status_url, timeout=5) as response:
+                    sources = json.load(response).get("icestats", {}).get("source", [])
+                for source in sources if isinstance(sources, list) else [sources]:
+                    if source.get("listenurl", "").endswith(mount_path) and title.split(" ")[0] in (source.get("title") or ""):
+                        at_icecast = now
+            except (OSError, ValueError):
+                pass
+        if at_hls is None:
+            try:
+                _, segments = hls_playlist(directory, variant)
+            except OSError:
+                segments = []
+            if any(title in segment_title(os.path.join(directory, variant, entry)) for _, entry, _ in segments[-3:]):
+                at_hls = now
+        time.sleep(0.5)
+    if at_hls is None:
+        fail(name, "kein Segment der Liste trägt den Titel „%s“" % title)
+    if at_icecast is None:
+        fail(name, "Icecast zeigt den Titel für %s nicht" % mount_path)
+    if at_hls - at_icecast > limit:
+        fail(name, "Titel erst %.1f s nach Icecast im Segment, erlaubt sind %.0f s" % (at_hls - at_icecast, limit))
+    ok(name, "„%s“ im Segment %.1f s nach Icecast" % (title, at_hls - at_icecast))
+
+
+def hls_resumed(args):
+    """hls_resumed ORDNER LETZTE QUALITÄT…: Nach einem Neustart markiert jede Qualität die Sprungstelle, zählt hinter
+    dem Segment LETZTE weiter, und jedes Segment der Liste liegt noch im Ordner."""
+    directory, before, pending = args[0], int(args[1]), list(args[2:])
+    name = "hls nach neustart"
+    deadline = time.monotonic() + 60
+    found = []
+    while pending and time.monotonic() < deadline:
+        for variant in list(pending):
+            try:
+                _, segments = hls_playlist(directory, variant)
+            except OSError:
+                continue
+            if not any(jumped for _, _, jumped in segments):
+                continue
+            missing = [entry for _, entry, _ in segments if not os.path.isfile(os.path.join(directory, variant, entry))]
+            if missing:
+                fail(name, "%s: Segmente der Liste fehlen im Ordner: %s" % (variant, missing))
+            last = int(segments[-1][1].split(".")[0])
+            if last <= before:
+                fail(name, "%s zählt nicht weiter: letztes Segment %d, vor dem Neustart %d" % (variant, last, before))
+            kept = sum(1 for _, _, jumped in segments if not jumped)
+            found.append("%s ab %d (%d ältere in der Liste)" % (variant, last, kept))
+            pending.remove(variant)
+        time.sleep(1)
+    if pending:
+        fail(name, "ohne #EXT-X-DISCONTINUITY in der Liste: %s" % ", ".join(pending))
+    ok(name, "; ".join(found))
+
+
 def socket_command(path, line, timeout=5):
     """Schickt einen Befehl an den Steuer-Socket von Liquidsoap und liefert die Antwort ohne die Zeile END."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -301,4 +425,5 @@ def preview(args):
 if __name__ == "__main__":
     command, rest = sys.argv[1], sys.argv[2:]
     {"mount": mount, "passthrough": passthrough, "audible": audible, "tone": tone, "event": event, "sound_apply": sound_apply,
-     "sound_meters": sound_meters, "preview": preview}[command](rest)
+     "sound_meters": sound_meters, "preview": preview, "hls_variant": hls_variant, "hls_title": hls_title,
+     "hls_resumed": hls_resumed}[command](rest)

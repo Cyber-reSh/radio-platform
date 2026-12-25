@@ -60,6 +60,60 @@ final class RoutingTableTest extends ApiTestCase
         self::assertFalse($flags['visador/aac-high']);
     }
 
+    public function testRoutingListsVariants(): void
+    {
+        $this->createStation('visador');
+        $this->createStation('wismar', 'wismar.fm');
+        $before = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame([], $before['hls'], 'Ohne HLS bleibt die Liste leer.');
+
+        // Nach einem Abruf beginnt der Kernel neu; der Sender kommt deshalb frisch aus der Datenbank.
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        $station->setHlsEnabled(true);
+        $this->em()->flush();
+        $body = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        $this->assertStatus(200);
+        self::assertSame([[
+            'station' => 'visador',
+            'variants' => [
+                ['variant' => 'he-aac-48', 'codec' => 'mp4a.40.5', 'bandwidth' => 48000],
+                ['variant' => 'aac-96', 'codec' => 'mp4a.40.2', 'bandwidth' => 96000],
+                ['variant' => 'aac-192', 'codec' => 'mp4a.40.2', 'bandwidth' => 192000],
+            ],
+        ]], $body['hls']);
+        self::assertNotSame($before['version'], $body['version']);
+        self::assertSame(['link_ttl_seconds' => 120, 'segment_seconds' => 4, 'playlist_segments' => 6], $body['hls_settings']);
+
+        $settings = $this->service(\App\Settings\Application\SettingsRegistry::class);
+        $settings->set('hls.link_ttl_seconds', 30, null);
+        $settings->set('hls.segment_seconds', 6, null);
+        $settings->set('hls.playlist_segments', 10, null);
+        $timed = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame(['link_ttl_seconds' => 30, 'segment_seconds' => 6, 'playlist_segments' => 10], $timed['hls_settings']);
+        self::assertNotSame($body['version'], $timed['version']);
+        foreach ([29, 3601] as $outside) {
+            try {
+                $settings->set('hls.link_ttl_seconds', $outside, null);
+                self::fail(sprintf('hls.link_ttl_seconds nahm %d an.', $outside));
+            } catch (\App\Settings\Application\SettingValidationError $error) {
+                self::assertSame('Der Wert für „Gültigkeit der HLS-Links“ muss zwischen 30 und 3600 Sekunden liegen.', $error->getMessage());
+            }
+        }
+
+        $this->service(\App\Settings\Application\SettingsRegistry::class)->set('hls.audio_ladder', ['aac:128', 'he-aac:32'], null);
+        $changed = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame([['variant' => 'aac-128', 'codec' => 'mp4a.40.2', 'bandwidth' => 128000], ['variant' => 'he-aac-32', 'codec' => 'mp4a.40.5', 'bandwidth' => 32000]], $changed['hls'][0]['variants'], 'Die Reihenfolge der Einstellung bleibt.');
+        self::assertNotSame($timed['version'], $changed['version']);
+
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        self::assertTrue($station->isHlsEnabled());
+        $station->setEnabled(false);
+        $this->em()->flush();
+        self::assertSame([], $this->json('GET', '/api/internal/routing', null, self::BALANCER)['hls'], 'Ein abgeschalteter Sender liefert kein HLS.');
+    }
+
     public function testRoutingRequiresBalancerToken(): void
     {
         $this->json('GET', '/api/internal/routing');

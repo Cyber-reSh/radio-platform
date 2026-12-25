@@ -249,9 +249,35 @@ check_control_settings() {
   number_setting DATABASE_IDLE_CHECK_SECONDS 2 0 3600 "Sekunden Ruhe, nach denen control die Verbindung zur Datenbank vorab prüft; 0 schaltet die Prüfung ab"
   number_setting DATABASE_JIT 0 0 1 "1 lässt PostgreSQL größere Abfragen erst in Maschinencode übersetzen"
   number_setting AGENT_ROLLBACK_ATTEMPTS 3 0 20 "Abbrüche eines geänderten Encoder-Skripts, nach denen die vorherige Fassung läuft; 0 schaltet das ab"
+  number_setting HLS_VOLUME_MB 256 16 8192 "MB Arbeitsspeicher für Listen und Segmente von HLS"
   persistent="$(setting SESSION_DB_PERSISTENT 1)"
   [[ "$persistent" =~ ^[01]$ ]] \
     || fail "SESSION_DB_PERSISTENT muss 1 (Verbindung der Sitzungen bleibt bestehen) oder 0 (neue Verbindung je Anfrage) sein, ist aber „$persistent“."
+}
+
+# Schlüssel, mit dem der Verteiler die Links auf HLS-Segmente signiert. Fehlt er, entsteht er hier einmal und steht
+# danach in .env: So bekommt eine bestehende Installation HLS beim Ausrollen, und jeder Neustart nutzt denselben
+# Schlüssel. Die Meldung nennt nur die Datei, nie den Wert.
+HLS_SIGNING_KEY_MIN=32
+ensure_hls_key() {
+  # Zeichenklassen zählen hier nach Bytes: Umlaute gelten in keiner Sprachumgebung als Buchstaben des Schlüssels.
+  local key LC_ALL=C
+  key="$(setting HLS_SIGNING_KEY "")"
+  if [ -n "$key" ]; then
+    [ "${#key}" -ge "$HLS_SIGNING_KEY_MIN" ] && [[ "$key" =~ ^[A-Za-z0-9._-]+$ ]] \
+      || fail "HLS_SIGNING_KEY muss mindestens $HLS_SIGNING_KEY_MIN Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben. Erzeuge ihn mit „openssl rand -hex 32“ und trage ihn in $ENV_FILE ein, oder lösche die Zeile: Dann erzeugt deploy.sh ihn."
+    return 0
+  fi
+  [ -w "$ENV_FILE" ] \
+    || fail "HLS_SIGNING_KEY fehlt, und $ENV_FILE lässt sich nicht beschreiben. Erzeuge den Schlüssel mit „openssl rand -hex 32“ und trage ihn dort ein."
+  key="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]] \
+    || fail "Für HLS_SIGNING_KEY ließ sich kein Zufall lesen (/dev/urandom). Erzeuge den Schlüssel mit „openssl rand -hex 32“ und trage ihn in $ENV_FILE ein."
+  # Eine leere Zeile „HLS_SIGNING_KEY=“ aus der Vorlage weicht dem Wert; die Datei endet danach mit einem Zeilenumbruch.
+  sed -i '/^HLS_SIGNING_KEY=[[:space:]]*$/d' "$ENV_FILE"
+  [ -z "$(tail -c 1 "$ENV_FILE")" ] || printf '\n' >> "$ENV_FILE"
+  printf 'HLS_SIGNING_KEY=%s\n' "$key" >> "$ENV_FILE"
+  say "HLS_SIGNING_KEY fehlte. deploy.sh hat einen Schlüssel erzeugt und in $ENV_FILE eingetragen."
 }
 
 # Einstellungen der Statistik: Zugriffsprotokoll, Rotation und Lieferung an control.
@@ -418,6 +444,7 @@ render() {
   local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public ocaml traefik_ports=()
   check_stats_settings
   check_control_settings
+  ensure_hls_key
   check_backup_settings
   check_edge_settings
   check_recording_settings

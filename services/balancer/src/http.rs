@@ -2,6 +2,7 @@
 
 use crate::edge::{parse_policy, Answer, EdgeCache, EdgeRequest, Fetched, POLICY_HEADER};
 use crate::edge_pool::EdgePool;
+use crate::hls::{HlsSettings, LinkError, SegmentBase};
 use crate::proxy_protocol::Cidr;
 use crate::refresh::{current, SharedTable};
 use crate::routing::{
@@ -17,7 +18,7 @@ use control_client::Url;
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::warn;
 
 pub const NOT_FOUND: &str =
@@ -58,6 +59,8 @@ pub struct AppState {
     pub control_timeout: Duration,
     /// Edge-Server, die Hörer aufnehmen; alle Listener teilen den Stand.
     pub edges: Arc<EdgePool>,
+    /// Volume und Schlüssel für HLS; ohne Schlüssel bleibt HLS aus.
+    pub hls: Arc<HlsSettings>,
 }
 
 /// Adresse des Hörers für durchgeleitete Streams. Kommt die Anfrage von einem vertrauten Proxy, gilt aus dessen
@@ -166,6 +169,15 @@ async fn respond(state: &AppState, request: Request) -> Response {
             Mode::Proxy => proxy(state, &table, &entry, &query, request.headers(), client_ip).await,
         },
         Some(Target::Playlist(entry, format)) => playlist(&table, &host, &entry, format),
+        Some(Target::HlsMaster { station }) => hls_master(state, &table, &station, raw_query),
+        Some(Target::HlsMedia { station, variant }) => {
+            hls_media(state, &table, &host, &station, &variant, raw_query).await
+        }
+        Some(Target::HlsSegment {
+            station,
+            variant,
+            file,
+        }) => hls_segment(state, &table, &station, &variant, &file, raw_query).await,
         Some(Target::Status {
             station,
             format,
@@ -288,6 +300,140 @@ fn playlist(
         body,
     )
         .into_response()
+}
+
+fn hls_playlist(body: String) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, crate::hls::PLAYLIST_CONTENT_TYPE),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Hauptliste mit einem neuen Sitzungsschlüssel. Verbreitungsweg und Player aus der Adresse gehen in die Adressen
+/// der Medienlisten, damit die Statistik sie wie bei Icecast kennt.
+fn hls_master(state: &AppState, table: &RoutingTable, station: &str, query: &str) -> Response {
+    let (Some(_), Some(variants)) = (&state.hls.key, table.hls_variants(station)) else {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    };
+    let Some(session) = crate::hls::new_session() else {
+        warn!("Das System liefert keinen Zufall für den Sitzungsschlüssel der Hauptliste von {station}.");
+        return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    };
+    hls_playlist(crate::hls::master_playlist(
+        variants,
+        &session,
+        &crate::hls::carried_query(query),
+    ))
+}
+
+/// Medienliste einer Qualität: die Liste des Encoders, je Segment mit signiertem Link auf einen Edge-Server mit freier
+/// Bandbreite, sonst auf die Adresse, unter der die Liste abgerufen wurde.
+async fn hls_media(
+    state: &AppState,
+    table: &RoutingTable,
+    host: &str,
+    station: &str,
+    variant: &str,
+    query: &str,
+) -> Response {
+    let Some(key) = &state.hls.key else {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    };
+    let source = match crate::hls_files::read_playlist(&state.hls.root, station, variant).await {
+        Ok(source) => source,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return text(StatusCode::SERVICE_UNAVAILABLE, crate::hls::STARTING);
+        }
+        Err(e) => {
+            warn!("Die HLS-Liste {station}/{variant} ist nicht lesbar: {e}. Prüfe das Volume für HLS im Verteiler.");
+            return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+        }
+    };
+    // Ohne brauchbaren Sitzungsschlüssel bekommt der Abruf einen neuen: So spielt die Liste einer Qualität auch allein.
+    let session = match crate::hls::query_value(query, "session") {
+        Some(session) if crate::hls::valid_session(session) => session.to_owned(),
+        _ => match crate::hls::new_session() {
+            Some(session) => session,
+            None => return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE),
+        },
+    };
+    let base = SegmentBase {
+        base_url: state
+            .edges
+            .pick(Instant::now())
+            .unwrap_or_else(|| format!("https://{}", normalize(host, "/").0)),
+        station: station.to_owned(),
+        variant: variant.to_owned(),
+    };
+    let expires = unix_now().saturating_add(table.hls_settings.link_ttl_seconds);
+    let carried = crate::hls::carried_query(query);
+    hls_playlist(crate::hls::rewrite_media_playlist(&source, &base, |path| {
+        format!(
+            "session={session}&expires={expires}&signature={}{carried}",
+            crate::hls::sign(key, path, &session, expires)
+        )
+    }))
+}
+
+/// Segment aus dem Volume, nur mit gültigem Link.
+async fn hls_segment(
+    state: &AppState,
+    table: &RoutingTable,
+    station: &str,
+    variant: &str,
+    file: &str,
+    query: &str,
+) -> Response {
+    let Some(key) = &state.hls.key else {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    };
+    let path = crate::hls::segment_path(station, variant, file);
+    let checked = match (
+        crate::hls::query_value(query, "session"),
+        crate::hls::query_value(query, "expires").and_then(crate::hls::parse_expires),
+        crate::hls::query_value(query, "signature"),
+    ) {
+        (Some(session), Some(expires), Some(signature)) if crate::hls::valid_session(session) => {
+            crate::hls::verify(key, &path, session, expires, signature, unix_now())
+        }
+        _ => Err(LinkError::Invalid),
+    };
+    match checked {
+        Ok(()) => {}
+        Err(LinkError::Expired) => return text(StatusCode::FORBIDDEN, crate::hls::LINK_EXPIRED),
+        Err(LinkError::Invalid) => return text(StatusCode::FORBIDDEN, crate::hls::LINK_INVALID),
+    }
+    match crate::hls_files::read_segment(&state.hls.root, station, variant, file).await {
+        Ok(data) => {
+            let cache = format!("public, max-age={}", table.hls_settings.segment_max_age());
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, crate::hls::SEGMENT_CONTENT_TYPE)
+                .header(header::CACHE_CONTROL, cache)
+                .body(Body::from(data))
+                .unwrap_or_else(|_| text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE))
+        }
+        // Der Encoder hat das Segment schon entfernt, oder es gab es nie.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            text(StatusCode::NOT_FOUND, NOT_FOUND)
+        }
+        Err(e) => {
+            warn!("Das HLS-Segment {path} ist nicht lesbar: {e}. Prüfe das Volume für HLS im Verteiler.");
+            text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
+        }
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Fehler in der Form, die der Player von control kennt: `{"error": {"code": "...", "message": "..."}}`.
