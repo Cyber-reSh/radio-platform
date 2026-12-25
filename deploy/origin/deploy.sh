@@ -356,6 +356,10 @@ check_edge_settings() {
   number_setting EAS_PROVISION_TIMEOUT_SECONDS 900 60 7200 "Sekunden, die ein neuer Edge-Server bis zur Bereitschaft brauchen darf"
   number_setting EAS_NODE_LOST_SECONDS 600 30 86400 "Sekunden ohne Lebenszeichen, nach denen ein Edge-Server als verloren gilt"
   number_setting EAS_STATS_MAX_AGE_SECONDS 30 2 600 "Sekunden, die ein Messwert eines Edge-Servers alt sein darf"
+  number_setting BALANCER_EDGE_REFRESH_SECONDS 5 1 300 "Sekunden zwischen zwei Abfragen des Verteilers nach den Edge-Servern"
+  number_setting BALANCER_EDGE_POOL_MAX_AGE_SECONDS 60 5 3600 "Sekunden, die der letzte Stand der Edge-Server weiter gilt, wenn Consul nicht antwortet"
+  number_setting BALANCER_EDGE_TIMEOUT_SECONDS 3 1 60 "Sekunden, die der Verteiler auf eine Antwort von Consul wartet"
+  number_setting BALANCER_EDGE_MIN_FREE_PERCENT 5 0 90 "Anteil freier Bandbreite in Prozent, ab dem ein Edge-Server neue Hörer bekommt"
   [ -f "$TRAEFIK_ENV_FILE" ] && grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.+' "$TRAEFIK_ENV_FILE" \
     || say "Hinweis: Ohne Zugangsdaten des DNS-Anbieters in $TRAEFIK_ENV_FILE holt Traefik kein Zertifikat für *.$EDGE_DOMAIN_VALUE. Neue Edge-Server werden dann nicht bereit; die Seite „Edge-Server“ meldet das fehlende Zertifikat."
 }

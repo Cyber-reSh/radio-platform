@@ -693,7 +693,7 @@ async fn registry_publishes_state_group_and_load_for_the_balancer() {
             "Port": 443,
             "Tags": ["state=active"],
             "Meta": {
-                "node_group": "nord", "hostname": "edge-nord-a1",
+                "node_group": "nord", "hostname": "edge-nord-a1", "scheme": "https",
                 "capacity_tx_bps": "800000000", "tx_bps": "120000000", "listeners": "950"
             },
             "Check": {

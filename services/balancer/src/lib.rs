@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod edge;
+pub mod edge_pool;
 pub mod http;
 pub mod ingest;
 pub mod ingest_guard;

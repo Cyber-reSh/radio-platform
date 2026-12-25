@@ -67,11 +67,27 @@ schickt alle Hörer zum Origin. Vorhandene Server löschst du vorher, indem du i
 2. Der Server installiert Docker, holt bei control das Paket mit `compose.yaml`, `setup.sh` und den Vorlagen und führt
    `setup.sh start` aus: Einstellungen und Zertifikat holen, Passwörter für Icecast erzeugen, Dienste starten.
 3. `setup.sh firewall` schließt alle Ports außer 80 und 443.
-4. `eas` trägt den Namen im DNS ein und fragt die Prüfadresse `https://<name>.<EDGE_DOMAIN>/healthz` ab. Antwortet sie
-   und liefert `nss` Messwerte, gilt der Server als aktiv, und der Verteiler schickt Hörer dorthin.
+4. `eas` trägt den Namen im DNS ein. Sobald `nss` Messwerte liefert, gilt der Server als bereit und danach als aktiv.
+   Consul fragt zusätzlich die Prüfadresse `https://<name>.<EDGE_DOMAIN>/healthz` ab.
 
 Die Abbilder von Icecast und `nss` nimmt ein Server in der Version, die der Origin bei seinem Start hatte. Er behält sie,
 bis `eas` ihn abbaut. Nach einem Ausrollen des Origin laufen neue Server mit der neuen Version, bestehende mit der alten.
+
+## Wohin der Verteiler Hörer schickt
+
+Der Verteiler fragt Consul alle `BALANCER_EDGE_REFRESH_SECONDS` (Vorgabe 5) nach den Edge-Servern. Einen Hörer schickt
+er zu einem Edge-Server, wenn alle vier Punkte gelten:
+
+1. Der Stream steht in der Oberfläche auf „Zum nächsten freien Server weiterleiten“. Streams, die der Verteiler
+   selbst durchleitet, bleiben bei ihm.
+2. Der Server ist aktiv. Server im Aufbau und im Abbau bekommen keine neuen Hörer.
+3. Die Prüfung von Consul gelingt, und es liegt eine aktuelle Messung der Bandbreite vor.
+4. Mehr als `BALANCER_EDGE_MIN_FREE_PERCENT` (Vorgabe 5) der Bandbreite des Servers sind frei.
+
+Unter mehreren passenden Servern wählt der Verteiler zufällig, gewichtet nach freier Bandbreite: Ein Server mit
+900 Mbit/s frei bekommt neunmal so viele neue Hörer wie einer mit 100 Mbit/s. Passt kein Server, hört der Hörer am
+Origin. Antwortet Consul nicht, gilt der letzte Stand noch `BALANCER_EDGE_POOL_MAX_AGE_SECONDS` (Vorgabe 60) weiter;
+danach gehen neue Hörer zum Origin, bis Consul wieder antwortet.
 
 ## Einstellungen für alle Edge-Server
 
@@ -121,7 +137,8 @@ starten. Ohne SSH hilft die Konsole im Hetzner-Portal.
 |---|---|---|
 | Server bleibt in der Oberfläche auf „wird eingerichtet“ | Paket oder Zertifikat ließ sich nicht holen | auf dem Server `/var/log/cloud-init-output.log` lesen; die Meldung von `setup.sh` nennt Adresse und Statuscode |
 | „Zertifikat fehlt“ unter „Edge-Server“ | Traefik hat noch keines für `*.<EDGE_DOMAIN>` | DNS-Zugang in `traefik.env` prüfen, `./deploy.sh logs traefik` lesen |
-| Server wird nach einiger Zeit ersetzt | Prüfadresse antwortet nicht oder `nss` liefert keine Werte | auf dem Server `sh /opt/edge/setup.sh status` |
+| Server wird nach einiger Zeit ersetzt | `nss` liefert keine Messwerte mehr | auf dem Server `sh /opt/edge/setup.sh status` |
+| Server ist aktiv, bekommt aber keine Hörer | Prüfung von Consul scheitert, Messung fehlt oder Bandbreite ist ausgeschöpft | `https://<name>.<EDGE_DOMAIN>/healthz` aufrufen; Auslastung unter „Edge-Server“ ansehen |
 | Anlegen scheitert mit einer Meldung von Hetzner | Grenze des Projekts erreicht oder Standort ausverkauft | die Meldung steht unter „Edge-Server“ bei den Störungen; Grenze bei Hetzner erhöhen oder Standort und Servertyp der Gruppe ändern |
 | Hörer am Edge-Server bekommen 404 | Stream ist am Origin aus, oder der Server hat die Liste noch nicht gelesen | Stream in der Oberfläche prüfen, `RELAY_UPDATE_SECONDS` abwarten |
 

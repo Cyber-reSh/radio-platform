@@ -12,8 +12,9 @@ services:
     security_opt: &no-new-privileges
       - no-new-privileges:true
     cap_drop: [ALL]
-    # Nur im eigenen Netz erreichbar: control, worker und eas sprechen Consul an, von außen niemand.
-    networks: [edges]
+    # Erreichbar nur im Netz „edges“: control, worker, eas und der Verteiler sprechen Consul an, von außen niemand.
+    # Über „edge-checks“ prüft Consul, ob jeder Edge-Server antwortet; in diesem Netz liegt kein anderer Dienst.
+    networks: [edges, edge-checks]
     image: ${CONSUL_IMAGE:-hashicorp/consul:1.21}
     # Nutzer des Abbilds; so braucht der Start keine Rechte zum Wechseln des Nutzers.
     user: ${CONSUL_USER:-100:1000}
@@ -111,11 +112,23 @@ services:
   # Der Worker gleicht die Knotengruppen regelmäßig mit Consul ab.
   worker:
     networks: [edges]
+  # Der Verteiler liest die gesunden, aktiven Edge-Server aus Consul und schickt Hörer dorthin, wo Bandbreite frei ist.
+  balancer:
+    networks: [edges]
+    environment:
+      CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_HTTP_TOKEN: ${CONSUL_HTTP_TOKEN:-}
+      BALANCER_EDGE_REFRESH_SECONDS: ${BALANCER_EDGE_REFRESH_SECONDS:-5}
+      BALANCER_EDGE_POOL_MAX_AGE_SECONDS: ${BALANCER_EDGE_POOL_MAX_AGE_SECONDS:-60}
+      BALANCER_EDGE_TIMEOUT_SECONDS: ${BALANCER_EDGE_TIMEOUT_SECONDS:-3}
+      BALANCER_EDGE_MIN_FREE_PERCENT: ${BALANCER_EDGE_MIN_FREE_PERCENT:-5}
 
 networks:
-  # Consul mit control, worker und eas; ohne Weg nach außen.
+  # Consul mit control, worker, eas und dem Verteiler; ohne Weg nach außen.
   edges:
     internal: true
+  # Weg nach außen für die Prüfungen von Consul; nur Consul liegt darin.
+  edge-checks:
 
 volumes:
   consul-data:

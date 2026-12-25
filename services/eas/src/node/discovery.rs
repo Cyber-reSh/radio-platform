@@ -66,6 +66,8 @@ impl ConsulRegistry {
         let mut meta = BTreeMap::new();
         meta.insert("node_group".to_owned(), record.group.clone());
         meta.insert("hostname".to_owned(), record.hostname.clone());
+        // Der Verteiler baut daraus die Adresse, zu der er Hörer schickt.
+        meta.insert("scheme".to_owned(), self.config.scheme.clone());
         meta.insert(
             "capacity_tx_bps".to_owned(),
             values.capacity_tx_bps.to_string(),

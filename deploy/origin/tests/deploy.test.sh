@@ -793,6 +793,8 @@ edge_refused "CLOUDFLARE_API_TOKEN oder CLOUDFLARE_ZONE_ID fehlt" CLOUDFLARE_ZON
 edge_refused "EAS_CLOUD_PROVIDER kennt hetzner und mock (Attrappe für den lokalen Lauf), ist aber „aws“" EAS_CLOUD_PROVIDER=aws
 edge_refused "EAS_DNS_PROVIDER kennt cloudflare und mock (Attrappe für den lokalen Lauf), ist aber „route53“" EAS_DNS_PROVIDER=route53
 edge_refused "EDGE_CERTIFICATE_INTERVAL_SECONDS muss eine ganze Zahl von 60 bis 86400 sein" EDGE_CERTIFICATE_INTERVAL_SECONDS=5
+edge_refused "BALANCER_EDGE_MIN_FREE_PERCENT muss eine ganze Zahl von 0 bis 90 sein" BALANCER_EDGE_MIN_FREE_PERCENT=95
+edge_refused "BALANCER_EDGE_POOL_MAX_AGE_SECONDS muss eine ganze Zahl von 5 bis 3600 sein" BALANCER_EDGE_POOL_MAX_AGE_SECONDS=2
 edge_refused "EDGE_ENV enthält den Eintrag „klein=1“" EDGE_ENV=klein=1
 edge_refused "EDGE_ENV darf EDGE_TOKEN nicht setzen" EDGE_ENV=ICECAST_MAX_CLIENTS=5000,EDGE_TOKEN=abc
 cp "$WORK/.env.saved" "$WORK/.env"
@@ -800,8 +802,8 @@ cp "$WORK/.env.saved" "$WORK/.env"
 differences=""
 while read -r name default; do
   grep -qE "number_setting $name $default " "$HERE/../deploy.sh" || differences+=" $name"
-done < <(sed -nE 's/^ +((EAS|EDGE)_[A-Z_]+): \$\{(EAS|EDGE)_[A-Z_]+:-([0-9]+)\}$/\1 \4/p' "$HERE/../compose.edges.yaml")
-[ -z "$differences" ] && [ "$(grep -cE '^ +(EAS|EDGE)_[A-Z_]+: \$\{(EAS|EDGE)_[A-Z_]+:-[0-9]+\}$' "$HERE/../compose.edges.yaml")" -ge 12 ]
+done < <(sed -nE 's/^ +((EAS|EDGE|BALANCER_EDGE)_[A-Z_]+): \$\{(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+:-([0-9]+)\}$/\1 \4/p' "$HERE/../compose.edges.yaml")
+[ -z "$differences" ] && [ "$(grep -cE '^ +(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+: \$\{(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+:-[0-9]+\}$' "$HERE/../compose.edges.yaml")" -ge 16 ]
 report $? "zahlen der edge-dienste haben in deploy.sh und compose.edges.yaml dieselbe vorgabe" "$differences"
 # Jede Einstellung aus compose.edges.yaml und jede neue für control steht in .env.example (RADIO_VERSION setzt deploy.sh).
 missing=""

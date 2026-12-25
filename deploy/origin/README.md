@@ -292,11 +292,12 @@ Mit `EDGE_DOMAIN` nimmt `deploy.sh` die Datei `compose.edges.yaml` dazu. Sie bri
 
 | Dienst | Aufgabe |
 |---|---|
-| `consul` | hält die Knotengruppen und den Stand jedes Edge-Servers; erreichbar nur im Netz `edges` |
+| `consul` | hält die Knotengruppen und den Stand jedes Edge-Servers und prüft, ob jeder antwortet; erreichbar nur im Netz `edges` |
 | `eas` | vergleicht Auslastung und Grenzen der Gruppen, legt Server an, trägt ihre Namen im DNS ein und baut sie ab |
 | `edge-certificate` | legt das Zertifikat für `*.<EDGE_DOMAIN>` aus der Ablage von Traefik für control ab |
 
-Traefik bekommt am Origin zusätzliche Wege: Edge-Server holen die Streams unter `/_edge/` mit ihrem Passwort ab, und
+Der Verteiler liest die aktiven Edge-Server aus Consul und schickt Hörer dorthin, wo Bandbreite frei ist; ohne
+passenden Server hören sie am Origin. Traefik bekommt am Origin zusätzliche Wege: Edge-Server holen die Streams unter `/_edge/` mit ihrem Passwort ab, und
 Namen unter `EDGE_DOMAIN`, die auf den Origin zeigen (abgebaute Server), landen beim Icecast des Origin. Die Gruppen
 pflegst du in der Oberfläche unter „Edge-Server“. Einrichten Schritt für Schritt, alle Einstellungen und die
 Fehlersuche: `deploy/edge/README.md`.
@@ -448,7 +449,8 @@ Die Dienste liegen in getrennten Netzen, damit ein Dienst nur erreicht, was er b
 | `default` | traefik, control, worker, migrate, icecast, balancer, vector | Oberfläche, Streams, Protokollversand, Laden der GeoIP-Daten |
 | `db` | postgres, control, worker, recorder, migrate | Datenbank, ohne Weg nach außen |
 | `encoding` | encoder, control, worker, recorder, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
-| `edges` | consul, eas, control, worker | Stand der Edge-Server, ohne Weg nach außen; nur mit `EDGE_DOMAIN` |
+| `edges` | consul, eas, control, worker, balancer | Stand der Edge-Server, ohne Weg nach außen; nur mit `EDGE_DOMAIN` |
+| `edge-checks` | consul | Weg nach außen für die Prüfung der Edge-Server; nur mit `EDGE_DOMAIN` |
 
 Der Encoder erreicht damit control und icecast, aber weder die Datenbank noch Traefik. `logrotate` hat kein Netz.
 Jeder Dienst gibt alle Fähigkeiten ab (`cap_drop: ALL`) und darf keine neuen Rechte erlangen (`no-new-privileges`).

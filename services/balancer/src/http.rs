@@ -1,6 +1,7 @@
 //! HTTP-Seite des Verteilers: Weiterleitung oder Durchleitung zum Stream, Wiedergabelisten, Statusseiten.
 
 use crate::edge::{parse_policy, Answer, EdgeCache, EdgeRequest, Fetched, POLICY_HEADER};
+use crate::edge_pool::EdgePool;
 use crate::proxy_protocol::Cidr;
 use crate::refresh::{current, SharedTable};
 use crate::routing::{
@@ -16,7 +17,7 @@ use control_client::Url;
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 pub const NOT_FOUND: &str =
@@ -55,6 +56,8 @@ pub struct AppState {
     pub edge: Arc<EdgeCache>,
     /// So lange wartet der Verteiler auf eine Antwort von control (BALANCER_CONTROL_TIMEOUT).
     pub control_timeout: Duration,
+    /// Edge-Server, die Hörer aufnehmen; alle Listener teilen den Stand.
+    pub edges: Arc<EdgePool>,
 }
 
 /// Adresse des Hörers für durchgeleitete Streams. Kommt die Anfrage von einem vertrauten Proxy, gilt aus dessen
@@ -159,7 +162,7 @@ async fn respond(state: &AppState, request: Request) -> Response {
     match resolve_request(&table, &host, state.port, request.uri().path(), raw_query) {
         None => text(StatusCode::NOT_FOUND, NOT_FOUND),
         Some(Target::Stream(entry)) => match entry.mode {
-            Mode::Redirect => redirect(&table, &entry, &query),
+            Mode::Redirect => redirect(state, &table, &entry, &query),
             Mode::Proxy => proxy(state, &table, &entry, &query, request.headers(), client_ip).await,
         },
         Some(Target::Playlist(entry, format)) => playlist(&table, &host, &entry, format),
@@ -178,10 +181,14 @@ async fn respond(state: &AppState, request: Request) -> Response {
     }
 }
 
-fn redirect(table: &RoutingTable, entry: &StreamEntry, query: &str) -> Response {
+/// Schickt den Hörer zu einem Edge-Server mit freier Bandbreite, sonst zum Origin.
+fn redirect(state: &AppState, table: &RoutingTable, entry: &StreamEntry, query: &str) -> Response {
+    let edge = state.edges.pick(Instant::now());
     let location = format!(
         "{}{}{}",
-        table.origin_url.trim_end_matches('/'),
+        edge.as_deref()
+            .unwrap_or(&table.origin_url)
+            .trim_end_matches('/'),
         entry.mount,
         query
     );

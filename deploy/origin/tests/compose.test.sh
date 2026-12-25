@@ -124,18 +124,26 @@ report $? "ohne ziel wissen control und worker, dass es keine sicherung gibt" "$
 
 # Edge-Server: Consul ist nur im eigenen Netz erreichbar, eas zusätzlich nach außen, der Zertifikatsdienst hat kein
 # Netz. control liest das Zertifikat, schreibt es aber nicht. Kein Dienst gibt einen Port frei.
-out="$(q '[.services.control.environment.CONSUL_HTTP_ADDR, .services.worker.environment.CONSUL_HTTP_ADDR, .services.control.environment.INTERNAL_TOKEN_EAS, .services.traefik.environment.EDGE_DOMAIN, (.services | has("eas"))] | join("|")')"
-[ "$out" = "||||false" ]
+out="$(q '[.services.control.environment.CONSUL_HTTP_ADDR, .services.worker.environment.CONSUL_HTTP_ADDR, .services.control.environment.INTERNAL_TOKEN_EAS, .services.traefik.environment.EDGE_DOMAIN, (.services | has("eas")), (.services.balancer.environment | has("CONSUL_HTTP_ADDR"))] | join("|")')"
+[ "$out" = "||||false|false" ]
 report $? "ohne EDGE_DOMAIN sind die edge-server aus" "$out"
-{ cat "$WORK/.env"; printf '%s\n' EDGE_DOMAIN=edge.radio.example INTERNAL_TOKEN_EAS=0123456789abcdef0123 EAS_NSS_TOKEN=fedcba9876543210fedc HCLOUD_TOKEN=h CLOUDFLARE_API_TOKEN=c CLOUDFLARE_ZONE_ID=z EAS_TICK_SECONDS=9 EDGE_ENV=ICECAST_MAX_CLIENTS=5000 IMAGE_REGISTRY=registry.example/funk RADIO_VERSION=0.0.0-test; } > "$WORK/.env.edges"
+{ cat "$WORK/.env"; printf '%s\n' EDGE_DOMAIN=edge.radio.example INTERNAL_TOKEN_EAS=0123456789abcdef0123 EAS_NSS_TOKEN=fedcba9876543210fedc HCLOUD_TOKEN=h CLOUDFLARE_API_TOKEN=c CLOUDFLARE_ZONE_ID=z EAS_TICK_SECONDS=9 BALANCER_EDGE_MIN_FREE_PERCENT=12 EDGE_ENV=ICECAST_MAX_CLIENTS=5000 IMAGE_REGISTRY=registry.example/funk RADIO_VERSION=0.0.0-test; } > "$WORK/.env.edges"
 if other="$(docker compose --env-file "$WORK/.env.edges" -f "$COMPOSE_FILE_PATH" -f "$HERE/../compose.edges.yaml" config --format json 2>&1)"; then
   e() { printf '%s' "$other" | jq -r "$1"; }
   out="$(e '[.services.consul, .services.eas, .services["edge-certificate"]] | map([(.networks // {} | keys | sort | join("+")), (.network_mode // "-"), (.cap_drop | join("+")), ((.cap_add // []) | join("+")), (.security_opt | join("+")), (.ports // [] | length)] | join(" ")) | join(" | ")')"
-  [ "$out" = "edges - ALL  no-new-privileges:true 0 | default+edges - ALL  no-new-privileges:true 0 |  none ALL CHOWN+DAC_READ_SEARCH no-new-privileges:true 0" ]
+  [ "$out" = "edge-checks+edges - ALL  no-new-privileges:true 0 | default+edges - ALL  no-new-privileges:true 0 |  none ALL CHOWN+DAC_READ_SEARCH no-new-privileges:true 0" ]
   report $? "die dienste der edge-server sind gehärtet und geben keinen port frei" "$out"
   out="$(e '.networks.edges.internal')"
   [ "$out" = true ]
   report $? "das netz von consul hat keinen weg nach außen" "$out"
+  # Consul prüft die Edge-Server über ein eigenes Netz mit Weg nach außen; darin liegt kein anderer Dienst, der
+  # Consul so erreichen könnte.
+  out="$(e '[(.networks["edge-checks"].internal // false | tostring), ([.services | to_entries[] | select(.value.networks != null and (.value.networks | has("edge-checks"))) | .key] | join("+"))] | join(" ")')"
+  [ "$out" = "false consul" ]
+  report $? "nur consul liegt im netz für die prüfung der edge-server" "$out"
+  out="$(e '.services.balancer | [(.networks | keys | sort | join("+")), .environment.CONSUL_HTTP_ADDR, .environment.BALANCER_EDGE_REFRESH_SECONDS, .environment.BALANCER_EDGE_POOL_MAX_AGE_SECONDS, .environment.BALANCER_EDGE_TIMEOUT_SECONDS, .environment.BALANCER_EDGE_MIN_FREE_PERCENT] | join(" ")')"
+  [ "$out" = "default+edges+encoding http://consul:8500 5 60 3 12" ]
+  report $? "der verteiler erreicht consul und bekommt die einstellungen für edge-server" "$out"
   out="$(e '[.services.control, .services.worker] | map(.networks | keys | sort | join("+")) | join(" ")')"
   [ "$out" = "db+default+edges+encoding db+default+edges+encoding" ]
   report $? "control und worker erreichen consul zusätzlich zu ihren netzen" "$out"

@@ -62,6 +62,27 @@ async fn run(config: Config) -> ExitCode {
 
     let upstream = upstream_client(config.upstream_connect_timeout);
     let edge = Arc::new(balancer::edge::EdgeCache::new(config.edge.clone()));
+    let edges = Arc::new(balancer::edge_pool::EdgePool::new(config.edges.clone()));
+    if edges.enabled() {
+        // Eigene Aufgabe: Ein langsames Consul hält weder Hörer noch die Tabelle aus control auf.
+        let pool = edges.clone();
+        let client = reqwest::Client::new();
+        balancer::edge_pool::refresh(&pool, &client, std::time::Instant::now()).await;
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(pool.settings().refresh);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                balancer::edge_pool::refresh(&pool, &client, std::time::Instant::now()).await;
+            }
+        });
+        info!(
+            "Edge-Server kommen aus Consul (Dienst {}), Abfrage alle {} Sekunden.",
+            config.edges.service,
+            config.edges.refresh.as_secs()
+        );
+    }
     for addr in &config.listen {
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => listener,
@@ -80,6 +101,7 @@ async fn run(config: Config) -> ExitCode {
             trusted_proxies: std::sync::Arc::new(config.trusted_proxies.clone()),
             edge: edge.clone(),
             control_timeout: config.control_timeout,
+            edges: edges.clone(),
         });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(
