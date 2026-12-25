@@ -10,6 +10,27 @@ http:
       rule: Host(`origin.radio.test`) && !PathPrefix(`/admin`)
       entryPoints: [web]
       service: icecast
+    # Edge-Server wie in deploy/origin/traefik/dynamic.yml, hier ohne TLS.
+    edge-streamlist-http:
+      rule: Host(`origin.radio.test`) && Path(`/_edge/admin/streamlist.txt`)
+      priority: 1010
+      entryPoints: [web]
+      service: control
+      middlewares: [edge-streamlist-path]
+      observability:
+        accessLogs: false
+    edge-relay-http:
+      rule: Host(`origin.radio.test`) && PathPrefix(`/_edge/`) && !PathPrefix(`/_edge/admin`)
+      priority: 1000
+      entryPoints: [web]
+      service: icecast
+      middlewares: [edge-relay-auth, edge-relay-path]
+      observability:
+        accessLogs: false
+    edge-fallback-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.edge\.radio\.test$`) && !PathPrefix(`/admin`)
+      entryPoints: [web]
+      service: icecast
     out-http:
       rule: HostRegexp(`^[a-z0-9-]+\.out\.radio\.test$`)
       entryPoints: [web]
@@ -28,6 +49,16 @@ http:
       service: balancer
       observability:
         accessLogs: false
+  middlewares:
+    edge-streamlist-path:
+      replacePath:
+        path: /api/edge/streamlist
+    edge-relay-auth:
+      forwardAuth:
+        address: http://control:8080/api/edge/relay-auth
+    edge-relay-path:
+      stripPrefix:
+        prefixes: [/_edge]
   services:
     control:
       loadBalancer:

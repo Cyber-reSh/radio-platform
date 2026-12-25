@@ -18,8 +18,8 @@ value() { sed -n "s/^$1=//p" <<< "$out" | jq -r "$2"; }
 same() { [ "$2" = "$3" ]; report $? "$1" "erwartet „$2“, bekommen „$3“"; }
 
 out="$(plan ghcr.io/konto linux/amd64,linux/arm64)"; report $? "der bauplan entsteht" "$(cat "$work/err")"
-same "vier abbilder" "control icecast balancer backup" "$(value images '[.[].name] | join(" ")')"
-same "jedes für beide plattformen" 8 "$(value builds length)"
+same "sechs abbilder" "control icecast balancer backup nss eas" "$(value images '[.[].name] | join(" ")')"
+same "jedes für beide plattformen" 12 "$(value builds length)"
 same "arm64 baut auf einem arm-rechner, amd64 auf einem amd-rechner" "amd64 ubuntu-latest,arm64 ubuntu-24.04-arm" "$(value builds '[.[] | "\(.arch) \(.runner)"] | unique | join(",")')"
 same "die adresse trägt die registry" ghcr.io/konto/radio-platform-control "$(value images '.[0].image')"
 content="$(value images '.[] | select(.name == "icecast") | .content')"

@@ -141,7 +141,7 @@ final class IngestTest extends ApiTestCase
 
     public function testShortTokenInConfigurationIsExplained(): void
     {
-        $authenticator = new IngestTokenAuthenticator(new IngestTokens('origin=zu-kurz'));
+        $authenticator = new IngestTokenAuthenticator(new IngestTokens('origin=zu-kurz'), $this->service(\App\Edges\Application\EdgeCredentials::class));
         $request = Request::create('/api/ingest/access-log', 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer zu-kurz']);
         try {
             $authenticator->authenticate($request);
@@ -150,7 +150,7 @@ final class IngestTest extends ApiTestCase
             self::assertStringContainsString('kürzer als 32 Zeichen', $e->getMessageKey());
         }
 
-        $authenticator = new IngestTokenAuthenticator(new IngestTokens('ohne-gleichheitszeichen'));
+        $authenticator = new IngestTokenAuthenticator(new IngestTokens('ohne-gleichheitszeichen'), $this->service(\App\Edges\Application\EdgeCredentials::class));
         $this->expectExceptionMessage('knoten=token');
         $authenticator->authenticate($request);
     }

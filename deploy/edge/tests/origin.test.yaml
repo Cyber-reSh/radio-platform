@@ -1,0 +1,6 @@
+# Zusatz zu deploy/test/compose.yaml für edge.sh: control ist vom Rechner des Tests aus erreichbar, auf einem freien
+# Port der lokalen Adresse. So holt setup.sh dort ab, was ein Edge-Server im Betrieb über das Internet abholt.
+services:
+  control:
+    ports:
+      - "127.0.0.1::8080"

@@ -24,6 +24,8 @@ final class UniqueConflicts
         'custom_hosts_host_key' => ['host_taken', 'Diese Domain ist schon eingetragen. Eine Domain kann nur zu einem Sender gehören.'.self::RESUBMITTED],
         'host_aliases_key' => ['alias_taken', 'Diese bisherige Adresse gibt es schon. Jede Adresse kann nur zu einem Sender führen.'.self::RESUBMITTED],
         'player_widgets_station_src_key' => ['src_taken', 'Einen Player mit dieser Kennung gibt es bei diesem Sender schon. Wähle eine andere, damit die Statistik beide trennen kann.'.self::RESUBMITTED],
+        'node_groups_name_key' => ['group_exists', 'Eine Knotengruppe mit diesem Namen gibt es schon. Wähle einen anderen Namen oder ändere die vorhandene Gruppe.'.self::RESUBMITTED],
+        'edge_nodes_hostname_key' => ['edge_exists', 'Für diesen Edge-Server wurden im selben Moment schon Zugangsdaten angefordert. Fordere sie noch einmal an; die neuen ersetzen die bisherigen.'],
         'users_email_key' => ['user_exists', 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.'],
         'passkeys_credential_key' => ['passkey_exists', 'Diesen Passkey kennt die Plattform schon. Nimm ein anderes Gerät oder melde dich mit dem vorhandenen Passkey an.'],
         'second_factors_user_key' => ['second_factor_active', 'Der zweite Faktor ist für dein Konto schon eingeschaltet. Lade die Seite neu, dann siehst du den aktuellen Stand.'],

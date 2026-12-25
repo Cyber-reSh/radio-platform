@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["balancer", "control-client", "encoder-agent", "standby-feeder"]
+members = ["balancer", "control-client", "eas", "encoder-agent", "loadgen", "nss", "nss-proto", "standby-feeder"]
 
 [workspace.package]
 edition = "2021"
@@ -9,16 +9,25 @@ license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
+async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
 libc = "0.2"
+prost = "0.14"
+protox = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["net", "sync"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 url = "2"
+wiremock = "0.6"
 
 [profile.release]
 lto = "thin"

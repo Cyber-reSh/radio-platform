@@ -13,7 +13,8 @@ Aktuelle Version: <!--version-->0.46.1<!--/version-->
 | Steuerung | `control/` | Symfony 7.4 und Vue 3: Weboberfläche, API, Konten, Sender, Streams, Statistik |
 | Kodierung | `encoder/` | Liquidsoap mit FDK-AAC, ein Prozess je Sender, geführt von `encoder-agent` |
 | Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus; der `standby-feeder` hält die Hörer über einen Neustart des Encoders |
-| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), später `eas` und `nss` |
+| Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), `eas` (startet und entfernt Edge-Server), `nss` (Messdienst der Edge-Server), `loadgen` (Lastgenerator für Tests) |
+| Edge-Server | `deploy/edge/` | Server in der Hetzner Cloud, die Streams an Hörer weiterreichen; `eas` nimmt sie je nach Auslastung dazu. Einrichten: [deploy/edge/README.md](deploy/edge/README.md) |
 | Sicherung | `backup/` | restic sichert Datenbank, Ersatzdateien und Einstellungen täglich verschlüsselt auf einen anderen Server (S3 oder SFTP) |
 | Mitschnitt | `control/` (Dienst `recorder`) | Zeichnet das Programm der Sender auf und löscht es nach der eingestellten Frist |
 | Betrieb | `deploy/` | Docker Compose für Entwicklung, Tests und den Server |
@@ -202,6 +203,8 @@ liegen, steht in [deploy/origin/README.md](deploy/origin/README.md) unter „Mit
 | Tägliche Sicherung gegen PostgreSQL, S3 und SFTP | `bash backup/tests/integration.sh` | Wurzel |
 | Sicherung über `deploy.sh`: einrichten, zurückholen, Rückweg | `bash deploy/origin/tests/remote-backup.test.sh` | Wurzel |
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
+| Edge-Server als Container gegen den Gesamtlauf: Start über control, Relay, Messwerte, Trennen der Hörer, Ausfall des Origin | `bash deploy/edge/tests/edge.sh` | Wurzel |
+| Lasttest der Edge-Server mit Consul, `eas` und einer Attrappe der Hetzner-API (Lauf von Hand, [Ablauf](deploy/edge/tests/scale.md)) | `bash deploy/edge/tests/scale.sh` | Wurzel |
 
 Die Läufe mit Encoder, der Gesamtlauf und `backup/tests/integration.sh` bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene,
 `KEEP=1` lässt Container und Netz zum Nachsehen stehen. `remote-backup.test.sh` nimmt das Abbild aus `BACKUP_IMAGE`.

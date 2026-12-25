@@ -343,6 +343,13 @@ a.bc-user__name:hover { text-decoration: underline; text-underline-offset: 3px; 
 .rp-slot label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--bc-text-loud); }
 .rp-slot-text { display: block; }
 .rp-exceptions { margin: 6px 0 0; padding-left: 1.1em; font-size: 13px; color: var(--bc-text-quiet); }
+/* Störungen, die eas meldet: eine je Zeile im Hinweis. */
+.rp-edge-problems { margin: 6px 0 0; padding-left: 1.1em; }
+.rp-edge-problems li + li { margin-top: 4px; }
+/* Servertyp und Standort bleiben in einer Zeile; die Spalte der Gruppe richtet sich danach. */
+.rp-edge-kind { white-space: nowrap; }
+/* Auf dem Handy steht das Zustands-Icon vor dem Namen des Servers. */
+.rp-edge-state { margin-right: 6px; }
 .rp-link-button { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--bc-link); font: inherit; text-decoration: underline; cursor: pointer; }
 .rp-link-button:focus-visible { outline: 3px solid var(--bc-focus); outline-offset: 2px; }
 

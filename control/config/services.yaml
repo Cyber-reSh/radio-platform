@@ -4,6 +4,14 @@ parameters:
     app.app_host: '%env(APP_HOST)%'
     app.ingest_host: '%env(INGEST_HOST)%'
     app.origin_public_url: '%env(ORIGIN_PUBLIC_URL)%'
+    # Edge-Server: ohne eigene Angabe erreichen sie control unter der Adresse der Oberfläche.
+    env(EDGE_CONTROL_URL): '%env(DEFAULT_URI)%'
+    env(EDGE_IMAGE_REGISTRY): 'ghcr.io/cyber-resh'
+    env(EDGE_ENV): ''
+    env(EDGE_ICECAST_IMAGE): ''
+    env(EDGE_NSS_IMAGE): ''
+    env(EDGE_CERTIFICATE_FILE): '/edge-cert/edge.pem'
+    env(EDGE_BUNDLE_FILE): '%kernel.project_dir%/edge-bundle.tar.gz'
 
 services:
     _defaults:
@@ -85,10 +93,33 @@ services:
                 encoder: '%env(INTERNAL_TOKEN_ENCODER)%'
                 balancer: '%env(INTERNAL_TOKEN_BALANCER)%'
                 traefik: '%env(INTERNAL_TOKEN_TRAEFIK)%'
+                eas: '%env(INTERNAL_TOKEN_EAS)%'
+
+    App\Edges\Application\ConsulKv: '@App\Edges\Infrastructure\ConsulKvWriter'
+
+    App\Edges\Infrastructure\ConsulKvWriter:
+        arguments:
+            $address: '%env(CONSUL_HTTP_ADDR)%'
+            $token: '%env(CONSUL_HTTP_TOKEN)%'
+
+    App\Edges\Application\NodeGroupSync:
+        arguments:
+            $key: '%env(EAS_NODE_GROUPS_KEY)%'
 
     App\Encoder\Application\FallbackFileProcessor:
         arguments:
             $ffmpegBinary: '%env(FFMPEG_BIN)%'
+
+    App\Edges\Application\EdgeDeployment:
+        arguments:
+            $controlUrl: '%env(EDGE_CONTROL_URL)%'
+            $originUrl: '%env(ORIGIN_PUBLIC_URL)%'
+            $imageRegistry: '%env(EDGE_IMAGE_REGISTRY)%'
+            $icecastImage: '%env(EDGE_ICECAST_IMAGE)%'
+            $nssImage: '%env(EDGE_NSS_IMAGE)%'
+            $extraEnv: '%env(EDGE_ENV)%'
+            $certificateFile: '%env(resolve:EDGE_CERTIFICATE_FILE)%'
+            $bundleFile: '%env(resolve:EDGE_BUNDLE_FILE)%'
 
     App\Shared\Application\PlatformConfig:
         arguments:
@@ -144,5 +175,7 @@ when@test:
             class: App\Tests\Support\FakeDnsResolver
         App\Sound\Application\SoundAgent:
             class: App\Tests\Support\FakeSoundAgent
+        App\Edges\Application\ConsulKv:
+            class: App\Tests\Support\FakeConsulKv
         app.alert_http_client:
             class: App\Tests\Support\FakeAlertHttpClient

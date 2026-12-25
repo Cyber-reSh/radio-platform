@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stats\Infrastructure;
 
+use App\Edges\Application\EdgeCredentials;
 use App\Stats\Application\IngestTokens;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -18,11 +19,12 @@ use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPasspor
 use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 
 /**
- * Meldet Knoten über „Authorization: Bearer <Token>“ an, siehe IngestTokens.
+ * Meldet Knoten über „Authorization: Bearer <Token>“ an: feste Knoten aus INGEST_TOKENS, Edge-Server mit dem Token,
+ * das control ihnen ausgestellt hat.
  */
 final class IngestTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
-    public function __construct(private readonly IngestTokens $tokens)
+    public function __construct(private readonly IngestTokens $tokens, private readonly EdgeCredentials $edges)
     {
     }
 
@@ -40,7 +42,7 @@ final class IngestTokenAuthenticator extends AbstractAuthenticator implements Au
         if (!str_starts_with($header, 'Bearer ')) {
             throw new CustomUserMessageAuthenticationException('Es fehlt das Token im Kopf „Authorization: Bearer …“. Prüfe INGEST_TOKEN in der Umgebung von Vector.');
         }
-        $node = $this->tokens->nodeFor(substr($header, 7));
+        $node = $this->tokens->nodeFor(substr($header, 7)) ?? $this->edges->hostnameForToken(substr($header, 7));
         if ($node !== null) {
             return new SelfValidatingPassport(new UserBadge('ingest:'.$node, static fn () => new IngestNode($node)));
         }

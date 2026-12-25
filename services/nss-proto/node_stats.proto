@@ -1,0 +1,40 @@
+// Messwerte eines Edge-Servers. Vorlage: grosp-nss-proto von peaceman, ergänzt um die Zahl der Hörer.
+syntax = "proto3";
+package nodestats;
+
+message NodeStats {
+    Bandwidth used_bandwidth = 1;
+    // Hörer aller Mounts des lokalen Icecast.
+    uint32 listeners = 2;
+    // Hörer je Mount, nach Namen geordnet. control rechnet daraus die Hörer je Stream über alle Server.
+    repeated MountListeners mounts = 3;
+}
+
+message MountListeners {
+    // Pfad des Mounts, etwa /visador/mp3.
+    string mount = 1;
+    uint32 listeners = 2;
+}
+
+message Bandwidth {
+    uint64 tx_bps = 1;
+    uint64 rx_bps = 2;
+}
+
+message LiveNodeStatsRequest {}
+
+message RetireRequest {}
+
+message RetireReply {
+    // Mounts, deren Hörer getrennt wurden.
+    uint32 mounts = 1;
+    // Hörer, die zum Zeitpunkt der Bitte verbunden waren.
+    uint32 listeners = 2;
+}
+
+service NodeStatsService {
+    rpc GetLiveStats(LiveNodeStatsRequest) returns (stream NodeStats);
+    // Trennt alle Hörer des Servers. eas ruft das auf, bevor es den Server entfernt: Erst mit dem Ende der Verbindung
+    // steht ein Hörer im Zugriffsprotokoll und damit in der Statistik.
+    rpc Retire(RetireRequest) returns (RetireReply);
+}

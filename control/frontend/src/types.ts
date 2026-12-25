@@ -403,3 +403,47 @@ export interface PlayersResponse {
   limits: { max_per_station: number; history_max: number }
   embed: { base_url: string; hosts: string[]; version: string; integrity: string | null }
 }
+
+/** Knotengruppe der Edge-Server mit dem Stand, den eas zuletzt gemeldet hat. */
+export interface EdgeGroup {
+  name: string
+  capacity_tx_mbit: number
+  capacity_rx_mbit: number
+  scale_up_percent: number
+  scale_down_percent: number
+  min_active: number
+  max_nodes: number
+  min_spare: number
+  max_spare: number
+  server_type: string
+  location: string
+  status: { provisioning: number; ready: number; active: number; draining: number; usage_percent: number | null; message: string | null } | null
+}
+
+export interface EdgeNode {
+  hostname: string
+  group: string
+  state: 'provisioning' | 'ready' | 'active' | 'draining' | 'deprovisioning' | 'deprovisioned'
+  since: string | null
+  addresses: string[]
+  tx_bps: number | null
+  rx_bps: number | null
+  listeners: number | null
+  message: string | null
+  reported: boolean
+  credentials: 'valid' | 'revoked' | 'none'
+}
+
+export interface EdgeSync { state: 'ok' | 'failed' | 'off' | 'pending'; message: string | null; written_at: string | null }
+
+export interface EdgeOverview {
+  groups: EdgeGroup[]
+  nodes: EdgeNode[]
+  problems: string[]
+  eas: { state: 'ok' | 'stale' | 'never' | 'off'; last_report_at: string | null; message: string | null }
+  sync: EdgeSync
+  /** Zertifikat für die Adressen der Edge-Server; ohne gültiges Zertifikat wird kein neuer Server bereit. */
+  certificate: { state: 'ok' | 'missing' | 'unreadable' | 'expiring' | 'expired'; not_after: string | null; message: string | null }
+  settings: { drain_listener_threshold: number; drain_max_duration_minutes: number; dns_redirect_duration_hours: number }
+  refresh_seconds: number
+}

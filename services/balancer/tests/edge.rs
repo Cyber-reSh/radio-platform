@@ -19,6 +19,18 @@ use std::time::Duration;
 const OUT_HOST: &str = "visador.out.radio.example";
 const PLAYER: &str = "0190a0b0-0000-7000-8000-000000000000";
 
+/// Ohne Adresse von Consul: Diese Tests laufen ohne Edge-Server.
+fn no_edges() -> Arc<balancer::edge_pool::EdgePool> {
+    let config = balancer::config::Config::from_lookup(|name| match name {
+        "PLATFORM_HOST" => Some("stream.radio.example".into()),
+        "CONTROL_URL" => Some("http://127.0.0.1:9".into()),
+        "CONTROL_TOKEN" => Some("test".into()),
+        _ => None,
+    })
+    .unwrap();
+    Arc::new(balancer::edge_pool::EdgePool::new(config.edges))
+}
+
 async fn serve(app: Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -159,6 +171,7 @@ async fn balancer_with(control_addr: SocketAddr, edge: EdgeSettings) -> SocketAd
         trusted_proxies: Arc::new(Cidr::parse_list("127.0.0.0/8").unwrap()),
         edge: Arc::new(EdgeCache::new(edge)),
         control_timeout: Duration::from_secs(2),
+        edges: no_edges(),
     }))
     .await
 }
@@ -385,6 +398,7 @@ async fn without_a_kept_answer_a_failing_control_is_explained() {
         trusted_proxies: Arc::new(Cidr::parse_list("127.0.0.0/8").unwrap()),
         edge: Arc::new(EdgeCache::new(settings())),
         control_timeout: Duration::from_millis(500),
+        edges: no_edges(),
     }))
     .await;
 

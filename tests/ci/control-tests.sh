@@ -31,8 +31,8 @@ for part in $(seq "$parts"); do
   for debug in 1 0; do
     [ "$debug" = 1 ] && label='mit Debug' || label='wie im Betrieb (ohne Debug)'
     own="$work/$part-$debug"
-    jobs+=("Tests $label, Teil $part von $parts" "$(printf 'APP_DEBUG=%s TEST_TOKEN=%s APP_CACHE_DIR=%q FALLBACK_DIR=%q SETUP_CODE_PATH=%q BACKUP_STATUS_FILE=%q php bin/phpunit --do-not-cache-result' \
-      "$debug" "_${part}_$debug" "$own/cache" "$own/fallback" "$own/setup-code" "$own/backup/status.json"; printf ' %q' "${selected[@]}")")
+    jobs+=("Tests $label, Teil $part von $parts" "$(printf 'APP_DEBUG=%s TEST_TOKEN=%s APP_CACHE_DIR=%q FALLBACK_DIR=%q SETUP_CODE_PATH=%q BACKUP_STATUS_FILE=%q EDGE_CERTIFICATE_FILE=%q EDGE_BUNDLE_FILE=%q php bin/phpunit --do-not-cache-result' \
+      "$debug" "_${part}_$debug" "$own/cache" "$own/fallback" "$own/setup-code" "$own/backup/status.json" "$own/edge/edge.pem" "$own/edge/bundle.tar.gz"; printf ' %q' "${selected[@]}")")
   done
 done
 bash ../tests/ci/parallel.sh "${jobs[@]}"

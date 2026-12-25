@@ -1,0 +1,170 @@
+# Edge-Server der Plattform: Traefik (HTTPS), Icecast als Relay des Origin, nss (Messwerte für eas), Vector
+# (Zugriffsprotokoll für die Statistik) und die Drehung dieses Protokolls. Start und Pflege über setup.sh.
+# Die Werte kommen aus .env (Startdaten des Servers), .env.control (von control) und .env.local (auf dem Server
+# erzeugt); die Vorgaben stehen hier. Der Betreiber ändert sie für alle Edge-Server über EDGE_ENV am Origin.
+name: radio-edge
+
+# Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: ${DOCKER_LOG_MAX_SIZE:-20m}
+      max-file: ${DOCKER_LOG_MAX_FILES:-5}
+
+services:
+  # Nimmt die Hörer an (80 und 443), reicht die Messwerte von nss an eas durch und holt für Icecast die Streams vom
+  # Origin: Icecast spricht als Relay nur HTTP, Traefik baut daraus die HTTPS-Verbindung mit den Zugangsdaten des Servers.
+  traefik:
+    <<: [*restart, *hardening]
+    cap_add: [NET_BIND_SERVICE]
+    image: ${TRAEFIK_IMAGE:-traefik:v3.6}
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      # Nur im Netz dieses Servers: der Weg von Icecast zum Origin.
+      - --entrypoints.upstream.address=:8001
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --ping=true
+      - --log.level=${TRAEFIK_LOG_LEVEL:-INFO}
+      - --accesslog=true
+      - --accesslog.filepath=/logs/access.log
+      - --accesslog.format=json
+      - --accesslog.filters.statuscodes=${TRAEFIK_ACCESSLOG_STATUS_CODES:-200-299}
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.User-Agent=keep
+      - --accesslog.fields.headers.names.Referer=keep
+    environment:
+      ORIGIN_URL: ${ORIGIN_URL:?ORIGIN_URL fehlt; setup.sh holt den Wert von control nach .env.control}
+      RELAY_AUTH: ${RELAY_AUTH:?RELAY_AUTH fehlt; setup.sh schreibt den Wert nach .env.local}
+      EDGE_HSTS_SECONDS: ${EDGE_HSTS_SECONDS:-31536000}
+      # Statusseiten von Icecast bleiben intern; nss und die Prüfung /healthz lesen sie im Netz des Servers.
+      EDGE_BLOCKED_PATH_REGEX: ${EDGE_BLOCKED_PATH_REGEX:-(?i)\.xsl$$}
+    ports:
+      - "${EDGE_HTTP_PUBLISH:-80}:80"
+      - "${EDGE_HTTPS_PUBLISH:-443}:443"
+    volumes:
+      - ./traefik:/etc/traefik/dynamic:ro
+      - ./certs:/certs:ro
+      - traefik-logs:/logs
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 15s
+      timeout: 3s
+
+  # Reicht alle Streams des Origin weiter. Die Liste der Streams kommt über Traefik von control und wird alle
+  # RELAY_UPDATE_SECONDS neu gelesen; bricht die Verbindung zum Origin ab, verbindet Icecast mit demselben Abstand neu.
+  icecast:
+    <<: [*restart, *hardening]
+    image: ${ICECAST_IMAGE:?ICECAST_IMAGE fehlt; setup.sh holt den Wert von control nach .env.control}
+    entrypoint: ["/usr/bin/tini", "--", "/bin/sh", "/edge/entrypoint.sh"]
+    environment:
+      ICECAST_HOSTNAME: ${EDGE_FQDN:?EDGE_FQDN fehlt in .env}
+      ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt; setup.sh erzeugt den Wert in .env.local}
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?ICECAST_SOURCE_PASSWORD fehlt; setup.sh erzeugt den Wert in .env.local}
+      ICECAST_MAX_CLIENTS: ${ICECAST_MAX_CLIENTS:-20000}
+      ICECAST_MAX_SOURCES: ${ICECAST_MAX_SOURCES:-400}
+      ICECAST_LOCATION: ${ICECAST_LOCATION:-Deutschland}
+      # So viel Ton bekommt ein neuer Hörer sofort; dieselben Vorgaben wie am Origin.
+      ICECAST_BURST_SIZE: ${ICECAST_BURST_SIZE:-131072}
+      ICECAST_QUEUE_SIZE: ${ICECAST_QUEUE_SIZE:-524288}
+      ICECAST_CLIENT_TIMEOUT: ${ICECAST_CLIENT_TIMEOUT:-30}
+      ICECAST_SOURCE_TIMEOUT: ${ICECAST_SOURCE_TIMEOUT:-10}
+      ICECAST_ADMIN_EMAIL: ${ICECAST_ADMIN_EMAIL:-betrieb@localhost}
+      ICECAST_LOG_SIZE_KB: ${ICECAST_LOG_SIZE_KB:-102400}
+      ICECAST_LOG_ARCHIVE: ${ICECAST_LOG_ARCHIVE:-0}
+      # Der Weg zum Origin führt über Traefik auf diesem Server.
+      RELAY_MASTER_HOST: traefik
+      RELAY_MASTER_PORT: '8001'
+      # Abstand, in dem Icecast die Liste der Streams neu liest und abgebrochene Verbindungen wieder aufbaut.
+      RELAY_UPDATE_SECONDS: ${RELAY_UPDATE_SECONDS:-15}
+      # 0: Jeder Stream läuft durchgehend mit, ein Hörer bekommt sofort Ton. 1: Ein Stream läuft erst mit dem ersten
+      # Hörer; das spart Bandbreite zum Origin und kostet den ersten Hörer einen Moment.
+      RELAY_ON_DEMAND: ${RELAY_ON_DEMAND:-0}
+    volumes:
+      - ./icecast:/edge:ro
+      - icecast-logs:/var/log/icecast2
+    depends_on:
+      - traefik
+
+  # Misst, was Icecast an die Hörer sendet, und zählt die Hörer. Der Dienst teilt sich dafür das Netz mit Icecast;
+  # startet Icecast neu, endet nss von selbst und misst nach dem Neustart wieder am richtigen Netz.
+  nss:
+    <<: [*restart, *hardening]
+    image: ${NSS_IMAGE:?NSS_IMAGE fehlt; setup.sh holt den Wert von control nach .env.control}
+    network_mode: service:icecast
+    environment:
+      NSS_LISTEN: 0.0.0.0:6000
+      NSS_INTERFACE: ${NSS_INTERFACE:-eth0}
+      NSS_ICECAST_STATUS_URL: http://127.0.0.1:8000/status-json.xsl
+      NSS_INTERVAL_MS: ${NSS_INTERVAL_MS:-1000}
+      NSS_HTTP_TIMEOUT_MS: ${NSS_HTTP_TIMEOUT_MS:-2000}
+      # So viele Mounts nennt nss einzeln mit ihrer Hörerzahl; daraus rechnet control die Hörer je Stream.
+      NSS_MAX_MOUNTS: ${NSS_MAX_MOUNTS:-500}
+      # Damit trennt nss die Hörer, bevor eas den Server entfernt: Erst dann stehen sie im Zugriffsprotokoll.
+      NSS_ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt; setup.sh erzeugt den Wert in .env.local}
+      NSS_INTERFACE_GONE_EXIT_SECONDS: ${NSS_INTERFACE_GONE_EXIT_SECONDS:-30}
+      NSS_TOKEN: ${NSS_TOKEN:?NSS_TOKEN fehlt in .env}
+    depends_on:
+      - icecast
+
+  # Dreht das Zugriffsprotokoll von Traefik und entfernt alte Dateien. Teilt den Prozessraum mit Traefik, damit USR1
+  # ankommt; Traefik öffnet die Datei danach neu.
+  logrotate:
+    <<: [*restart, *hardening]
+    network_mode: none
+    image: ${LOGROTATE_IMAGE:-alpine:3.22}
+    pid: service:traefik
+    command: ["/bin/sh", "/logrotate.sh"]
+    environment:
+      LOG_DIR: /logs
+      LOG_FILE: access.log
+      LOG_ROTATE_INTERVAL: ${LOG_ROTATE_INTERVAL:-3600}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-2}
+      LOG_ROTATE_PROCESS: traefik
+    volumes:
+      - ./logrotate.sh:/logrotate.sh:ro
+      - traefik-logs:/logs
+    depends_on:
+      - traefik
+
+  # Liefert das Zugriffsprotokoll an control. Puffert auf der Platte und liefert nach, wenn control nicht antwortet;
+  # das Hören hängt davon nicht ab.
+  vector:
+    <<: [*restart, *hardening]
+    image: ${VECTOR_IMAGE:-timberio/vector:0.64.0-alpine}
+    command: ["--config", "/etc/vector/vector.yaml"]
+    environment:
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: 'true'
+      NODE_NAME: ${EDGE_HOSTNAME:?EDGE_HOSTNAME fehlt in .env}
+      INGEST_TOKEN: ${EDGE_TOKEN:?EDGE_TOKEN fehlt in .env}
+      CONTROL_INGEST_URL: ${CONTROL_URL:?CONTROL_URL fehlt in .env}/api/ingest/access-log
+      VECTOR_BUFFER_MAX_BYTES: ${VECTOR_BUFFER_MAX_BYTES:-2147483648}
+      VECTOR_BATCH_MAX_EVENTS: ${VECTOR_BATCH_MAX_EVENTS:-1000}
+      VECTOR_MAX_FIELD_LENGTH: ${VECTOR_MAX_FIELD_LENGTH:-1000}
+      VECTOR_LOG: ${VECTOR_LOG_LEVEL:-warn}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8686/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    volumes:
+      - ./vector.yaml:/etc/vector/vector.yaml:ro
+      - traefik-logs:/logs:ro
+      - vector-data:/var/lib/vector
+    depends_on:
+      - traefik
+
+volumes:
+  traefik-logs:
+  icecast-logs:
+  vector-data:

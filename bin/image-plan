@@ -45,4 +45,6 @@ plan control control/docker/Dockerfile
 plan icecast icecast/Dockerfile icecast services .dockerignore
 plan balancer balancer/Dockerfile
 plan backup backup/Dockerfile
+plan nss nss/Dockerfile
+plan eas eas/Dockerfile
 printf 'images=%s\nbuilds=%s\n' "$images" "$builds"

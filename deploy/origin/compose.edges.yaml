@@ -1,0 +1,140 @@
+# Edge-Server: Consul (Stand der Knotengruppen und Knoten), eas (startet und entfernt Edge-Server je nach Auslastung) und
+# edge-certificate (reicht das Zertifikat der Edge-Domain von Traefik an control weiter). deploy.sh nimmt diese Datei
+# dazu, sobald EDGE_DOMAIN in .env steht. Einrichten: deploy/edge/README.md.
+services:
+  consul:
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: ${DOCKER_LOG_MAX_SIZE:-20m}
+        max-file: ${DOCKER_LOG_MAX_FILES:-5}
+    security_opt: &no-new-privileges
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # Erreichbar nur im Netz „edges“: control, worker, eas und der Verteiler sprechen Consul an, von außen niemand.
+    # Über „edge-checks“ prüft Consul, ob jeder Edge-Server antwortet; in diesem Netz liegt kein anderer Dienst.
+    networks: [edges, edge-checks]
+    image: ${CONSUL_IMAGE:-hashicorp/consul:1.21}
+    # Nutzer des Abbilds; so braucht der Start keine Rechte zum Wechseln des Nutzers.
+    user: ${CONSUL_USER:-100:1000}
+    # Ein einzelner Server ohne Verbund: Die Wege zwischen Consul-Servern bleiben im Container (-bind). In zwei Netzen
+    # fände Consul sonst mehrere Adressen und startete nicht. Die HTTP-Schnittstelle hört in den Netzen des Dienstes.
+    command: ["agent", "-server", "-bootstrap-expect=1", "-data-dir=/consul/data", "-bind=127.0.0.1", "-client=0.0.0.0", "-log-level=${CONSUL_LOG_LEVEL:-warn}"]
+    environment:
+      CONSUL_LOCAL_CONFIG: '{"disable_update_check": true}'
+      # Das Startskript des Abbilds wechselt sonst selbst zum Nutzer consul; ohne Sonderrechte scheitert das.
+      CONSUL_DISABLE_PERM_MGMT: 'true'
+    volumes:
+      - consul-data:/consul/data
+    healthcheck:
+      test: ["CMD", "consul", "members"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  eas:
+    restart: unless-stopped
+    logging: *logging
+    security_opt: *no-new-privileges
+    cap_drop: [ALL]
+    # Erreicht Consul und control im eigenen Netz und über das allgemeine Netz die Anbieter und die Edge-Server.
+    networks: [default, edges]
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-eas:${RADIO_VERSION:?RADIO_VERSION setzt deploy.sh}
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN}
+      EAS_EDGE_DOMAIN: ${EDGE_DOMAIN:?EDGE_DOMAIN fehlt in .env}
+      # Dorthin zeigt der Name eines abgebauten Edge-Servers, solange Hörer ihn noch im Zwischenspeicher haben.
+      EAS_DNS_REDIRECT_TARGET: ${EAS_DNS_REDIRECT_TARGET:-${ORIGIN_HOST:-origin.${PLATFORM_DOMAIN}}}
+      EAS_EDGE_NAME_PREFIX: ${EAS_EDGE_NAME_PREFIX:-edge}
+      EAS_CLOUD_PROVIDER: ${EAS_CLOUD_PROVIDER:-hetzner}
+      HCLOUD_TOKEN: ${HCLOUD_TOKEN:-}
+      EAS_HCLOUD_IMAGE: ${EAS_HCLOUD_IMAGE:-debian-13}
+      EAS_HCLOUD_SSH_KEYS: ${EAS_HCLOUD_SSH_KEYS:-}
+      EAS_DNS_PROVIDER: ${EAS_DNS_PROVIDER:-cloudflare}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+      EAS_DNS_TTL_SECONDS: ${EAS_DNS_TTL_SECONDS:-60}
+      CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_HTTP_TOKEN: ${CONSUL_HTTP_TOKEN:-}
+      EAS_NODE_GROUPS_KEY: ${EAS_NODE_GROUPS_KEY:-eas_node_groups}
+      EAS_NODE_STATE_PREFIX: ${EAS_NODE_STATE_PREFIX:-edge}
+      CONTROL_URL: http://control:8080
+      EAS_CONTROL_TOKEN: ${INTERNAL_TOKEN_EAS:?INTERNAL_TOKEN_EAS fehlt in .env}
+      EAS_NSS_TOKEN: ${EAS_NSS_TOKEN:?EAS_NSS_TOKEN fehlt in .env}
+      EAS_EDGE_SCHEME: ${EAS_EDGE_SCHEME:-https}
+      EAS_EDGE_PORT: ${EAS_EDGE_PORT:-443}
+      EAS_EDGE_CHECK_PATH: ${EAS_EDGE_CHECK_PATH:-/healthz}
+      EAS_TICK_SECONDS: ${EAS_TICK_SECONDS:-5}
+      EAS_RETRY_BACKOFF_SECONDS: ${EAS_RETRY_BACKOFF_SECONDS:-60}
+      EAS_HTTP_TIMEOUT_SECONDS: ${EAS_HTTP_TIMEOUT_SECONDS:-15}
+      EAS_NSS_RECONNECT_SECONDS: ${EAS_NSS_RECONNECT_SECONDS:-5}
+      EAS_SCALE_COOLDOWN_SECONDS: ${EAS_SCALE_COOLDOWN_SECONDS:-120}
+      EAS_REPORT_SECONDS: ${EAS_REPORT_SECONDS:-15}
+      EAS_CLOUD_SYNC_SECONDS: ${EAS_CLOUD_SYNC_SECONDS:-60}
+      EAS_RETIRE_FLUSH_SECONDS: ${EAS_RETIRE_FLUSH_SECONDS:-20}
+      EAS_EDGE_CHECK_INTERVAL_SECONDS: ${EAS_EDGE_CHECK_INTERVAL_SECONDS:-10}
+      EAS_EDGE_CHECK_TIMEOUT_SECONDS: ${EAS_EDGE_CHECK_TIMEOUT_SECONDS:-3}
+      EAS_PROVISION_TIMEOUT_SECONDS: ${EAS_PROVISION_TIMEOUT_SECONDS:-900}
+      EAS_NODE_LOST_SECONDS: ${EAS_NODE_LOST_SECONDS:-600}
+      EAS_STATS_MAX_AGE_SECONDS: ${EAS_STATS_MAX_AGE_SECONDS:-30}
+    depends_on:
+      consul:
+        condition: service_healthy
+      control:
+        condition: service_started
+
+  # Traefik holt und erneuert das Zertifikat für *.EDGE_DOMAIN und führt es in seiner Ablage. Dieser Dienst liest dort
+  # und legt Zertifikat samt Schlüssel für control ab; control liefert beides an die Edge-Server aus. Er läuft als root
+  # ohne Sonderrechte bis auf zwei: die Datei an den Nutzer von control übergeben und sie danach noch lesen.
+  edge-certificate:
+    restart: unless-stopped
+    logging: *logging
+    security_opt: *no-new-privileges
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    network_mode: none
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
+    user: "0:0"
+    entrypoint: ["php", "/app/bin/export-edge-certificate"]
+    environment:
+      EDGE_DOMAIN: ${EDGE_DOMAIN}
+      EDGE_CERTIFICATE_SOURCE: /acme/wildcard.json
+      EDGE_CERTIFICATE_RESOLVER: wildcard
+      EDGE_CERTIFICATE_FILE: /edge-cert/edge.pem
+      # Nutzer von control im Abbild.
+      EDGE_CERTIFICATE_OWNER: '10002'
+      EDGE_CERTIFICATE_INTERVAL_SECONDS: ${EDGE_CERTIFICATE_INTERVAL_SECONDS:-3600}
+    volumes:
+      - acme:/acme:ro
+      - edge-cert:/edge-cert
+
+  control:
+    networks: [edges]
+    volumes:
+      - edge-cert:/edge-cert:ro
+  # Der Worker gleicht die Knotengruppen regelmäßig mit Consul ab.
+  worker:
+    networks: [edges]
+  # Der Verteiler liest die gesunden, aktiven Edge-Server aus Consul und schickt Hörer dorthin, wo Bandbreite frei ist.
+  balancer:
+    networks: [edges]
+    environment:
+      CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_HTTP_TOKEN: ${CONSUL_HTTP_TOKEN:-}
+      BALANCER_EDGE_REFRESH_SECONDS: ${BALANCER_EDGE_REFRESH_SECONDS:-5}
+      BALANCER_EDGE_POOL_MAX_AGE_SECONDS: ${BALANCER_EDGE_POOL_MAX_AGE_SECONDS:-60}
+      BALANCER_EDGE_TIMEOUT_SECONDS: ${BALANCER_EDGE_TIMEOUT_SECONDS:-3}
+      BALANCER_EDGE_MIN_FREE_PERCENT: ${BALANCER_EDGE_MIN_FREE_PERCENT:-5}
+
+networks:
+  # Consul mit control, worker, eas und dem Verteiler; ohne Weg nach außen.
+  edges:
+    internal: true
+  # Weg nach außen für die Prüfungen von Consul; nur Consul liegt darin.
+  edge-checks:
+
+volumes:
+  consul-data:
+  edge-cert:

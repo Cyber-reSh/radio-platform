@@ -3,7 +3,8 @@
 # Eingänge und landen beim selben Port des Verteilers, das Zugriffsprotokoll enthält Hörer-Abrufe samt Parametern,
 # aber keine Oberfläche, und Traefik öffnet die Datei nach USR1 neu. Dazu die Adressen je Sender: <kürzel>.OUT_DOMAIN
 # geht über HTTP und HTTPS zum Verteiler, die Zuspielung über <kürzel>.INGEST_DOMAIN (TLS) und INGEST_LEGACY_PORT als
-# TCP zum Gateway, auch länger als die Lesefrist von Traefik.
+# TCP zum Gateway, auch länger als die Lesefrist von Traefik. Mit EDGE_DOMAIN holen Edge-Server die Streams angemeldet
+# unter /_edge/ ab, und Namen unter EDGE_DOMAIN landen beim Icecast des Origin.
 # Braucht Docker. Abbilder über TRAEFIK_IMAGE, PYTHON_IMAGE, ALPINE_IMAGE.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -31,6 +32,9 @@ backend='import http.server, threading
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = ("port=%d path=%s\n" % (self.server.server_address[1], self.path)).encode()
+        # control prüft die Zugangsdaten eines Edge-Servers; hier gilt genau ein Paar.
+        if self.path == "/api/edge/relay-auth" and self.headers.get("Authorization") != "Basic ZWRnZS1ub3JkLWExOnJlbGF5":
+            self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
 for port in (8080, 8000, 8040):
@@ -74,6 +78,7 @@ docker run -d --name "$RUN-traefik" --network "$RUN" --network-alias traefik -v 
   -e PLATFORM_DOMAIN=radio.test -e PLATFORM_HOST=stream.radio.test -e APP_HOST=app.radio.test -e ORIGIN_HOST=origin.radio.test \
   -e TRAEFIK_HSTS_SECONDS=100 -e "TRAEFIK_CSP=default-src 'self'; script-src 'self'; frame-ancestors 'none'" -e "LEGACY_LISTENER_PORTS=8040, 8000" -e 'ORIGIN_BLOCKED_PATH_REGEX=(?i)(\.xsl|/geheim)$' \
   -e OUT_DOMAIN=out.radio.test -e INGEST_DOMAIN=in.radio.test -e INGEST_LEGACY_PORT=8010 -e INGEST_GATEWAY_PORT=9000 \
+  -e EDGE_DOMAIN=edge.radio.test \
   --entrypoint sh "$TRAEFIK_IMAGE" -c "mkdir -p /etc/traefik && cat > /etc/traefik/dynamic.yml <<'YML'
 $(cat "$ORIGIN/traefik/dynamic.yml")
 YML
@@ -184,6 +189,48 @@ out="$(client wget -q -O - --no-check-certificate --header 'Host: wismar.out.rad
 [ "$out" = "port=8080 path=/player.js" ]
 report $? "player-datei über https" "$out"
 
+# Edge-Server (EDGE_DOMAIN): Sie holen Liste und Streams unter /_edge/ über HTTPS ab und melden sich dabei an.
+edge() { # edge PFAD [ANMELDUNG] → Antwort über HTTPS an der Origin-Adresse
+  client wget -q -O - --no-check-certificate -U 'Icecast-Relay/1.0' --header 'Host: origin.radio.test' \
+    ${2:+--header "Authorization: Basic $2"} "https://$RUN-traefik$1" 2>&1
+}
+edge_login=ZWRnZS1ub3JkLWExOnJlbGF5
+out="$(edge /_edge/admin/streamlist.txt "$edge_login")"
+[ "$out" = "port=8080 path=/api/edge/streamlist" ]
+report $? "edge: die liste der streams beantwortet control" "$out"
+out="$(edge '/_edge/visador/mp3' "$edge_login")"
+[ "$out" = "port=8000 path=/visador/mp3" ]
+report $? "edge: ein angemeldeter abruf erreicht den stream am icecast" "$out"
+out="$(edge '/_edge/visador/mp3')"
+! grep -q 'port=' <<< "$out" && grep -q '401' <<< "$out"
+report $? "edge: ohne anmeldung gibt es keinen stream" "$out"
+out="$(edge '/_edge/visador/mp3' ZnJlbWQ6ZmFsc2No)"
+! grep -q 'port=' <<< "$out"
+report $? "edge: falsche zugangsdaten bekommen keinen stream" "$out"
+for path in /_edge/admin/stats /_edge/admin/listclients; do
+  out="$(edge "$path" "$edge_login")"
+  ! grep -q 'path=/admin' <<< "$out"
+  report $? "edge: $path erreicht die verwaltung von icecast nicht" "$out"
+done
+out="$(client wget -q -O - -U 'Icecast-Relay/1.0' --header 'Host: origin.radio.test' --header "Authorization: Basic $edge_login" "http://$RUN-traefik/_edge/visador/mp3" 2>&1)"
+[ "$out" != "port=8000 path=/visador/mp3" ]
+report $? "edge: ohne tls gibt es den weg der relays nicht" "$out"
+# Namen unter EDGE_DOMAIN, die auf den Origin zeigen (abgebauter Edge-Server): derselbe Stream vom Icecast des Origin.
+out="$(get '/visador/mp3?src=app' edge-nord-a1.edge.radio.test 'Hoerer/5.0')"
+[ "$out" = "port=8000 path=/visador/mp3?src=app" ]
+report $? "edge: ein name unter EDGE_DOMAIN bekommt den stream vom origin" "$out"
+out="$(client wget -q -O - --no-check-certificate -U 'Hoerer/5.1' --header 'Host: edge-nord-a1.edge.radio.test' "https://$RUN-traefik/visador/aac" 2>&1)"
+[ "$out" = "port=8000 path=/visador/aac" ]
+report $? "edge: dasselbe über https" "$out"
+for path in /admin/stats /status-json.xsl /geheim; do
+  out="$(get "$path" edge-nord-a1.edge.radio.test 'Neugier/2.0')"
+  ! grep -q 'port=' <<< "$out"
+  report $? "edge: ein name unter EDGE_DOMAIN sperrt $path" "$out"
+done
+out="$(get '/visador/mp3' a.edge-nord-a1.edge.radio.test 'Hoerer/5.0')"
+! grep -q 'port=' <<< "$out"
+report $? "edge: zweite ebene unter EDGE_DOMAIN geht nirgends hin" "$out"
+
 # Zuspielung über TLS seit dem Start der Prüfungen (oben), über den Altport hier.
 wait "$source_pid"
 out="$(cat "$RESULTS/source")"
@@ -207,6 +254,11 @@ report $? "stream auf der hörer-adresse steht im protokoll" "$log"
 report $? "oberfläche steht nicht im protokoll" "$log"
 ! grep -q '"request_Host"\|"request_Accept' <<< "$log"
 report $? "übrige kopfzeilen fehlen" "$log"
+# Abrufe der Edge-Server sind Zubringer; gezählt wird, wer am Namen eines Edge-Servers zuhört.
+! grep -q '"RouterName":"edge-relay@file"\|"RouterName":"edge-streamlist@file"\|/api/edge/' <<< "$log"
+report $? "abrufe der edge-server stehen nicht im protokoll" "$log"
+grep -q '"RequestPath":"/visador/mp3?src=app"' <<< "$log" && grep -q '"RouterName":"edge-fallback-http@file"' <<< "$log"
+report $? "hörer an einem namen unter EDGE_DOMAIN stehen im protokoll" "$log"
 
 # Ein Traefik ohne ORIGIN_BLOCKED_PATH_REGEX (etwa der laufende Container, während beim Aktualisieren schon die neue
 # dynamic.yml im Ordner liegt) reicht die Origin-Adresse weiter durch: Die Regel hängt die Sperre nur mit Wert an.
@@ -226,6 +278,13 @@ report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX reicht streams weiter durch" "$
 out="$(bare /admin/stats)"
 ! grep -q 'port=' <<< "$out"
 report $? "origin ohne ORIGIN_BLOCKED_PATH_REGEX sperrt /admin weiter" "$out"
+# Ohne EDGE_DOMAIN gibt es weder den Weg der Relays noch Namen für Edge-Server.
+out="$(client wget -q -O - --no-check-certificate --header 'Host: origin.radio.test' --header "Authorization: Basic $edge_login" "https://$RUN-traefik-bare/_edge/visador/mp3" 2>&1)"
+[ "$out" != "port=8000 path=/visador/mp3" ]
+report $? "ohne EDGE_DOMAIN gibt es den weg der relays nicht" "$out"
+out="$(client wget -q -O - --header 'Host: edge-nord-a1.edge.radio.test' "http://$RUN-traefik-bare/visador/mp3" 2>&1)"
+! grep -q 'port=' <<< "$out"
+report $? "ohne EDGE_DOMAIN führt ein edge-name nirgends hin" "$out"
 # Ohne TRAEFIK_CSP (etwa der laufende Container beim Aktualisieren) antwortet die Oberfläche weiter, nur ohne die Kopfzeile.
 out="$(client wget -q -S -O - --no-check-certificate --header 'Host: app.radio.test' "https://$RUN-traefik-bare/api/me" 2>&1)"
 grep -q 'port=8080 path=/api/me' <<< "$out" && ! grep -qi 'Content-Security-Policy' <<< "$out"

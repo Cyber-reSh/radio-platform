@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Live\Application;
 
 use App\Alerts\Application\SourceDownCheck;
+use App\Edges\Application\EdgeListeners;
 use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
@@ -45,6 +46,7 @@ final readonly class LivePoller
         private SourceDownCheck $alerts,
         private CoverLookup $covers,
         private RecorderStatus $recorder,
+        private EdgeListeners $edges,
     ) {
     }
 
@@ -52,6 +54,8 @@ final readonly class LivePoller
     {
         $now = $this->clock->now();
         $mounts = $this->icecastListeners();
+        // Hörer an den Edge-Servern und deren Abrufe am Origin; ohne Edge-Server sind beide Listen leer.
+        $edges = $mounts !== null ? $this->edges->perMount($now) : ['listeners' => [], 'relays' => []];
         $agent = $this->agentStatus();
         $openFallbacks = $agent !== null ? $this->alerts->openFallbacks() : [];
         $day = $now->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d');
@@ -68,7 +72,8 @@ final readonly class LivePoller
                 $listeners = [];
                 foreach ($station->streams() as $stream) {
                     if ($stream->isEnabled()) {
-                        $listeners[$stream->template()->slug()] = $mounts[$stream->mount()] ?? 0;
+                        $mount = $stream->mount();
+                        $listeners[$stream->template()->slug()] = max(0, ($mounts[$mount] ?? 0) - ($edges['relays'][$mount] ?? 0)) + ($edges['listeners'][$mount] ?? 0);
                     }
                 }
                 $total = array_sum($listeners);

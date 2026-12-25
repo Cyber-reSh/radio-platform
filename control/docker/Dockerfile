@@ -26,6 +26,16 @@ WORKDIR /build
 COPY control/composer.json control/composer.lock control/symfony.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress --prefer-dist --ignore-platform-reqs
 
+# Paket mit den Dateien eines Edge-Servers (deploy/edge samt der Vector-Konfiguration und der Protokolldrehung des
+# Origin). control liefert es unter /api/edge/bundle an neue Edge-Server aus; so passen die Dateien immer zur Version.
+# Zeiten und Besitzer sind fest, damit gleicher Inhalt dieselbe Datei ergibt.
+FROM ${PHP_IMAGE} AS edge-bundle
+COPY deploy/edge/ /bundle/
+COPY deploy/origin/vector/vector.yaml deploy/origin/logrotate.sh /bundle/
+RUN rm -rf /bundle/tests /bundle/README.md /bundle/cloud-init.yaml.tmpl \
+ && chmod 0755 /bundle/setup.sh /bundle/icecast/entrypoint.sh \
+ && tar -czf /edge-bundle.tar.gz --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C /bundle .
+
 FROM ${PHP_IMAGE} AS app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg curl \
@@ -54,6 +64,7 @@ COPY VERSION ./VERSION
 COPY --from=vendor /build/vendor ./vendor
 COPY --from=frontend /build/public/app ./public/app
 COPY --from=frontend /build/public/player ./public/player
+COPY --from=edge-bundle /edge-bundle.tar.gz ./edge-bundle.tar.gz
 # check-platform-reqs bricht den Bau ab, wenn dem Abbild eine PHP-Erweiterung aus composer.json fehlt.
 # Der Zwischenspeicher liegt unter /app/cache im Abbild, nicht im Volume für /app/var: Jede Version bringt ihren eigenen mit.
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \

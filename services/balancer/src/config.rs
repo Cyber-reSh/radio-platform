@@ -26,6 +26,8 @@ pub struct Config {
     pub trusted_proxies: Vec<crate::proxy_protocol::Cidr>,
     /// Kurzzeitspeicher für Titel und Pegel aus control (EDGE_CACHE_*).
     pub edge: crate::edge::EdgeSettings,
+    /// Edge-Server für Hörer aus Consul (CONSUL_HTTP_ADDR, BALANCER_EDGE_*).
+    pub edges: crate::edge_pool::EdgePoolSettings,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
@@ -152,8 +154,50 @@ impl Config {
             max_body_bytes: count(&get, "EDGE_CACHE_MAX_BODY_BYTES", 65_536, 1024, 1_048_576)?,
         };
 
+        let consul_url = get("CONSUL_HTTP_ADDR")
+            .map(|raw| {
+                Url::parse(&raw)
+                    .ok()
+                    .filter(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
+                    .map(|u| u.as_str().trim_end_matches('/').to_owned())
+                    .ok_or_else(|| {
+                        format!("CONSUL_HTTP_ADDR muss eine Adresse mit http:// oder https:// sein, etwa http://consul:8500, ist aber „{raw}“. Leer lassen schaltet die Edge-Server ab.")
+                    })
+            })
+            .transpose()?;
+        let edge_service = get("BALANCER_EDGE_SERVICE").unwrap_or_else(|| "edge".into());
+        if edge_service.len() > 64
+            || !edge_service
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(format!(
+                "BALANCER_EDGE_SERVICE muss ein Name aus Kleinbuchstaben, Ziffern und Bindestrichen sein (höchstens 64 Zeichen), etwa edge, ist aber „{edge_service}“."
+            ));
+        }
+        let seconds = |name: &str, default: usize, min: usize, max: usize| {
+            count(&get, name, default, min, max).map(|n| Duration::from_secs(n as u64))
+        };
+        let edges = crate::edge_pool::EdgePoolSettings {
+            consul_url,
+            token: get("CONSUL_HTTP_TOKEN"),
+            service: edge_service,
+            refresh: seconds("BALANCER_EDGE_REFRESH_SECONDS", 5, 1, 300)?,
+            max_age: seconds("BALANCER_EDGE_POOL_MAX_AGE_SECONDS", 60, 5, 3600)?,
+            timeout: seconds("BALANCER_EDGE_TIMEOUT_SECONDS", 3, 1, 60)?,
+            min_free_percent: u8::try_from(count(
+                &get,
+                "BALANCER_EDGE_MIN_FREE_PERCENT",
+                5,
+                0,
+                90,
+            )?)
+            .unwrap_or(5),
+        };
+
         Ok(Self {
             edge,
+            edges,
             cors_expose: cors_expose.trim().to_owned(),
             trusted_proxies,
             ingest_listen,

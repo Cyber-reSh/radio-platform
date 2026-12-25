@@ -66,7 +66,9 @@ case "$args" in
     for s in traefik postgres control icecast encoder balancer logrotate vector; do
       if [ "${MOCK_UNHEALTHY:-}" = "$version" ] && [ "$s" = control ]; then echo "$s running unhealthy"; else echo "$s running healthy"; fi
     done
-    echo "worker running "; echo "recorder ${MOCK_RECORDER_STATE:-running} " ;;
+    echo "worker running "; echo "recorder ${MOCK_RECORDER_STATE:-running} "
+    # Dienste der Edge-Server (compose.edges.yaml); MOCK_EAS_STATE lässt eas ausfallen.
+    echo "consul running healthy"; echo "eas ${MOCK_EAS_STATE:-running healthy}"; echo "edge-certificate running " ;;
 esac
 exit 0
 MOCK
@@ -756,6 +758,61 @@ refused "BACKUP_KEEP_DAILY muss eine ganze Zahl von 1 bis 3650 sein" BACKUP_KEEP
 refused "BACKUP_CHECK_READ_PERCENT muss eine ganze Zahl von 1 bis 100 sein" BACKUP_CHECK_READ_PERCENT=101
 refused "BACKUP_MEMORY_LIMIT muss 0 (keine Grenze)" BACKUP_MEMORY_LIMIT=viel
 cp "$WORK/.env.saved" "$WORK/.env"
+
+# Edge-Server: Ohne EDGE_DOMAIN gehören Consul, eas und der Zertifikatsdienst nicht dazu. Mit EDGE_DOMAIN prüft render
+# die Werte, bevor sich etwas ändert.
+: > "$WORK/calls.log"; run deploy 0.5.1 > /dev/null 2>&1
+! grep -q 'compose.edges.yaml' "$WORK/calls.log"
+report $? "ohne EDGE_DOMAIN bleibt compose.edges.yaml außen vor" "$(grep -m 2 'compose.edges' "$WORK/calls.log")"
+edge_env() { cp "$WORK/.env.saved" "$WORK/.env"; printf '%s\n' EDGE_DOMAIN=edge.radio.example INTERNAL_TOKEN_EAS=0123456789abcdef0123456789abcdef EAS_NSS_TOKEN=fedcba9876543210fedcba98 HCLOUD_TOKEN=test-hcloud CLOUDFLARE_API_TOKEN=test-cf CLOUDFLARE_ZONE_ID=0123456789abcdef0123456789abcdef "$@" >> "$WORK/.env"; }
+edge_env; : > "$WORK/calls.log"; run deploy 0.6.0 > "$WORK/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep 'up -d' "$WORK/calls.log" | grep -q 'compose.edges.yaml' && grep ' pull' "$WORK/calls.log" | grep -q 'compose.edges.yaml'
+report $? "mit EDGE_DOMAIN holt und startet das ausrollen auch die dienste der edge-server" "$(cat "$WORK/out")"
+# Ohne fremde Abbilder (DEPLOY_UPDATE_BASE_IMAGES=0) nennt das Holen die Dienste der Plattform; Consul holt der Start.
+edge_env DEPLOY_UPDATE_BASE_IMAGES=0; : > "$WORK/calls.log"; run deploy 0.6.2 > "$WORK/out" 2>&1
+pull="$(grep ' pull' "$WORK/calls.log")"
+grep -q ' eas edge-certificate' <<< "$pull" && ! grep -q 'consul' <<< "$pull"
+report $? "eas und der zertifikatsdienst stehen in der liste der abbilder der plattform" "$pull"
+edge_env; : > "$WORK/calls.log"; out="$(MOCK_EAS_STATE='restarting ' run deploy 0.6.1 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && grep -q 'eas' <<< "$out"
+report $? "ein eas, der nicht läuft, gilt als fehlgeschlagenes ausrollen" "$out"
+edge_refused() {
+  local expected="$1"; shift
+  edge_env "$@"; out="$(run render 2>&1)"; rc=$?
+  [ "$rc" -ne 0 ] && grep -qF -- "$expected" <<< "$out"
+  report $? "edge-server: $* wird erklärt" "$out"
+}
+edge_env EAS_TICK_SECONDS=10 EAS_EDGE_NAME_PREFIX=kante EDGE_CERTIFICATE_INTERVAL_SECONDS=600 EAS_DNS_PROVIDER=mock CLOUDFLARE_ZONE_ID=; out="$(run render 2>&1)"
+report $? "edge-server: andere werte in den grenzen gelten" "$out"
+edge_refused "EDGE_DOMAIN muss eine Domain sein, etwa edge.radio.example, ist aber „Edge Domain“" "EDGE_DOMAIN=Edge Domain"
+edge_refused "INTERNAL_TOKEN_EAS fehlt oder ist kürzer als 16 Zeichen" INTERNAL_TOKEN_EAS=kurz
+edge_refused "EAS_NSS_TOKEN fehlt, ist kürzer als 16 Zeichen oder enthält andere Zeichen" 'EAS_NSS_TOKEN=mit$dollar-0123456789'
+edge_refused "EAS_NSS_TOKEN fehlt, ist kürzer als 16 Zeichen oder enthält andere Zeichen" EAS_NSS_TOKEN=
+edge_refused "HCLOUD_TOKEN fehlt" HCLOUD_TOKEN=
+edge_refused "CLOUDFLARE_API_TOKEN oder CLOUDFLARE_ZONE_ID fehlt" CLOUDFLARE_ZONE_ID=
+edge_refused "EAS_CLOUD_PROVIDER kennt hetzner und mock (Attrappe für den lokalen Lauf), ist aber „aws“" EAS_CLOUD_PROVIDER=aws
+edge_refused "EAS_DNS_PROVIDER kennt cloudflare und mock (Attrappe für den lokalen Lauf), ist aber „route53“" EAS_DNS_PROVIDER=route53
+edge_refused "EDGE_CERTIFICATE_INTERVAL_SECONDS muss eine ganze Zahl von 60 bis 86400 sein" EDGE_CERTIFICATE_INTERVAL_SECONDS=5
+edge_refused "BALANCER_EDGE_MIN_FREE_PERCENT muss eine ganze Zahl von 0 bis 90 sein" BALANCER_EDGE_MIN_FREE_PERCENT=95
+edge_refused "BALANCER_EDGE_POOL_MAX_AGE_SECONDS muss eine ganze Zahl von 5 bis 3600 sein" BALANCER_EDGE_POOL_MAX_AGE_SECONDS=2
+edge_refused "EDGE_ENV enthält den Eintrag „klein=1“" EDGE_ENV=klein=1
+edge_refused "EDGE_ENV darf EDGE_TOKEN nicht setzen" EDGE_ENV=ICECAST_MAX_CLIENTS=5000,EDGE_TOKEN=abc
+cp "$WORK/.env.saved" "$WORK/.env"
+# Jede Zahl der Edge-Dienste steht mit derselben Vorgabe in deploy.sh und in compose.edges.yaml.
+differences=""
+while read -r name default; do
+  grep -qE "number_setting $name $default " "$HERE/../deploy.sh" || differences+=" $name"
+done < <(sed -nE 's/^ +((EAS|EDGE|BALANCER_EDGE)_[A-Z_]+): \$\{(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+:-([0-9]+)\}$/\1 \4/p' "$HERE/../compose.edges.yaml")
+[ -z "$differences" ] && [ "$(grep -cE '^ +(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+: \$\{(EAS|EDGE|BALANCER_EDGE)_[A-Z_]+:-[0-9]+\}$' "$HERE/../compose.edges.yaml")" -ge 16 ]
+report $? "zahlen der edge-dienste haben in deploy.sh und compose.edges.yaml dieselbe vorgabe" "$differences"
+# Jede Einstellung aus compose.edges.yaml und jede neue für control steht in .env.example (RADIO_VERSION setzt deploy.sh).
+missing=""
+for name in $(grep -ohE '\$\{[A-Z0-9_]+' "$HERE/../compose.edges.yaml" | sed 's/^..//' | sort -u) EDGE_CONTROL_URL EDGE_ENV EDGE_ICECAST_IMAGE EDGE_NSS_IMAGE; do
+  [ "$name" != RADIO_VERSION ] || continue
+  grep -qE "^(# )?$name=" "$HERE/../.env.example" || missing+=" $name"
+done
+[ -z "$missing" ]
+report $? ".env.example beschreibt jede einstellung der edge-server" "$missing"
 # Jede Einstellung der Sicherung steht mit derselben Vorgabe in deploy.sh, compose.backup.yaml, im Skript des Abbilds
 # und in .env.example.
 root="$HERE/../../.."; differences=""

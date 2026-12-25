@@ -1,0 +1,18 @@
+[package]
+name = "nss-proto"
+version = "0.0.0"
+description = "gRPC-Schnittstelle für die Messwerte eines Edge-Servers (Bandbreite und Hörer)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+prost.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true

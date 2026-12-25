@@ -1,0 +1,120 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Legt das Wildcard-Zertifikat der Edge-Server samt Schlüssel als eine PEM-Datei ab, damit control es an die
+ * Edge-Server ausliefern kann. Traefik holt und erneuert das Zertifikat und führt es in seiner Ablage (acme.json);
+ * dieses Skript liest dort und schreibt nur, wenn sich etwas geändert hat. Es läuft ohne das Framework, weil es als
+ * eigener Dienst mit Leserecht auf die Ablage von Traefik startet.
+ *
+ * Umgebung:
+ *   EDGE_DOMAIN                         Domain der Edge-Server, etwa edge.radio.example (Pflicht)
+ *   EDGE_CERTIFICATE_SOURCE             Ablage von Traefik (Vorgabe /acme/wildcard.json)
+ *   EDGE_CERTIFICATE_RESOLVER           Name des Resolvers in der Ablage (Vorgabe wildcard)
+ *   EDGE_CERTIFICATE_FILE               Ziel (Vorgabe /edge-cert/edge.pem)
+ *   EDGE_CERTIFICATE_OWNER              Nutzer-ID, der die Datei gehören soll; leer lässt den Besitz, wie er ist
+ *   EDGE_CERTIFICATE_INTERVAL_SECONDS   Abstand der Prüfung, 60 bis 86400 (Vorgabe 3600)
+ * Aufruf: export-edge-certificate [--once]
+ */
+
+const EXIT_SETTINGS = 64;
+
+function env(string $name, string $default = ''): string
+{
+    $value = getenv($name);
+
+    return $value === false || trim($value) === '' ? $default : trim($value);
+}
+
+function stop(string $message, int $code): never
+{
+    fwrite(\STDERR, 'edge-certificate: '.$message."\n");
+    exit($code);
+}
+
+/** @return array{0: bool, 1: string} [geschafft, Meldung] */
+function export(string $domain, string $source, string $resolver, string $target, string $owner): array
+{
+    if (!is_file($source) || !is_readable($source)) {
+        return [false, \sprintf('Die Ablage %s (acme.json von Traefik) ist nicht lesbar. Traefik legt sie an, sobald es das erste Zertifikat geholt hat; prüfe EDGE_CERTIFICATE_SOURCE und das Volume acme.', $source)];
+    }
+    $store = json_decode((string) file_get_contents($source), true);
+    if (!is_array($store)) {
+        return [false, \sprintf('Die Ablage %s enthält kein lesbares JSON. Schreibt Traefik gerade, klappt der nächste Versuch.', $source)];
+    }
+    if (!isset($store[$resolver]) || !is_array($store[$resolver])) {
+        return [false, \sprintf('In %s gibt es keinen Resolver „%s“ (EDGE_CERTIFICATE_RESOLVER). Vorhanden: %s.', $source, $resolver, implode(', ', array_keys($store)) ?: 'keiner')];
+    }
+    $wanted = '*.'.$domain;
+    $pem = null;
+    foreach ((array) ($store[$resolver]['Certificates'] ?? []) as $entry) {
+        $names = [(string) ($entry['domain']['main'] ?? ''), ...array_map(strval(...), (array) ($entry['domain']['sans'] ?? []))];
+        if (!in_array($wanted, array_map(strtolower(...), $names), true)) {
+            continue;
+        }
+        $certificate = base64_decode((string) ($entry['certificate'] ?? ''), true);
+        $key = base64_decode((string) ($entry['key'] ?? ''), true);
+        if (is_string($certificate) && is_string($key) && str_contains($certificate, 'BEGIN CERTIFICATE') && str_contains($key, 'PRIVATE KEY')) {
+            $pem = rtrim($certificate)."\n".rtrim($key)."\n";
+        }
+    }
+    if ($pem === null) {
+        return [false, \sprintf('Traefik hat noch kein Zertifikat für %s. Es holt eines, sobald EDGE_DOMAIN in der .env des Origin steht und Traefik neu gestartet ist; prüfe „docker compose logs traefik“.', $wanted)];
+    }
+    if (is_file($target) && @file_get_contents($target) === $pem) {
+        return [true, \sprintf('Zertifikat für %s unverändert.', $wanted)];
+    }
+    $directory = dirname($target);
+    if (!is_dir($directory) && !@mkdir($directory, 0o755, true) && !is_dir($directory)) {
+        return [false, \sprintf('Der Ordner %s lässt sich nicht anlegen. Prüfe EDGE_CERTIFICATE_FILE und das Volume des Dienstes.', $directory)];
+    }
+    $temporary = $target.'.tmp'.getmypid();
+    if (@file_put_contents($temporary, $pem) === false) {
+        return [false, \sprintf('In %s lässt sich nicht schreiben. Prüfe die Rechte des Volumes.', $directory)];
+    }
+    chmod($temporary, 0o400);
+    if ($owner !== '' && !@chown($temporary, (int) $owner)) {
+        @unlink($temporary);
+
+        return [false, \sprintf('Die Datei lässt sich nicht an den Nutzer %s übergeben (EDGE_CERTIFICATE_OWNER). Der Dienst braucht dafür das Recht CHOWN.', $owner)];
+    }
+    if (!@rename($temporary, $target)) {
+        @unlink($temporary);
+
+        return [false, \sprintf('%s lässt sich nicht ersetzen. Prüfe die Rechte des Volumes.', $target)];
+    }
+
+    return [true, \sprintf('Zertifikat für %s nach %s geschrieben.', $wanted, $target)];
+}
+
+$domain = strtolower(env('EDGE_DOMAIN'));
+if (preg_match('~^(?=.{1,240}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$~', $domain) !== 1) {
+    stop(\sprintf('EDGE_DOMAIN „%s“ ist keine Domain. Erwartet wird die Domain der Edge-Server, etwa edge.radio.example.', env('EDGE_DOMAIN')), EXIT_SETTINGS);
+}
+$interval = env('EDGE_CERTIFICATE_INTERVAL_SECONDS', '3600');
+if (!ctype_digit($interval) || (int) $interval < 60 || (int) $interval > 86400) {
+    stop(\sprintf('EDGE_CERTIFICATE_INTERVAL_SECONDS muss zwischen 60 und 86400 liegen, ist aber „%s“.', $interval), EXIT_SETTINGS);
+}
+$owner = env('EDGE_CERTIFICATE_OWNER');
+if ($owner !== '' && !ctype_digit($owner)) {
+    stop(\sprintf('EDGE_CERTIFICATE_OWNER muss eine Nutzer-ID als Zahl sein, etwa 10002, ist aber „%s“.', $owner), EXIT_SETTINGS);
+}
+$arguments = [$domain, env('EDGE_CERTIFICATE_SOURCE', '/acme/wildcard.json'), env('EDGE_CERTIFICATE_RESOLVER', 'wildcard'), env('EDGE_CERTIFICATE_FILE', '/edge-cert/edge.pem'), $owner];
+
+if (in_array('--once', $argv, true)) {
+    [$ok, $message] = export(...$arguments);
+    $ok ? fwrite(\STDOUT, 'edge-certificate: '.$message."\n") : stop($message, 1);
+    exit(0);
+}
+$last = null;
+while (true) {
+    [$ok, $message] = export(...$arguments);
+    // Dieselbe Meldung erscheint einmal, damit das Protokoll lesbar bleibt.
+    if ($message !== $last) {
+        fwrite($ok ? \STDOUT : \STDERR, 'edge-certificate: '.$message."\n");
+        $last = $message;
+    }
+    sleep((int) $interval);
+}

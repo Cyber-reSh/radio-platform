@@ -1,4 +1,4 @@
-# Baut die öffentlichen Abbilder einer Version und legt sie in GHCR ab: control, icecast, balancer und backup.
+# Baut die öffentlichen Abbilder einer Version und legt sie in GHCR ab: control, icecast, balancer, backup, nss und eas.
 # Start durch release.yml (workflow_dispatch mit der neuen Version) oder durch ein Tag v*, das jemand mit eigenem Token setzt.
 # Das Encoder-Abbild enthält FDK-AAC und wird nicht verteilt: deploy.sh baut es auf dem Server aus dem Quelltext der
 # Version. Ein Paket, das mit dem GITHUB_TOKEN eines öffentlichen Repositorys hochgeladen wird, ist selbst öffentlich.

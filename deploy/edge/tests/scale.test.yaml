@@ -1,0 +1,44 @@
+# Zusatz für scale.sh: deploy/test/compose.yaml (Origin) mit deploy/origin/compose.edges.yaml (Consul, eas) und einer
+# Attrappe der Hetzner-Cloud. eas bestellt dort Server; scale.sh startet dafür Edge-Server als Container.
+services:
+  # Wie auf dem Origin: control und worker schreiben die Knotengruppen nach Consul.
+  control: &consul
+    environment:
+      CONSUL_HTTP_ADDR: http://consul:8500
+  worker: *consul
+
+  eas:
+    image: ${EAS_IMAGE:-radio-platform-eas:test}
+    environment:
+      HCLOUD_API_URL: http://fake-cloud:8080/v1
+    depends_on:
+      fake-cloud:
+        condition: service_healthy
+
+  edge-certificate:
+    image: ${CONTROL_IMAGE:-radio-platform-control:test}
+
+  # Hörer rufen den Verteiler unter dem Namen der Plattform auf.
+  traefik:
+    networks:
+      default:
+        aliases: [stream.radio.test]
+
+  fake-cloud:
+    image: ${TOOLS_IMAGE:-radio-platform-encoder-tools:test}
+    command: ["python3", "/opt/fake_cloud.py"]
+    environment:
+      FAKE_CLOUD_TOKEN: ${HCLOUD_TOKEN:?HCLOUD_TOKEN setzt scale.sh}
+      FAKE_CLOUD_STATE: /state
+      FAKE_CLOUD_SERVER_LIMIT: ${SCALE_CLOUD_SERVER_LIMIT:-10}
+    volumes:
+      - ../edge/tests/fake_cloud.py:/opt/fake_cloud.py:ro
+      - ${SCALE_CLOUD_DIR:?SCALE_CLOUD_DIR setzt scale.sh}:/state
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "-H", "Authorization: Bearer ${HCLOUD_TOKEN}", "http://127.0.0.1:8080/v1/servers"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  # Ablage der Zertifikate von Traefik; der Dienst edge-certificate läuft in diesem Test nicht.
+  acme:

@@ -1,0 +1,104 @@
+# Regeln von Traefik auf einem Edge-Server. Die Werte in doppelten geschweiften Klammern kommen aus der Umgebung des
+# Dienstes (compose.yaml). setup.sh fasst diese Datei an, sobald sich das Zertifikat ändert; Traefik liest dann beides neu.
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        # Zertifikat und Schlüssel der Edge-Domain in einer Datei, abgeholt bei control.
+        certFile: /certs/edge.pem
+        keyFile: /certs/edge.pem
+
+http:
+  routers:
+    # Hörer: alle Streams des Origin unter denselben Pfaden. Diese Abrufe stehen im Zugriffsprotokoll für die Statistik.
+    listen:
+      rule: PathPrefix(`/`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "EDGE_BLOCKED_PATH_REGEX" }}`)
+      entryPoints: [websecure]
+      service: icecast
+      middlewares: [hsts]
+      tls: {}
+    listen-http:
+      rule: PathPrefix(`/`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "EDGE_BLOCKED_PATH_REGEX" }}`)
+      entryPoints: [web]
+      service: icecast
+    # Prüfung für Consul: Der Server gilt als gesund, solange Icecast antwortet. Der Weg zum Origin zählt hier nicht,
+    # damit ein kurzer Ausfall dort keinen Edge-Server kostet.
+    health:
+      rule: Path(`/healthz`)
+      priority: 1000
+      entryPoints: [websecure]
+      service: icecast
+      middlewares: [health-path]
+      observability:
+        accessLogs: false
+      tls: {}
+    health-http:
+      rule: Path(`/healthz`)
+      priority: 1000
+      entryPoints: [web]
+      service: icecast
+      middlewares: [health-path]
+      observability:
+        accessLogs: false
+    # Messwerte für eas (gRPC). nss prüft das Kennwort aus NSS_TOKEN selbst.
+    stats:
+      rule: PathPrefix(`/nodestats.NodeStatsService/`)
+      priority: 1000
+      entryPoints: [websecure]
+      service: nss
+      observability:
+        accessLogs: false
+      tls: {}
+    stats-http:
+      rule: PathPrefix(`/nodestats.NodeStatsService/`)
+      priority: 1000
+      entryPoints: [web]
+      service: nss
+      observability:
+        accessLogs: false
+    # Weg von Icecast zum Origin: Liste der Streams und die Streams selbst, angemeldet mit den Zugangsdaten des Servers.
+    upstream:
+      rule: PathPrefix(`/`)
+      entryPoints: [upstream]
+      service: origin
+      middlewares: [relay-prefix, relay-auth]
+      observability:
+        accessLogs: false
+
+  middlewares:
+    hsts:
+      headers:
+        stsSeconds: {{ env "EDGE_HSTS_SECONDS" }}
+        stsIncludeSubdomains: false
+    # Eine feste Datei von Icecast: Die Antwort zeigt, dass Icecast Anfragen bedient, und nennt weder Streams noch Hörer.
+    health-path:
+      replacePath:
+        path: /style.css
+    # Unter diesem Pfad nimmt der Origin Relays an und zählt sie nicht als Hörer.
+    relay-prefix:
+      addPrefix:
+        prefix: /_edge
+    relay-auth:
+      headers:
+        customRequestHeaders:
+          Authorization: 'Basic {{ env "RELAY_AUTH" }}'
+
+  services:
+    icecast:
+      loadBalancer:
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: http://icecast:8000
+    # nss teilt sich das Netz mit Icecast und ist deshalb unter dessen Namen erreichbar.
+    nss:
+      loadBalancer:
+        servers:
+          - url: h2c://icecast:6000
+    origin:
+      loadBalancer:
+        passHostHeader: false
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: '{{ env "ORIGIN_URL" }}'

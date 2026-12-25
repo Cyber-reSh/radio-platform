@@ -13,6 +13,18 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+/// Ohne Adresse von Consul: Diese Tests laufen ohne Edge-Server.
+fn no_edges() -> Arc<balancer::edge_pool::EdgePool> {
+    let config = balancer::config::Config::from_lookup(|name| match name {
+        "PLATFORM_HOST" => Some("stream.radio.example".into()),
+        "CONTROL_URL" => Some("http://127.0.0.1:9".into()),
+        "CONTROL_TOKEN" => Some("test".into()),
+        _ => None,
+    })
+    .unwrap();
+    Arc::new(balancer::edge_pool::EdgePool::new(config.edges))
+}
+
 async fn serve(app: Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -60,6 +72,7 @@ async fn balancer(table: Option<RoutingTable>) -> (SocketAddr, SharedTable) {
         trusted_proxies: trusted("127.0.0.0/8"),
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
+        edges: no_edges(),
     };
     (serve(router(state)).await, shared)
 }
@@ -110,6 +123,7 @@ async fn forwarded_for(trusted_list: &str, header_value: Option<&str>) -> String
         trusted_proxies: trusted(trusted_list),
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
+        edges: no_edges(),
     }))
     .await;
     let mut request = client()
@@ -365,6 +379,7 @@ async fn shoutcast_status_asks_control_for_the_stream_of_the_sid() {
         trusted_proxies: trusted("127.0.0.0/8"),
         edge: edge_cache(),
         control_timeout: Duration::from_secs(2),
+        edges: no_edges(),
     }))
     .await;
     let response = get_with_host(addr, "visador.out.radio.example", "/stats?sid=1").await;

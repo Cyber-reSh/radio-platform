@@ -17,7 +17,7 @@ function "cache_to" {
 }
 
 group "encoder-check" { targets = ["liquidsoap", "icecast", "tools"] }
-group "e2e" { targets = ["control", "encoder", "icecast", "balancer", "tools"] }
+group "e2e" { targets = ["control", "encoder", "icecast", "balancer", "tools", "nss"] }
 
 target "liquidsoap" {
   dockerfile = "encoder/Dockerfile"
@@ -61,4 +61,23 @@ target "backup" {
   tags       = ["radio-platform-backup:${TAG}"]
   cache-from = cache_from(["backup"])
   cache-to   = cache_to("backup")
+}
+target "nss" {
+  dockerfile = "nss/Dockerfile"
+  tags       = ["radio-platform-nss:${TAG}"]
+  cache-from = cache_from(["nss"])
+  cache-to   = cache_to("nss")
+}
+target "eas" {
+  dockerfile = "eas/Dockerfile"
+  tags       = ["radio-platform-eas:${TAG}"]
+  cache-from = cache_from(["eas"])
+  cache-to   = cache_to("eas")
+}
+# Lastgenerator für deploy/edge/tests/scale.sh; bleibt auf dem Rechner, der den Lasttest fährt.
+target "loadgen" {
+  dockerfile = "loadgen/Dockerfile"
+  tags       = ["radio-platform-loadgen:${TAG}"]
+  cache-from = cache_from(["loadgen"])
+  cache-to   = cache_to("loadgen")
 }

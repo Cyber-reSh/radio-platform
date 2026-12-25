@@ -30,7 +30,7 @@ x-control-env: &control-env
   INTERNAL_TOKEN_ENCODER: ${INTERNAL_TOKEN_ENCODER:?INTERNAL_TOKEN_ENCODER fehlt in .env}
   INTERNAL_TOKEN_BALANCER: ${INTERNAL_TOKEN_BALANCER:?INTERNAL_TOKEN_BALANCER fehlt in .env}
   INTERNAL_TOKEN_TRAEFIK: ${INTERNAL_TOKEN_TRAEFIK:?INTERNAL_TOKEN_TRAEFIK fehlt in .env}
-  # Knoten mit Zugriffsprotokoll; Edges kommen in Phase 2 dazu.
+  # Knoten mit Zugriffsprotokoll. Edge-Server melden sich mit ihrem eigenen Token, das control ihnen ausstellt.
   INGEST_TOKENS: ${NODE_NAME:-origin}=${INGEST_TOKEN:?INGEST_TOKEN fehlt in .env}
   GEOIP_DIR: /geoip
   GEOIP_CITY_URL: ${GEOIP_CITY_URL:-https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz}
@@ -65,6 +65,18 @@ x-control-env: &control-env
   # ihren Stand und meldet den Betreibern, wenn sie ausbleibt.
   BACKUP_ENABLED: ${BACKUP_REPOSITORY:+1}
   BACKUP_STATUS_FILE: /backup-state/status.json
+  # Edge-Server (compose.edges.yaml, aktiv mit EDGE_DOMAIN): control führt die Knotengruppen, legt sie für eas in Consul
+  # ab, stellt jedem Edge-Server Zugangsdaten aus und liefert ihm Dateien, Einstellungen und das Zertifikat.
+  CONSUL_HTTP_ADDR: ${EDGE_DOMAIN:+http://consul:8500}
+  CONSUL_HTTP_TOKEN: ${CONSUL_HTTP_TOKEN:-}
+  EAS_NODE_GROUPS_KEY: ${EAS_NODE_GROUPS_KEY:-eas_node_groups}
+  INTERNAL_TOKEN_EAS: ${INTERNAL_TOKEN_EAS:-}
+  EDGE_CONTROL_URL: ${EDGE_CONTROL_URL:-https://${APP_HOST:-app.${PLATFORM_DOMAIN}}}
+  EDGE_IMAGE_REGISTRY: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}
+  EDGE_ICECAST_IMAGE: ${EDGE_ICECAST_IMAGE:-}
+  EDGE_NSS_IMAGE: ${EDGE_NSS_IMAGE:-}
+  EDGE_ENV: ${EDGE_ENV:-}
+  EDGE_CERTIFICATE_FILE: /edge-cert/edge.pem
 
 # Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
 x-hardening: &hardening
@@ -161,6 +173,8 @@ services:
       INGEST_DOMAIN: ${INGEST_DOMAIN:-in.${PLATFORM_DOMAIN}}
       INGEST_LEGACY_PORT: ${INGEST_LEGACY_PORT:-8000}
       INGEST_GATEWAY_PORT: ${INGEST_GATEWAY_PORT:-9000}
+      # Mit einer Domain für Edge-Server kommen deren Wege dazu (traefik/dynamic.yml), und Traefik holt ihr Zertifikat.
+      EDGE_DOMAIN: ${EDGE_DOMAIN:-}
     ports:
       - "80:80"
       - "443:443"

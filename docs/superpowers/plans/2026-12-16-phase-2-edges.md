@@ -156,8 +156,13 @@ Docker Compose auf dem Edge, Icecast 2.4 als Relay.
   Abbruch neu, misst Abbrüche)
 - Neu: `deploy/edge/tests/scale.md` (Ablauf und Kosten des Lasttests in der Hetzner Cloud)
 
-- [ ] Schritt 1: Lokaler Lauf mit Attrappe als Cloud: 3 Edges als Container, Last steigt und fällt, EAS skaliert hoch
+- [x] Schritt 1: Lokaler Lauf mit Attrappe als Cloud: 3 Edges als Container, Last steigt und fällt, EAS skaliert hoch
   und runter, kein Hörer bricht ab, Statistik zählt je Hörer eine Sitzung.
+  Ergebnis vom 25.12.2026 (`deploy/edge/tests/scale.sh`, 36 Prüfungen): 30 Hörer in vier Wellen, drei Server, zwei
+  davon wieder entfernt. 19 Hörer zogen um, längste Pause 865 ms, kein Hörer länger als 15 Sekunden ohne Ton. Die
+  Statistik führt 30 Sitzungen und kennt die Verbindungen aller drei Server. Dazu gehört Aufgabe 7a: EAS bittet einen
+  Server vor dem Löschen, seine Hörer zu trennen (`EAS_RETIRE_FLUSH_SECONDS`); ohne diesen Schritt fehlten die
+  Verbindungen der gelöschten Server in der Statistik (Gegenprobe mit `EAS_RETIRE_FLUSH_SECONDS=0`).
 - [ ] Schritt 2: Braucht dich: Kosten des Laufs in der Hetzner Cloud nennen und Zustimmung abwarten.
 - [ ] Schritt 3: Lauf in der Hetzner Cloud, Ergebnis im Plan und im Serverprotokoll.
 - [ ] Schritt 4: Pull Request „Edge-Server“ (`--label minor`), Auto-fix, mergen bei grüner CI, ausrollen.
