@@ -64,6 +64,16 @@ final class StatsControllerTest extends ApiTestCase
         self::assertSame('DE;Schleswig-Holstein;1;0,50;30,0;21,3', $lines[2]);
     }
 
+    public function testCsvNamesListenersWithoutSite(): void
+    {
+        $this->login($this->createUser());
+        $this->client->request('GET', '/api/stations/visador/stats.csv?from=2026-12-01&to=2026-12-01&group=site');
+        $this->assertStatus(200);
+        $lines = explode("\r\n", trim((string) $this->client->getResponse()->getContent()));
+        self::assertStringStartsWith("\u{FEFF}Webseite;Sitzungen;", $lines[0]);
+        self::assertStringStartsWith('direkt oder unbekannt;3;', $lines[1]);
+    }
+
     public function testCsvOfWeekdayGridNamesDays(): void
     {
         $this->login($this->createUser());

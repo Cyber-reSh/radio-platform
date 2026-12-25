@@ -5,7 +5,7 @@ import { icons } from './icons'
 import { Meter } from './meter'
 import { t } from './strings'
 import { css } from './styles'
-import type { NowPlayingData, PlaybackState, PlayerConfig, PlayerForm, Track } from './types'
+import type { NowPlayingData, PlaybackState, PlayerConfig, PlayerForm, StreamInfo, Track } from './types'
 
 const TEMPLATE = `
 <div class="rp" part="player">
@@ -120,7 +120,7 @@ export class RadioPlayer extends HTMLElement {
     const o = cfg.options
     const primary = (o.stream ? cfg.streams[o.stream] : null) ?? null
     const fallback = o.fallback_stream ? (cfg.streams[o.fallback_stream] ?? null) : null
-    this.stream = new StreamPlayer(this.audio, primary, fallback, cfg.timing.retry_delays, (state) => this.renderState(state), cfg.timing.decode_retries ?? 0)
+    this.stream = new StreamPlayer(this.audio, this.withSite(primary), this.withSite(fallback), cfg.timing.retry_delays, (state) => this.renderState(state), cfg.timing.decode_retries ?? 0)
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     this.meter = o.meter === 'off' ? null : new Meter(this.el<HTMLCanvasElement>('.meter'), o.meter, cfg.timing.meter_probe_ms, cfg.levels_url, cfg.timing.levels_poll_ms, () => this.dropAnalysis(), () => this.meterColor(), reduced)
     const stored = Number(safeStorage()?.getItem(this.volumeKey()) ?? NaN)
@@ -141,6 +141,23 @@ export class RadioPlayer extends HTMLElement {
       this.feed = new Feed(cfg.now_playing_url, cfg.timing.poll_seconds, (data) => { this.data = data; this.renderTrack() })
       this.feed.start()
     }
+  }
+
+  /** Webseite für die Statistik: die einbettende Seite; im eigenen Fenster die, die es geöffnet hat. */
+  private site(): string {
+    return this.form() === 'popup' ? (new URLSearchParams(location.search).get('site') ?? '') : location.hostname
+  }
+
+  private withSite(stream: StreamInfo | null): StreamInfo | null {
+    return stream && { ...stream, url: this.siteUrl(stream.url) }
+  }
+
+  private siteUrl(address: string): string {
+    const site = this.site()
+    if (site === '') return address
+    const url = new URL(address)
+    url.searchParams.set('site', site)
+    return url.toString()
   }
 
   private teardown(): void {
@@ -266,8 +283,9 @@ export class RadioPlayer extends HTMLElement {
   private openPopup(): void {
     if (!this.cfg) return
     this.stream?.stop()
-    const win = window.open(this.cfg.popup_url, `radio-player-${this.cfg.id}`, 'popup,width=400,height=720')
-    if (!win) location.href = this.cfg.popup_url
+    const url = this.siteUrl(this.cfg.popup_url)
+    const win = window.open(url, `radio-player-${this.cfg.id}`, 'popup,width=400,height=720')
+    if (!win) location.href = url
   }
 
   private setCollapsed(on: boolean): void {

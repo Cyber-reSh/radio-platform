@@ -24,17 +24,17 @@ use Psr\Clock\ClockInterface;
  * - Einzelne Hörer: Durchschnitt über die Tage, Wochen und Monate mit Hörern, die im Zeitraum beginnen. Laufende zählen
  *   nicht mit, weil ihnen noch Hörer fehlen; gibt es nur einen laufenden, steht sein Stand da (listeners_running).
  * - Sendungen: Termine aus dem Sendeplan, gemessen direkt an den Sitzungen; Hörer je Termin im Durchschnitt.
- * - Player, Gerät und Stadt kommen aus den Sitzungen selbst (Aufbewahrung retention.session_months), alles andere aus
+ * - Player, Gerät, Webseite und Stadt kommen aus den Sitzungen selbst (Aufbewahrung retention.session_months), alles andere aus
  *   den Stundenwerten.
  */
 final readonly class KpiQuery
 {
-    public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'city', 'show'];
+    public const GROUPS = ['hour', 'day', 'weekday', 'region', 'channel', 'stream', 'player', 'device', 'site', 'city', 'show'];
     /** Länge der Abschnitte in stats_quarter_hours, in Sekunden. */
     private const QUARTER = 900;
     /** Sitzungen, die im Zeitraum liefen: darin begonnene und an seinem Anfang (Parameter) weiterlaufende. */
     private const ACTIVE = 'COALESCE(sum(sessions), 0) + COALESCE(sum(carried_sessions) FILTER (WHERE hour = ?), 0)';
-    private const SESSION_GROUPS = ['player' => ['player'], 'device' => ['device'], 'city' => ['country', 'region', 'city']];
+    private const SESSION_GROUPS = ['player' => ['player'], 'device' => ['device'], 'site' => ['site'], 'city' => ['country', 'region', 'city']];
     private const HOURLY_GROUPS = ['region' => ['country', 'region'], 'channel' => ['channel'], 'stream' => ['stream_id']];
 
     public function __construct(
@@ -165,7 +165,7 @@ final readonly class KpiQuery
             'day' => $this->timeline($filter, 'day'),
             'weekday' => $this->weekdays($filter),
             'region', 'channel', 'stream' => $this->hourlyBreakdown($filter, self::HOURLY_GROUPS[$group]),
-            'player', 'device', 'city' => $this->sessionBreakdown($filter, self::SESSION_GROUPS[$group]),
+            'player', 'device', 'site', 'city' => $this->sessionBreakdown($filter, self::SESSION_GROUPS[$group]),
             'show' => $this->shows($filter),
             default => throw new \InvalidArgumentException(\sprintf('Unbekannte Gruppierung „%s“.', $group)),
         };

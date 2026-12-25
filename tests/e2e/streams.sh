@@ -384,11 +384,11 @@ report $? "traefik bekommt ohne geprüfte domain keine router" "$out"
 api PATCH /api/settings/stats.min_session_duration '{"value":2}' >/dev/null
 report $? "mindestdauer einer sitzung auf 2 sekunden gestellt"
 tools sh -c '
-  listen() { curl -s -o /dev/null --max-time "$1" -A "$2" -H "Host: origin.radio.test" "http://traefik$3"; }
+  listen() { curl -s -o /dev/null --max-time "$1" -A "$2" -H "Host: origin.radio.test" -H "Referer:$4" "http://traefik$3"; }
   curl -s -o /dev/null --max-time 5 -H "Host: stream.radio.test" "http://traefik/e2e/aac-low?src=web"
-  listen 8 "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" "/e2e/aac-high?src=web" &
-  listen 8 "RadioApp/2.1 (Android 14)" "/e2e/mp3?src=app" &
-  listen 3 "VLC/3.0.20 LibVLC/3.0.20" "/e2e/aac-low?src=tunein" &
+  listen 8 "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" "/e2e/aac-high?src=web" " https://www.zeitung.example/radio?leser=7" &
+  listen 8 "RadioApp/2.1 (Android 14)" "/e2e/mp3?src=app&site=sender.example" " https://stream.radio.test/" &
+  listen 3 "VLC/3.0.20 LibVLC/3.0.20" "/e2e/aac-low?src=tunein" "" &
   wait'
 report 0 "drei hörer über traefik (8 s, 8 s, abbruch nach 3 s)"
 sessions_ready() { [ "$(sql "select count(*) from stats_sessions")" -ge 3 ] && [ "$(sql "select count(*) from stats_dirty_hours")" -eq 0 ]; }
@@ -407,6 +407,10 @@ report $? "verbreitungswege aus ?src=: app, tunein, web" "$(printf '%s' "$stats"
 players="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=player")"
 printf '%s' "$players" | json 'len(d["rows"]) == 3' | grep -qx True
 report $? "drei player erkannt" "$(printf '%s' "$players" | json '[(r.get("player"), r["sessions"]) for r in d["rows"]]')"
+sites="$(api GET "/api/stations/e2e/stats?from=$today&to=$today&group=site")"
+printf '%s' "$sites" | json 'sorted((r["site"], r["sessions"]) for r in d["rows"]) == [("", 1), ("sender.example", 1), ("zeitung.example", 1)]' | grep -qx True \
+  && [ "$(sql "select count(*) from stats_sessions where referer is not null")" -eq 0 ]
+report $? "zwei webseiten mit player, von der adresse bleibt nur der name" "$(printf '%s' "$sites" | json '[(r.get("site"), r["sessions"]) for r in d["rows"]]')"
 
 # Überbrückung bei einem Neustart des Encoders (Issue 96): Der Agent legt je Format Stille ins Volume /standby, der
 # Speiser im Icecast-Container hält damit je Stream einen versteckten Ausweich-Mount. Startet Liquidsoap neu, zieht

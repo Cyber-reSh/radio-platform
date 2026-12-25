@@ -22,6 +22,7 @@ const GROUPS: { key: string; label: string; definition: string }[] = [
   { key: 'region', label: 'Regionen', definition: 'Bundesland oder Region nach der Adresse des Hörers. Die Adresse selbst wird danach verworfen.' },
   { key: 'city', label: 'Städte', definition: 'Stadt nach der Adresse des Hörers; bei Mobilfunk oft der Ort des Netzknotens.' },
   { key: 'channel', label: 'Verbreitungswege', definition: 'Parameter src im Link, sonst erkannt an Referer und Player.' },
+  { key: 'site', label: 'Webseiten', definition: 'Die Webseite, auf der der Player eingebaut ist. Apps, Radiogeräte und direkte Links nennen keine und stehen als „direkt oder unbekannt“.' },
   { key: 'stream', label: 'Streams', definition: 'Der Stream, mit dem eine Sitzung begann.' },
   { key: 'player', label: 'Player', definition: 'Erkannt am User-Agent der Verbindung.' },
   { key: 'device', label: 'Geräte', definition: 'Geräteart nach dem User-Agent der Verbindung.' },

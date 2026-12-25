@@ -21,7 +21,7 @@ use Doctrine\DBAL\Connection;
  */
 final readonly class SessionBuilder
 {
-    private const FEATURES = ['country', 'region', 'city', 'asn', 'user_agent', 'referer', 'channel', 'player', 'device', 'excluded_reason'];
+    private const FEATURES = ['country', 'region', 'city', 'asn', 'user_agent', 'site', 'channel', 'player', 'device', 'excluded_reason'];
 
     public function __construct(private Connection $db, private SettingsRegistry $settings)
     {

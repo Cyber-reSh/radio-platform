@@ -62,10 +62,12 @@ final class AccessLogProcessorTest extends ApiTestCase
         self::assertSame($this->streamId('mp3'), $legacy['stream_id'], 'Alias auf Port 8040');
         self::assertSame('Winamp', $legacy['player']);
         self::assertSame('Lübeck', $legacy['city']);
-        self::assertNull($legacy['referer']);
+        self::assertNull($legacy['site']);
 
         $web = $this->row('203.0.113.11');
         self::assertSame('radiode', $web['channel'], 'Referer radio.de');
+        self::assertSame('radio.de', $web['site']);
+        self::assertNull($web['referer'], 'Die volle Adresse der Webseite bleibt nicht gespeichert.');
         self::assertSame('Edge', $web['player']);
         self::assertSame('Rechner', $web['device']);
         self::assertSame($this->streamId('aac-low'), $web['stream_id']);
@@ -76,6 +78,7 @@ final class AccessLogProcessorTest extends ApiTestCase
         // Jede Adresse ist ein eigener Hörer: sechs Sitzungen, gezählt ohne curl.
         self::assertSame(6, $this->db()->fetchOne('SELECT count(*) FROM stats_sessions'));
         self::assertSame(5, $this->db()->fetchOne('SELECT count(*) FROM stats_sessions WHERE counted'));
+        self::assertSame(['radio.de'], $this->db()->fetchFirstColumn('SELECT site FROM stats_sessions WHERE site IS NOT NULL'));
     }
 
     public function testIpIsNeverStored(): void

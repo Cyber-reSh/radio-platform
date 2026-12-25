@@ -214,6 +214,7 @@ export function rowLabel(row: StatsRow, group: string, names: Record<string, str
     case 'city': return parts(['city', 'region'])
     case 'channel': return names[String(row.channel ?? '')] ?? parts(['channel'])
     case 'show': return String(row.show ?? 'unbekannt')
+    case 'site': return String(row.site ?? '') || 'direkt oder unbekannt'
     default: return parts([group])
   }
 }
