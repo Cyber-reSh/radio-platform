@@ -47,6 +47,7 @@ export const ACTIONS: Record<string, string> = {
   'station.alert_channel_removed': 'Kanal für Alarme entfernt',
   'station.alert_channel_tested': 'Test-Alarm über einen Kanal verschickt',
   'station.recording_changed': 'Mitschnitt eingestellt',
+  'station.schedule_publication_changed': 'Sendeplan für Hörer freigegeben oder abgeschaltet',
   'recording.excerpt_downloaded': 'Ausschnitt aus dem Mitschnitt geholt',
   'station.host_added': 'Eigene Domain hinzugefügt',
   'station.host_checked': 'Eigene Domain geprüft',

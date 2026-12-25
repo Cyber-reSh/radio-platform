@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Stats\Application;
 
 use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\PlatformConfig;
 
 /**
  * Name der Webseite, über die jemand hört. Der Player nennt sie selbst im Parameter `site`, denn sein eigenes Fenster
  * liegt auf einer Adresse der Plattform; sonst gilt der Referer. Behalten wird nur der Name: Pfad und Parameter einer
- * Adresse können Persönliches enthalten. Apps, Rechner im Haus und IP-Adressen sind keine Webseiten.
+ * Adresse können Persönliches enthalten. Apps, Rechner im Haus und IP-Adressen sind keine Webseiten, ebenso die
+ * Hörer-Adressen: Dort liegt das Fenster des Players, wenn es ohne Webseite geöffnet wurde.
  */
 final readonly class ListeningSite
 {
@@ -17,13 +19,13 @@ final readonly class ListeningSite
     /** Längster Hostname nach RFC 1035, zugleich die Breite der Spalte. */
     private const MAX_LENGTH = 253;
 
-    public function __construct(private SettingsRegistry $settings)
+    public function __construct(private SettingsRegistry $settings, private PlatformConfig $platform)
     {
     }
 
     public function of(ParsedAccess $access): ?string
     {
-        return $this->name($access->query[self::PARAMETER] ?? '') ?? $this->name(self::host($access->referer ?? ''));
+        return $this->name($access->query[self::PARAMETER] ?? '', $access->host) ?? $this->name(self::host($access->referer ?? ''), $access->host);
     }
 
     private static function host(string $address): string
@@ -31,9 +33,12 @@ final readonly class ListeningSite
         return preg_match('~^https?://~i', $address) === 1 ? (string) parse_url($address, \PHP_URL_HOST) : '';
     }
 
-    private function name(string $host): ?string
+    private function name(string $host, string $listenerHost): ?string
     {
         $host = rtrim(mb_strtolower($host), '.');
+        if ($host === mb_strtolower($listenerHost) || $this->platform->stationSlugFromOutHost($host) !== null) {
+            return null;
+        }
         // Die Endung beginnt mit einem Buchstaben; damit fallen auch IP-Adressen heraus.
         if (\strlen($host) > self::MAX_LENGTH || preg_match('~^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$~', $host) !== 1) {
             return null;

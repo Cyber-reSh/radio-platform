@@ -455,6 +455,9 @@ control-Abbild (Dateifähigkeit des Programms) einzelne Fähigkeiten zurück. Ge
   so lange weiter. Ein langsames control hält die Hörer nicht auf: Je Sender wartet höchstens eine Abfrage darauf,
   und nach einem Fehlschlag fragt der Verteiler für `EDGE_CACHE_ERROR_TTL` nicht erneut. Die Grenzen des Verteilers stehen als `EDGE_CACHE_*` in `.env`; `EDGE_CACHE_MAX_ENTRIES=0` ist
   der Rückweg, bei dem der Verteiler control bei jeder Abfrage fragt.
+- Der Sendeplan für Hörer liegt unter `/player/schedule` und `/player/schedule.json`. Er antwortet mit 404, bis der
+  Sender ihn freigibt. Browser halten ihn so lange, wie „Zwischenspeicher des öffentlichen Sendeplans“ angibt; so spät
+  kommt eine Änderung am Plan höchstens an.
 - Die Player-Datei baut das control-Abbild mit; die CI bricht ab, wenn sie gepackt größer als `PLAYER_MAX_GZIP_BYTES`
   (Vorgabe 30 KB) wird.
 - Der Verteiler sendet auf jeder Antwort `Access-Control-Allow-Origin: *` und die Kopfzeilen aus `CORS_EXPOSE_HEADERS`,

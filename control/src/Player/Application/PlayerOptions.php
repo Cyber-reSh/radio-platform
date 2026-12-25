@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Player\Application;
 
 use App\Delivery\Domain\CustomHost;
+use App\Player\Domain\PlayerWidget;
 use App\Reports\Domain\StationBranding;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
@@ -40,7 +41,7 @@ final readonly class PlayerOptions
             'accent' => $accent, 'background' => null, 'logo' => true, 'cover' => true, 'meter' => 'level',
             'history' => true, 'history_length' => min(5, $this->settings->int('player.history_max')), 'listeners' => false,
             'volume' => 80, 'stream' => null, 'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null,
-        ];
+        ] + PlayerWidget::ADDED_OPTIONS;
     }
 
     /**
@@ -67,7 +68,7 @@ final readonly class PlayerOptions
         $o['offset'] = $this->int($o, 'offset', 'Abstand zum Rand', 0, 64);
         $o['volume'] = $this->int($o, 'volume', 'Startlautstärke', 0, 100);
         $o['history_length'] = $this->int($o, 'history_length', 'Länge des Titelverlaufs', 1, $this->settings->int('player.history_max'));
-        foreach (['logo' => 'Logo anzeigen', 'cover' => 'Cover anzeigen', 'history' => 'Titelverlauf anzeigen', 'listeners' => 'Hörerzahl anzeigen'] as $key => $label) {
+        foreach (['logo' => 'Logo anzeigen', 'cover' => 'Cover anzeigen', 'history' => 'Titelverlauf anzeigen', 'listeners' => 'Hörerzahl anzeigen', 'show' => 'Sendung anzeigen'] as $key => $label) {
             if (!\is_bool($o[$key])) {
                 $this->fail($key, \sprintf('„%s“ muss an oder aus sein (true oder false).', $label));
             }

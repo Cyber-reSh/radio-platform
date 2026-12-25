@@ -387,3 +387,56 @@ describe('Player: Webseite für die Statistik (#179)', () => {
     expect(start(mount({}, 'popup')).searchParams.has('site')).toBe(false)
   })
 })
+
+describe('Player: Sendung (#180)', () => {
+  const breakfast = { name: 'Frühstück mit Anna', start: '2026-12-19T06:00:00+01:00', end: '2026-12-19T10:00:00+01:00' }
+  const morning = { name: 'Vormittag', start: '2026-12-19T10:00:00+01:00', end: '2026-12-19T12:00:00+01:00' }
+  const text = (el: RadioPlayer, selector: string) => q<HTMLElement>(el, selector).textContent
+  const at = (iso: string) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+
+  it('wechselt die Sendung mit der nächsten Abfrage, ohne neu zu laden', async () => {
+    vi.useFakeTimers()
+    let show = breakfast
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ...playing, show, next_show: morning }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    const el = mount({ form: 'card' })
+    await vi.advanceTimersByTimeAsync(0)
+    const line = q<HTMLElement>(el, '.show')
+    expect(line.textContent).toBe(`Frühstück mit Anna, bis ${at(breakfast.end)} Uhr`)
+    q<HTMLButtonElement>(el, '.play').click()
+    const state = el.state
+    show = morning
+    await vi.advanceTimersByTimeAsync(config().timing.poll_seconds * 1000)
+    expect(q<HTMLElement>(el, '.show')).toBe(line)
+    expect(line.textContent).toBe(`Vormittag, bis ${at(morning.end)} Uhr`)
+    expect(el.state).toBe(state)
+    expect(fetched.mock.calls.filter((call) => /\/player[/.]/.test(String((call as unknown[])[0]))), 'Player-Datei und Einstellungen lädt er nicht noch einmal').toEqual([])
+  })
+
+  it('nennt sie in Karte und Fenster in eigener Zeile, in Kapsel und Leiste neben „Live“', () => {
+    for (const form of ['card', 'popup', 'capsule', 'bar'] as const) {
+      const el = mount(form === 'popup' ? {} : { form }, form === 'popup' ? 'popup' : undefined)
+      el.nowPlaying = { ...playing, show: breakfast }
+      const own = form === 'card' || form === 'popup'
+      expect([form, text(el, '.show') !== '', text(el, '.ey')]).toEqual([form, own, own ? 'Live · Visador Radio' : 'Live · Frühstück mit Anna'])
+      el.remove()
+    }
+  })
+
+  it('lässt die Stelle leer, wenn keine Sendung läuft oder der Sender sie abschaltet', () => {
+    for (const [options, show] of [[{ show: false }, breakfast], [{}, null], [{}, undefined], [{}, { name: 5 }]] as const) {
+      const el = mount({ form: 'capsule', ...options })
+      el.nowPlaying = { ...playing, show: show as typeof breakfast }
+      expect(text(el, '.show')).toBe('')
+      expect(text(el, '.ey')).toBe('Live · Visador Radio')
+      el.remove()
+    }
+  })
+
+  it('setzt den Namen als Text, nie als HTML', () => {
+    const el = mount({ form: 'card' })
+    el.nowPlaying = { ...playing, show: { ...breakfast, name: '<img src=x>' } }
+    expect(q<HTMLElement>(el, '.show').querySelector('img')).toBeNull()
+    expect(text(el, '.show')).toContain('<img src=x>')
+  })
+})

@@ -75,6 +75,58 @@ final class ShowScheduleTest extends ApiTestCase
         self::assertSame(['moved', 'cancelled'], array_column($data['shows'][0]['exceptions'], 'kind'));
     }
 
+    /** Issue 180: Der Player nennt die laufende und die nächste Sendung. */
+    public function testNowAndNext(): void
+    {
+        // Dienstag, 01.12.2026.
+        $this->createShow('Frühstück', [['weekday' => 2, 'start' => '06:00', 'end' => '10:00']]);
+        $this->createShow('Vormittag', [['weekday' => 2, 'start' => '10:00', 'end' => '12:00']]);
+        $this->createShow('Nachtschicht', [['weekday' => 2, 'start' => '22:00', 'end' => '02:00']]);
+        $expected = [
+            '2026-12-01 05:59:59' => [null, 'Frühstück'],
+            '2026-12-01 09:59:59' => ['Frühstück', 'Vormittag'],
+            '2026-12-01 10:00:00' => ['Vormittag', 'Nachtschicht'],
+            // Lücke im Plan: Es läuft keine Sendung.
+            '2026-12-01 15:00:00' => [null, 'Nachtschicht'],
+            '2026-12-02 01:59:59' => ['Nachtschicht', null],
+            '2026-12-02 02:00:00' => [null, null],
+        ];
+        foreach ($expected as $time => [$current, $next]) {
+            $found = $this->schedule()->nowAndNext($this->stationId(), new \DateTimeImmutable($time), 24);
+            self::assertSame([$current, $next], [$found['now']?->name, $found['next']?->name], $time);
+        }
+        self::assertSame('Frühstück', $this->schedule()->nowAndNext($this->stationId(), new \DateTimeImmutable('2026-12-02 03:00:00'), 168)['next']?->name, 'Mit einer Woche Vorschau');
+    }
+
+    /** Eine Sondersendung läuft in eine regelmäßige Sendung hinein: Die später begonnene gilt. */
+    public function testSpecialShowWinsOverTheRegularOne(): void
+    {
+        $this->createShow('Nachmittag', [['weekday' => 2, 'start' => '14:00', 'end' => '18:00']]);
+        $special = $this->createShow('Pokalspiel', []);
+        $this->json('POST', '/api/stations/visador/shows/'.$special['id'].'/exceptions', ['start' => '2026-12-01T15:00', 'end' => '2026-12-01T17:00']);
+        $this->assertStatus(201);
+        foreach (['14:30' => 'Nachmittag', '15:00' => 'Pokalspiel', '17:00' => 'Nachmittag'] as $time => $name) {
+            self::assertSame($name, $this->schedule()->nowAndNext($this->stationId(), new \DateTimeImmutable('2026-12-01 '.$time), 24)['now']?->name, $time);
+        }
+    }
+
+    /** Sonntag, 28.03.2027: Auf 02:00 folgt 03:00. Sonntag, 25.10.2026: Die Stunde ab 02:00 kommt zweimal. */
+    public function testClockChange(): void
+    {
+        $this->createShow('Nachtclub', [['weekday' => 7, 'start' => '00:00', 'end' => '02:00']]);
+        $this->createShow('Ausgefallen', [['weekday' => 7, 'start' => '02:00', 'end' => '03:00']]);
+        $this->createShow('Verkehrt', [['weekday' => 7, 'start' => '02:30', 'end' => '03:00', 'valid_from' => '2027-01-01']]);
+        $this->createShow('Morgenlicht', [['weekday' => 7, 'start' => '03:00', 'end' => '06:00']]);
+
+        $spring = $this->schedule()->occurrences($this->stationId(), new \DateTimeImmutable('2027-03-28'), new \DateTimeImmutable('2027-03-29'));
+        self::assertSame(['Nachtclub', 'Morgenlicht'], array_map(static fn ($o): string => $o->name, $spring), 'Die übersprungene Stunde hat keine Sendung');
+        self::assertSame('Morgenlicht', $this->schedule()->nowAndNext($this->stationId(), new \DateTimeImmutable('2027-03-28T03:00:00+02:00'), 24)['now']?->name);
+
+        $autumn = $this->schedule()->nowAndNext($this->stationId(), new \DateTimeImmutable('2026-10-25T02:10:00+01:00'), 24)['now'];
+        self::assertSame('Ausgefallen', $autumn?->name, 'In der wiederholten Stunde läuft die Sendung weiter');
+        self::assertSame(['2026-10-25T02:00:00+02:00', '2026-10-25T03:00:00+01:00'], [$autumn->start->format(\DATE_ATOM), $autumn->end->format(\DATE_ATOM)]);
+    }
+
     public function testKpisPerShowUseTheSchedule(): void
     {
         $this->seedSessions($this->station);

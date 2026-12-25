@@ -46,6 +46,8 @@ svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .rp[data-style="station"] .dot { background: var(--rp-on-accent); }
 .rp[data-state="playing"] .dot { animation: pulse 2.4s ease-in-out infinite; }
 .title { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.005em; }
+.show { font-size: 13px; color: var(--rp-muted); }
+.show:empty { display: none; }
 .artist { font-size: 13px; color: var(--rp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .play { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--rp-text); color: var(--rp-surface-solid); transition: transform .15s ease; }
 .play:active { transform: scale(.94); }
@@ -118,6 +120,7 @@ svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .rp[data-form="popup"][data-cover="off"] .art { aspect-ratio: auto; height: 120px; box-shadow: none; }
 .rp[data-form="popup"] .title { font-size: 24px; white-space: normal; letter-spacing: -.01em; }
 .rp[data-form="popup"] .artist { font-size: 17px; white-space: normal; }
+.rp[data-form="popup"] .show { font-size: 15px; }
 .rp[data-form="popup"] .controls { display: flex; align-items: center; gap: 16px; }
 .rp[data-form="popup"] .play { width: 60px; height: 60px; }
 .rp[data-form="popup"] .play .icon { width: 22px; height: 22px; }

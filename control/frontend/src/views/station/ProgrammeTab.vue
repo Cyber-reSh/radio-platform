@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Pencil, Plus, Trash2, X } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import SchedulePublication from './SchedulePublication.vue'
 import { api, errorMessage } from '@/api'
 import { useForm } from '@/lib/useForm'
 import { useFormFocus } from '@/lib/formFocus'
@@ -248,4 +249,6 @@ onMounted(load)
       </div>
     </form>
   </section>
+
+  <SchedulePublication :station="station" :manage="manage" :empty="shows?.length === 0" />
 </template>
