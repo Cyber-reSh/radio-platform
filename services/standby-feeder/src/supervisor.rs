@@ -935,25 +935,30 @@ mod tests {
             .to_string()
             .contains("enthält keine Prozessnummer"));
 
-        // Ein eigener Kindprozess steht für Icecast; SIGHUP beendet „sleep“.
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
+        // Ein eigener Kindprozess steht für Icecast; SIGHUP beendet „cat“.
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // spawn() kehrt zurück, kurz bevor der Kernel den neuen Namen einträgt. Mit der ersten Antwort läuft „cat“ sicher.
+        child.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        let mut echo = [0; 1];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut echo).unwrap();
         fs::write(&pidfile, format!("{}\n", child.id())).unwrap();
         let err = reloader("icecast2").reload().unwrap_err().to_string();
         assert!(
-            err.contains("heißt „sleep“, erwartet wird „icecast2“"),
+            err.contains("heißt „cat“, erwartet wird „icecast2“"),
             "{err}"
         );
         assert!(child.try_wait().unwrap().is_none());
-        reloader("sleep").reload().unwrap();
+        reloader("cat").reload().unwrap();
         let status = child.wait().unwrap();
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGHUP)
         );
-        let err = reloader("sleep").reload().unwrap_err().to_string();
+        let err = reloader("cat").reload().unwrap_err().to_string();
         assert!(err.contains("läuft nicht"), "{err}");
     }
 }
