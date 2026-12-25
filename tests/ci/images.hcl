@@ -62,3 +62,15 @@ target "backup" {
   cache-from = cache_from(["backup"])
   cache-to   = cache_to("backup")
 }
+target "nss" {
+  dockerfile = "nss/Dockerfile"
+  tags       = ["radio-platform-nss:${TAG}"]
+  cache-from = cache_from(["nss"])
+  cache-to   = cache_to("nss")
+}
+target "eas" {
+  dockerfile = "eas/Dockerfile"
+  tags       = ["radio-platform-eas:${TAG}"]
+  cache-from = cache_from(["eas"])
+  cache-to   = cache_to("eas")
+}
