@@ -85,6 +85,19 @@ Meldet `eas` länger als „Stille von eas bis zur Warnung“ (Einstellungen, Vo
 Live-Ansicht die Zahl des Origin allein, bis wieder ein Bericht kommt. Die Statistik ist davon unabhängig: Sie
 entsteht aus den Zugriffsprotokollen, die jeder Edge-Server selbst an control schickt.
 
+## Wenn ein Server geht
+
+Braucht eine Gruppe weniger Server, bekommt einer keine neuen Hörer mehr und läuft aus, bis weniger Hörer verbunden
+sind als „Hörer, ab denen ein auslaufender Server geht“ (Einstellungen), spätestens nach der „Höchstdauer des
+Auslaufens“. Dann bittet `eas` den Server, seine Hörer zu trennen, wartet `EAS_RETIRE_FLUSH_SECONDS` (`.env` des
+Origin, Vorgabe 20, 0 bis 600; 0 löscht ohne Trennen) und löscht ihn. Die Player verbinden sich neu und landen über den Verteiler auf einem anderen Server; die Statistik führt
+das als eine Sitzung weiter.
+
+Das Trennen hat einen Grund: Icecast schreibt eine Verbindung erst an ihrem Ende ins Zugriffsprotokoll. Ein Server,
+der mit verbundenen Hörern gelöscht würde, nähme deren Hörzeit mit. Von Hand geht derselbe Schritt auf dem Server mit
+`sh /opt/edge/setup.sh retire`, etwa vor Wartungsarbeiten an einem einzelnen Server. Der Server holt die Streams
+danach von selbst wieder ab.
+
 ## Wohin der Verteiler Hörer schickt
 
 Der Verteiler fragt Consul alle `BALANCER_EDGE_REFRESH_SECONDS` (Vorgabe 5) nach den Edge-Servern. Einen Hörer schickt
@@ -155,27 +168,24 @@ starten. Ohne SSH hilft die Konsole im Hetzner-Portal.
 | Anlegen scheitert mit einer Meldung von Hetzner | Grenze des Projekts erreicht oder Standort ausverkauft | die Meldung steht unter „Edge-Server“ bei den Störungen; Grenze bei Hetzner erhöhen oder Standort und Servertyp der Gruppe ändern |
 | Hörer am Edge-Server bekommen 404 | Stream ist am Origin aus, oder der Server hat die Liste noch nicht gelesen | Stream in der Oberfläche prüfen, `RELAY_UPDATE_SECONDS` abwarten |
 
-Messwerte eines Servers fragst du so ab, wie `eas` es tut:
-
-```bash
-docker run --rm -e NSS_TOKEN=<EAS_NSS_TOKEN> ghcr.io/cyber-resh/radio-platform-nss:<version> \
-  /usr/local/bin/nss --query https://<name>.<EDGE_DOMAIN>
-```
-
-Die Antwort ist eine Zeile JSON mit gesendeter und empfangener Bandbreite und der Hörerzahl. Bei einem Fehler nennt der
-Befehl die Ursache, etwa ein falsches Kennwort oder einen Server, der nicht antwortet.
-
 Befehle auf dem Server:
 
 ```bash
 sh /opt/edge/setup.sh status            # Stand der Dienste
+sh /opt/edge/setup.sh stats             # Messwerte, wie eas sie liest
+sh /opt/edge/setup.sh retire            # alle Hörer trennen, wie eas vor dem Entfernen
 sh /opt/edge/setup.sh refresh           # Zertifikat neu holen
 sh /opt/edge/setup.sh firewall --print  # Regeln der Firewall zeigen
 ```
 
+`stats` antwortet mit einer Zeile JSON: gesendete und empfangene Bandbreite, Hörerzahl und Hörer je Stream. Bei einem
+Fehler nennt der Befehl die Ursache, etwa einen Messdienst, der nicht läuft.
+
 ## Prüfungen
 
 - `deploy/edge/tests/edge.sh`: ein Edge-Server als Container gegen den Gesamtlauf des Origin, mit Ausfall des Origin.
+- `deploy/edge/tests/scale.sh`: Lasttest mit drei Edge-Servern, echtem Consul und einer Attrappe der Hetzner-API;
+  Ablauf und der Lauf in der Hetzner Cloud stehen in `deploy/edge/tests/scale.md`.
 - `deploy/origin/tests/traefik.test.sh`: die Wege für Edge-Server am Origin (Abruf mit Passwort, Liste der Streams,
   Rückfall für Namen abgebauter Server).
 - `deploy/origin/tests/deploy.test.sh` und `compose.test.sh`: Einstellungen, Start und Härtung der Dienste am Origin.

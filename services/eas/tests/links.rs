@@ -46,6 +46,13 @@ impl ListenerSource for Fixed {
 
 /// Startet einen echten Messdienst auf einem freien Port.
 async fn start_nss(token: &str) -> (std::net::SocketAddr, oneshot::Sender<()>) {
+    start_nss_with(token, None).await
+}
+
+async fn start_nss_with(
+    token: &str,
+    admin: Option<nss::listeners::IcecastAdmin>,
+) -> (std::net::SocketAddr, oneshot::Sender<()>) {
     let (sender, receiver) = watch::channel(Sample::default());
     tokio::spawn(sampler::run(
         Rising(0),
@@ -57,7 +64,10 @@ async fn start_nss(token: &str) -> (std::net::SocketAddr, oneshot::Sender<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
-    let service = StatsService::new(receiver, Some(token.to_owned()));
+    let mut service = StatsService::new(receiver, Some(token.to_owned()));
+    if let Some(admin) = admin {
+        service = service.with_admin(admin);
+    }
     tokio::spawn(async move {
         serve(listener, service, async {
             let _ = stopped.await;
@@ -75,6 +85,7 @@ fn stats(address: std::net::SocketAddr, token: &str) -> NssStats {
             domain: "edge.radio.example".into(),
             token: token.to_owned(),
             connect_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(5),
             reconnect_delay: Duration::from_millis(100),
         },
         Arc::new(SystemClock),
@@ -141,6 +152,60 @@ async fn a_wrong_token_yields_no_stats() {
 
 fn control(address: &str) -> ControlClient {
     ControlClient::new(address, "test-control".into(), Duration::from_secs(5)).unwrap()
+}
+
+#[tokio::test]
+async fn a_leaving_edge_is_asked_to_disconnect_its_listeners() {
+    let icecast = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/status-json.xsl"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"icestats":{"source":{"listeners":2,"listenurl":"http://edge:8000/visador/mp3"}}}"#,
+            "application/json",
+        ))
+        .mount(&icecast)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/admin/killsource"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&icecast)
+        .await;
+    let admin = nss::listeners::IcecastAdmin::new(
+        format!("{}/status-json.xsl", icecast.uri()),
+        format!("{}/admin", icecast.uri()),
+        "admin",
+        "geheim-test",
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    let (address, _stop) = start_nss_with("test-nss-token-0123456789", Some(admin)).await;
+    let killed = || async {
+        icecast
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/admin/killsource")
+            .count()
+    };
+
+    // Mit falschem Kennwort bleibt die Bitte ohne Wirkung; eas löscht den Server trotzdem nach der Frist.
+    stats(address, "falsches-kennwort").retire("edge-nord-a1");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(killed().await, 0);
+
+    stats(address, "test-nss-token-0123456789").retire("edge-nord-a1");
+    for _ in 0..50 {
+        if killed().await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        killed().await,
+        1,
+        "der Messdienst trennt die Hörer des Mounts"
+    );
 }
 
 fn snapshot() -> Snapshot {

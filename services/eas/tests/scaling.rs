@@ -85,6 +85,7 @@ fn settings() -> Settings {
         scale_cooldown: Duration::from_secs(120),
         report_interval: Duration::from_secs(15),
         cloud_sync_interval: Duration::from_secs(60),
+        retire_flush: Duration::ZERO,
     }
 }
 
@@ -440,10 +441,17 @@ async fn respects_max_nodes() {
 
 /// Zwei aktive Server mit wenig Last; `quiet` hat die wenigsten Hörer und geht ins Draining.
 async fn draining_world(settings: EdgeSettings) -> (World, Reconciler, String, String) {
+    draining_world_with(settings, self::settings()).await
+}
+
+async fn draining_world_with(
+    settings: EdgeSettings,
+    eas_settings: Settings,
+) -> (World, Reconciler, String, String) {
     let mut start = plan(vec![group("nord")]);
     start.settings = settings;
     let world = World::new(start);
-    let mut eas = world.eas();
+    let mut eas = world.eas_with(eas_settings);
     let names = world.grow(&mut eas, 2, 10).await;
     let (busy, quiet) = (names[0].clone(), names[1].clone());
     world.load(&busy, 10, 400);
@@ -500,6 +508,50 @@ async fn draining_waits_for_listener_threshold() {
         world.control.revoked(),
         vec![quiet.clone()],
         "die Zugangsdaten des Edge sind gelöscht"
+    );
+    assert!(
+        world.stats.retired().is_empty(),
+        "mit EAS_RETIRE_FLUSH_SECONDS=0 löscht eas, ohne die Hörer vorher zu trennen"
+    );
+}
+
+/// Die letzten Hörer eines Servers stehen erst im Zugriffsprotokoll, wenn ihre Verbindung endet. eas bittet den Server
+/// deshalb, sie zu trennen, und löscht ihn erst, wenn die Zeilen bei control sein können.
+#[tokio::test]
+async fn a_leaving_server_releases_its_listeners_before_it_is_deleted() {
+    let mut custom = settings();
+    custom.retire_flush = Duration::from_secs(20);
+    let (world, mut eas, _busy, quiet) = draining_world_with(EdgeSettings::default(), custom).await;
+    assert!(
+        world.stats.retired().is_empty(),
+        "solange der Server ausläuft, bleiben die Hörer verbunden"
+    );
+
+    world.load(&quiet, 0, 2);
+    world.step(&mut eas).await;
+    world.step(&mut eas).await;
+    assert_eq!(state_of(&eas, &quiet), Some(NodeState::Deprovisioning));
+    assert_eq!(world.stats.retired(), vec![quiet.clone()]);
+    assert!(
+        world.cloud.deleted().is_empty(),
+        "5 Sekunden nach der Bitte steht der Server noch"
+    );
+
+    world.step(&mut eas).await;
+    world.step(&mut eas).await;
+    assert_eq!(state_of(&eas, &quiet), Some(NodeState::Deprovisioning));
+    assert!(
+        world.cloud.deleted().is_empty(),
+        "15 Sekunden nach der Bitte steht der Server noch"
+    );
+
+    world.step(&mut eas).await;
+    assert_eq!(state_of(&eas, &quiet), Some(NodeState::Deprovisioned));
+    assert_eq!(world.cloud.deleted().len(), 1);
+    assert_eq!(
+        world.stats.retired(),
+        vec![quiet],
+        "die Bitte geht genau einmal raus"
     );
 }
 

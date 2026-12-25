@@ -77,6 +77,9 @@ pub struct Config {
     pub report_interval: Duration,
     /// Abstand des Abgleichs mit den Servern beim Anbieter (EAS_CLOUD_SYNC_SECONDS).
     pub cloud_sync_interval: Duration,
+    /// So lange bleibt ein Server nach der Bitte, seine Hörer zu trennen, noch stehen, damit die Zugriffsprotokolle
+    /// bei control ankommen (EAS_RETIRE_FLUSH_SECONDS, 0 = ohne Trennen sofort löschen).
+    pub retire_flush: Duration,
     /// Pfad, den Consul am Edge prüft (EAS_EDGE_CHECK_PATH).
     pub edge_check_path: String,
     pub edge_check_interval: Duration,
@@ -256,6 +259,7 @@ impl Config {
             scale_cooldown: seconds(&get, "EAS_SCALE_COOLDOWN_SECONDS", 120, 5, 3_600)?,
             report_interval: seconds(&get, "EAS_REPORT_SECONDS", 15, 5, 300)?,
             cloud_sync_interval: seconds(&get, "EAS_CLOUD_SYNC_SECONDS", 60, 10, 3_600)?,
+            retire_flush: seconds(&get, "EAS_RETIRE_FLUSH_SECONDS", 20, 0, 600)?,
             edge_check_path,
             edge_check_interval: seconds(&get, "EAS_EDGE_CHECK_INTERVAL_SECONDS", 10, 1, 300)?,
             edge_check_timeout: seconds(&get, "EAS_EDGE_CHECK_TIMEOUT_SECONDS", 3, 1, 60)?,
@@ -411,6 +415,7 @@ mod tests {
         assert_eq!(config.scale_cooldown, Duration::from_secs(120));
         assert_eq!(config.report_interval, Duration::from_secs(15));
         assert_eq!(config.cloud_sync_interval, Duration::from_secs(60));
+        assert_eq!(config.retire_flush, Duration::from_secs(20));
         assert_eq!(
             config.cloud,
             CloudChoice::Hetzner {
@@ -451,8 +456,10 @@ mod tests {
             ("EAS_SCALE_COOLDOWN_SECONDS", "30"),
             ("EAS_REPORT_SECONDS", "60"),
             ("EAS_CLOUD_SYNC_SECONDS", "300"),
+            ("EAS_RETIRE_FLUSH_SECONDS", "45"),
         ]))
         .unwrap();
+        assert_eq!(config.retire_flush, Duration::from_secs(45));
         assert_eq!(config.tick, Duration::from_secs(2));
         assert_eq!(config.retry_backoff, Duration::from_secs(300));
         assert_eq!(config.edge_domain, "nodes.radio.example");
@@ -490,7 +497,7 @@ mod tests {
 
     #[test]
     fn invalid_values_name_variable_and_form() {
-        let cases: [(&str, &str, &str); 11] = [
+        let cases: [(&str, &str, &str); 12] = [
             (
                 "EAS_EDGE_SCHEME",
                 "ftp",
@@ -505,6 +512,11 @@ mod tests {
                 "EAS_TICK_SECONDS",
                 "0",
                 "EAS_TICK_SECONDS muss eine ganze Zahl von 1 bis 300 sein",
+            ),
+            (
+                "EAS_RETIRE_FLUSH_SECONDS",
+                "601",
+                "EAS_RETIRE_FLUSH_SECONDS muss eine ganze Zahl von 0 bis 600 sein",
             ),
             (
                 "EAS_RETRY_BACKOFF_SECONDS",

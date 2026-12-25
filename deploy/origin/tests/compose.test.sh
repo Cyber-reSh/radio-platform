@@ -133,6 +133,14 @@ if other="$(docker compose --env-file "$WORK/.env.edges" -f "$COMPOSE_FILE_PATH"
   out="$(e '[.services.consul, .services.eas, .services["edge-certificate"]] | map([(.networks // {} | keys | sort | join("+")), (.network_mode // "-"), (.cap_drop | join("+")), ((.cap_add // []) | join("+")), (.security_opt | join("+")), (.ports // [] | length)] | join(" ")) | join(" | ")')"
   [ "$out" = "edge-checks+edges - ALL  no-new-privileges:true 0 | default+edges - ALL  no-new-privileges:true 0 |  none ALL CHOWN+DAC_READ_SEARCH no-new-privileges:true 0" ]
   report $? "die dienste der edge-server sind gehärtet und geben keinen port frei" "$out"
+  # Das Startskript des Abbilds wechselt sonst selbst den Nutzer; ohne Sonderrechte scheitert das und Consul startet nie.
+  out="$(e '.services.consul | "\(.user) \(.environment.CONSUL_DISABLE_PERM_MGMT)"')"
+  [ "$out" = "100:1000 true" ]
+  report $? "consul läuft als nutzer des abbilds und überspringt dessen nutzerwechsel" "$out"
+  # Consul liegt in zwei Netzen; ohne feste Adresse für den Verbund bricht der Start ab.
+  out="$(e '.services.consul.command | map(select(startswith("-bind=") or startswith("-client="))) | join(" ")')"
+  [ "$out" = "-bind=127.0.0.1 -client=0.0.0.0" ]
+  report $? "consul startet auch in zwei netzen" "$out"
   out="$(e '.networks.edges.internal')"
   [ "$out" = true ]
   report $? "das netz von consul hat keinen weg nach außen" "$out"

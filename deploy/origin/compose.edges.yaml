@@ -18,9 +18,13 @@ services:
     image: ${CONSUL_IMAGE:-hashicorp/consul:1.21}
     # Nutzer des Abbilds; so braucht der Start keine Rechte zum Wechseln des Nutzers.
     user: ${CONSUL_USER:-100:1000}
-    command: ["agent", "-server", "-bootstrap-expect=1", "-data-dir=/consul/data", "-client=0.0.0.0", "-log-level=${CONSUL_LOG_LEVEL:-warn}"]
+    # Ein einzelner Server ohne Verbund: Die Wege zwischen Consul-Servern bleiben im Container (-bind). In zwei Netzen
+    # fände Consul sonst mehrere Adressen und startete nicht. Die HTTP-Schnittstelle hört in den Netzen des Dienstes.
+    command: ["agent", "-server", "-bootstrap-expect=1", "-data-dir=/consul/data", "-bind=127.0.0.1", "-client=0.0.0.0", "-log-level=${CONSUL_LOG_LEVEL:-warn}"]
     environment:
       CONSUL_LOCAL_CONFIG: '{"disable_update_check": true}'
+      # Das Startskript des Abbilds wechselt sonst selbst zum Nutzer consul; ohne Sonderrechte scheitert das.
+      CONSUL_DISABLE_PERM_MGMT: 'true'
     volumes:
       - consul-data:/consul/data
     healthcheck:
@@ -69,6 +73,7 @@ services:
       EAS_SCALE_COOLDOWN_SECONDS: ${EAS_SCALE_COOLDOWN_SECONDS:-120}
       EAS_REPORT_SECONDS: ${EAS_REPORT_SECONDS:-15}
       EAS_CLOUD_SYNC_SECONDS: ${EAS_CLOUD_SYNC_SECONDS:-60}
+      EAS_RETIRE_FLUSH_SECONDS: ${EAS_RETIRE_FLUSH_SECONDS:-20}
       EAS_EDGE_CHECK_INTERVAL_SECONDS: ${EAS_EDGE_CHECK_INTERVAL_SECONDS:-10}
       EAS_EDGE_CHECK_TIMEOUT_SECONDS: ${EAS_EDGE_CHECK_TIMEOUT_SECONDS:-3}
       EAS_PROVISION_TIMEOUT_SECONDS: ${EAS_PROVISION_TIMEOUT_SECONDS:-900}

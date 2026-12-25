@@ -892,6 +892,7 @@ dependencies = [
  "tonic",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]

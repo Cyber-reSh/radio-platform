@@ -24,6 +24,11 @@ pub struct Config {
     pub http_timeout: Duration,
     /// So viele Mounts nennt der Dienst einzeln mit ihrer Hörerzahl (NSS_MAX_MOUNTS).
     pub max_mounts: usize,
+    /// Verwaltung des lokalen Icecast (NSS_ICECAST_ADMIN_URL) mit Benutzer (NSS_ICECAST_ADMIN_USER) und Kennwort
+    /// (NSS_ICECAST_ADMIN_PASSWORD). Ohne Kennwort kann der Dienst die Hörer nicht trennen.
+    pub icecast_admin_url: String,
+    pub icecast_admin_user: String,
+    pub icecast_admin_password: Option<String>,
     /// Kennwort, das Abfragen mitschicken müssen; leer heißt ohne Prüfung (NSS_TOKEN).
     pub token: Option<String>,
     /// Fehlt die Netzwerkkarte so lange am Stück, endet der Dienst und startet neu; `None` schaltet das ab
@@ -82,9 +87,23 @@ impl Config {
             )));
         }
 
+        let icecast_admin_url = get("NSS_ICECAST_ADMIN_URL")
+            .unwrap_or_else(|| "http://127.0.0.1:8000/admin".into())
+            .trim_end_matches('/')
+            .to_owned();
+        if !(icecast_admin_url.starts_with("http://") || icecast_admin_url.starts_with("https://"))
+        {
+            return Err(ConfigError(format!(
+                "NSS_ICECAST_ADMIN_URL muss mit http:// oder https:// beginnen, etwa http://127.0.0.1:8000/admin, ist aber „{icecast_admin_url}“."
+            )));
+        }
+
         Ok(Self {
             listen,
             interface,
+            icecast_admin_url,
+            icecast_admin_user: get("NSS_ICECAST_ADMIN_USER").unwrap_or_else(|| "admin".into()),
+            icecast_admin_password: get("NSS_ICECAST_ADMIN_PASSWORD"),
             proc_net_dev: get("NSS_PROC_NET_DEV")
                 .unwrap_or_else(|| "/proc/net/dev".into())
                 .into(),
@@ -163,6 +182,32 @@ mod tests {
         assert_eq!(config.interval, Duration::from_millis(1_000));
         assert_eq!(config.token, None);
         assert_eq!(config.interface_gone_exit, Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn icecast_admin_access_is_optional_and_checked() {
+        let none = config(&[]).unwrap();
+        assert_eq!(none.icecast_admin_password, None);
+        assert_eq!(none.icecast_admin_url, "http://127.0.0.1:8000/admin");
+        assert_eq!(none.icecast_admin_user, "admin");
+
+        let set = config(&[
+            ("NSS_ICECAST_ADMIN_URL", "http://icecast:8000/admin/"),
+            ("NSS_ICECAST_ADMIN_USER", "betrieb"),
+            ("NSS_ICECAST_ADMIN_PASSWORD", "geheim-test"),
+        ])
+        .unwrap();
+        assert_eq!(set.icecast_admin_url, "http://icecast:8000/admin");
+        assert_eq!(set.icecast_admin_user, "betrieb");
+        assert_eq!(set.icecast_admin_password.as_deref(), Some("geheim-test"));
+
+        let message = config(&[("NSS_ICECAST_ADMIN_URL", "icecast:8000")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("NSS_ICECAST_ADMIN_URL") && message.contains("http://"),
+            "{message}"
+        );
     }
 
     #[test]

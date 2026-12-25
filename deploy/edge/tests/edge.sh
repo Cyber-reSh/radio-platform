@@ -76,6 +76,7 @@ edge_tools() { docker run --rm --label "rp-edge-e2e=$PROJECT" --network "${EDGE_
 listen() { edge_tools curl -s -o /dev/null -w '%{size_download}' --max-time "$1" -A "${2:-EdgeTest/1.0}" "http://traefik/e2e/mp3?src=edgetest" 2> /dev/null; }
 hears() { local bytes; bytes="$(listen 4)"; [ "${bytes:-0}" -ge 30000 ]; }
 nss_query() { docker run --rm --label "rp-edge-e2e=$PROJECT" --network "${EDGE_PROJECT}_default" -e NSS_TOKEN="${1-$NSS_TOKEN}" "$NSS_IMAGE" /usr/local/bin/nss --query http://traefik 2>&1; }
+nss_retire() { docker run --rm --label "rp-edge-e2e=$PROJECT" --network "${EDGE_PROJECT}_default" -e NSS_TOKEN="${1-$NSS_TOKEN}" "$NSS_IMAGE" /usr/local/bin/nss --retire http://traefik 2>&1; }
 # Legt für control ein selbst signiertes Zertifikat der Edge-Domain ab, wie es sonst der Dienst edge-certificate tut.
 new_certificate() {
   "${ORIGIN[@]}" exec -T control php -r '
@@ -212,8 +213,8 @@ wait "$listener_pid"
 # zählt Icecast den Abruf des Edge-Servers als Hörer; in der Live-Zahl stehen die zwei Hörer und dieser Abruf nicht.
 api PATCH /api/settings/live.poll_interval_seconds '{"value":2}' > /dev/null
 report $? "abfrage der live-daten auf 2 sekunden gestellt"
-listen 30 'EdgeTest-Live-A/1.0' > /dev/null & live_a=$!
-listen 30 'EdgeTest-Live-B/1.0' > /dev/null & live_b=$!
+listen 60 'EdgeTest-Live-A/1.0' > /dev/null & live_a=$!
+listen 60 'EdgeTest-Live-B/1.0' > /dev/null & live_b=$!
 two_listeners() { out="$(nss_query)"; [ "$(jq -r '.mounts["/e2e/mp3"]' <<< "$out" 2> /dev/null)" = 2 ]; }
 wait_for 15 two_listeners
 report $? "nss nennt die hörer je mount" "$out"
@@ -228,7 +229,33 @@ wait_for 20 live_counts
 origin_count="$("${ORIGIN[@]}" exec -T control curl -fsS http://icecast:8000/status-json.xsl | jq -c '[.icestats.source] | flatten | map(select(.listenurl | endswith("/e2e/mp3")) | .listeners)')"
 [ "$live" = "[2,2]" ] && [ "$origin_count" = "[1]" ]
 report $? "die live-zahl nennt die zwei hörer am edge-server und zählt dessen abruf am origin nicht mit" "live: $live, icecast am origin: $origin_count"
+
+# Abbau: Bevor eas einen Server löscht, bittet es nss, die Hörer zu trennen. Erst mit dem Ende der Verbindung schreibt
+# Icecast sie ins Zugriffsprotokoll; ohne diesen Schritt fehlte die letzte Verbindung jedes Hörers in der Statistik.
+out="$(nss_retire)"
+[ "$(jq -c . <<< "$out" 2> /dev/null)" = '{"mounts":1,"listeners":2}' ]
+report $? "nss trennt auf bitte alle hörer des servers" "$out"
+released() { ! kill -0 "$live_a" 2> /dev/null && ! kill -0 "$live_b" 2> /dev/null; }
+wait_for 15 released
+report $? "die getrennten hörer sind weg, bevor ihre zeit abläuft"
 wait "$live_a" "$live_b"
+logged() { [ "$(sql "select count(*) from stats_connections where node = '$HOSTNAME_EDGE' and user_agent like 'EdgeTest-Live-%'" 2> /dev/null)" -ge 2 ]; }
+wait_for 30 logged
+report $? "ihre verbindungen stehen danach in der statistik" "$(sql "select user_agent, round(extract(epoch from ended_at - started_at)) from stats_connections where node = '$HOSTNAME_EDGE'" | tr '\n' ' ')"
+wait_for 30 hears
+report $? "der server holt den stream danach von selbst wieder ab"
+out="$(nss_retire falsches-kennwort)"
+grep -q 'lehnt die Abfrage ab' <<< "$out"
+report $? "ohne das kennwort trennt niemand hörer" "$out"
+# Die Befehle der Anleitung für die Arbeit auf dem Server.
+out="$(setup stats 2>&1)"
+[ "$(jq -r '.listeners' <<< "$out" 2> /dev/null)" = 0 ] && [ "$(jq -r '.mounts | has("/e2e/mp3")' <<< "$out" 2> /dev/null)" = true ]
+report $? "setup.sh stats zeigt die messwerte des servers" "$out"
+out="$(setup retire 2>&1)"
+[ "$(jq -r '.listeners' <<< "$out" 2> /dev/null)" = 0 ] && [ "$(jq -r '.mounts >= 1' <<< "$out" 2> /dev/null)" = true ]
+report $? "setup.sh retire trennt die hörer von hand" "$out"
+wait_for 30 hears
+report $? "nach dem trennen von hand läuft der stream wieder"
 
 # Zugriffsprotokoll: Der Hörer von eben steht unter dem Namen des Edge-Servers in der Statistik; die Abrufe des Relays
 # stehen am Origin nicht im Protokoll.

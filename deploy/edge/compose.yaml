@@ -109,6 +109,8 @@ services:
       NSS_HTTP_TIMEOUT_MS: ${NSS_HTTP_TIMEOUT_MS:-2000}
       # So viele Mounts nennt nss einzeln mit ihrer Hörerzahl; daraus rechnet control die Hörer je Stream.
       NSS_MAX_MOUNTS: ${NSS_MAX_MOUNTS:-500}
+      # Damit trennt nss die Hörer, bevor eas den Server entfernt: Erst dann stehen sie im Zugriffsprotokoll.
+      NSS_ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?ICECAST_ADMIN_PASSWORD fehlt; setup.sh erzeugt den Wert in .env.local}
       NSS_INTERFACE_GONE_EXIT_SECONDS: ${NSS_INTERFACE_GONE_EXIT_SECONDS:-30}
       NSS_TOKEN: ${NSS_TOKEN:?NSS_TOKEN fehlt in .env}
     depends_on:

@@ -137,3 +137,95 @@ impl ListenerSource for IcecastStatus {
         self.mounts.clone()
     }
 }
+
+/// Was das Trennen der Hörer ergab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Retired {
+    /// Mounts, deren Hörer getrennt wurden.
+    pub mounts: u32,
+    /// Hörer, die zum Zeitpunkt der Bitte verbunden waren.
+    pub listeners: u32,
+}
+
+/// Zugang zur Verwaltung des lokalen Icecast. Damit trennt nss die Hörer, bevor eas den Server entfernt.
+pub struct IcecastAdmin {
+    client: reqwest::Client,
+    status_url: String,
+    admin_url: String,
+    user: String,
+    password: String,
+}
+
+impl IcecastAdmin {
+    pub fn new(
+        status_url: impl Into<String>,
+        admin_url: impl Into<String>,
+        user: impl Into<String>,
+        password: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: reqwest::Client::builder().timeout(timeout).build()?,
+            status_url: status_url.into(),
+            admin_url: admin_url.into().trim_end_matches('/').to_owned(),
+            user: user.into(),
+            password: password.into(),
+        })
+    }
+
+    /// Beendet jeden Mount einmal. Icecast trennt dabei dessen Hörer und schreibt ihre Verbindungen ins
+    /// Zugriffsprotokoll; den Stream selbst holt der Server danach von allein wieder ab.
+    pub async fn retire(&self) -> Result<Retired, String> {
+        let status: Value = match self.client.get(&self.status_url).send().await {
+            Ok(response) if response.status().is_success() => response.json().await.map_err(|e| {
+                format!(
+                    "Icecast antwortet unter {} mit einer Statusseite, die sich nicht lesen lässt ({e}).",
+                    self.status_url
+                )
+            })?,
+            Ok(response) => {
+                return Err(format!(
+                    "Icecast antwortet nicht mit der Statusseite ({} liefert Status {}). Prüfe NSS_ICECAST_STATUS_URL.",
+                    self.status_url,
+                    response.status().as_u16()
+                ))
+            }
+            Err(e) => {
+                return Err(format!(
+                    "Icecast antwortet nicht unter {} ({}). Prüfe, ob der Dienst icecast läuft.",
+                    self.status_url,
+                    if e.is_timeout() { "Zeitüberschreitung" } else { "keine Verbindung" }
+                ))
+            }
+        };
+        let mut retired = Retired::default();
+        let mut failed = Vec::new();
+        for (mount, listeners) in mount_listeners(&status, usize::MAX) {
+            let request = self
+                .client
+                .get(format!("{}/killsource", self.admin_url))
+                .query(&[("mount", mount.as_str())])
+                .basic_auth(&self.user, Some(&self.password));
+            match request.send().await {
+                Ok(response) if response.status().is_success() => {
+                    retired.mounts += 1;
+                    retired.listeners = retired.listeners.saturating_add(listeners);
+                }
+                Ok(response) => {
+                    failed.push(format!("{mount}: Status {}", response.status().as_u16()))
+                }
+                Err(_) => failed.push(format!("{mount}: keine Antwort")),
+            }
+        }
+        if failed.is_empty() {
+            Ok(retired)
+        } else {
+            Err(format!(
+                "Icecast hat die Hörer von {} Mounts nicht getrennt ({}). Prüfe NSS_ICECAST_ADMIN_USER und \
+                 NSS_ICECAST_ADMIN_PASSWORD; sie müssen dem Verwaltungszugang des Icecast auf diesem Server entsprechen.",
+                failed.len(),
+                failed.join(", ")
+            ))
+        }
+    }
+}

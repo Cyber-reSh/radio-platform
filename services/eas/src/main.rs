@@ -117,6 +117,7 @@ fn build(config: &Config, template: String) -> Result<Reconciler, String> {
             domain: config.edge_domain.clone(),
             token: config.nss_token.clone(),
             connect_timeout: config.http_timeout,
+            request_timeout: config.http_timeout,
             reconnect_delay: config.nss_reconnect,
         },
         Arc::clone(&clock),
@@ -155,6 +156,7 @@ fn build(config: &Config, template: String) -> Result<Reconciler, String> {
             scale_cooldown: config.scale_cooldown,
             report_interval: config.report_interval,
             cloud_sync_interval: config.cloud_sync_interval,
+            retire_flush: config.retire_flush,
         },
     ))
 }

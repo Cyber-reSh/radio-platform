@@ -351,6 +351,7 @@ check_edge_settings() {
   number_setting EAS_SCALE_COOLDOWN_SECONDS 120 5 3600 "Sekunden Ruhe je Gruppe nach einer Änderung der Serverzahl"
   number_setting EAS_REPORT_SECONDS 15 5 300 "Sekunden zwischen zwei Berichten an control"
   number_setting EAS_CLOUD_SYNC_SECONDS 60 10 3600 "Sekunden zwischen zwei Abgleichen mit der Serverliste des Anbieters"
+  number_setting EAS_RETIRE_FLUSH_SECONDS 20 0 600 "Sekunden, die ein Edge-Server nach dem Trennen seiner Hörer noch steht, bevor eas ihn löscht"
   number_setting EAS_EDGE_CHECK_INTERVAL_SECONDS 10 1 300 "Sekunden zwischen zwei Prüfungen eines Edge-Servers durch Consul"
   number_setting EAS_EDGE_CHECK_TIMEOUT_SECONDS 3 1 60 "Sekunden, die eine solche Prüfung dauern darf"
   number_setting EAS_PROVISION_TIMEOUT_SECONDS 900 60 7200 "Sekunden, die ein neuer Edge-Server bis zur Bereitschaft brauchen darf"

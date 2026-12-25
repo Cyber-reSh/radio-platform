@@ -57,6 +57,8 @@ pub struct Settings {
     pub report_interval: Duration,
     /// In diesem Abstand gleicht eas seine Knoten mit den Servern beim Anbieter ab.
     pub cloud_sync_interval: Duration,
+    /// So lange bleibt ein Server nach der Bitte, seine Hörer zu trennen, noch stehen; 0 löscht sofort ohne Bitte.
+    pub retire_flush: Duration,
 }
 
 struct Node {
@@ -69,6 +71,8 @@ struct Node {
     /// Was der Verteiler zuletzt gemeldet bekam.
     published: Option<(NodeState, Publication)>,
     message: Option<String>,
+    /// Der Server ist gebeten, seine Hörer zu trennen.
+    retire_asked: bool,
 }
 
 #[derive(Default)]
@@ -169,6 +173,7 @@ impl Reconciler {
                                 dirty: false,
                                 published: None,
                                 message: None,
+                                retire_asked: false,
                             },
                         );
                     }
@@ -357,6 +362,7 @@ impl Reconciler {
                             dirty: true,
                             published: None,
                             message: Some("Beim Anbieter gefunden und übernommen.".into()),
+                            retire_asked: false,
                         },
                     );
                     self.changed = true;
@@ -429,7 +435,9 @@ impl Reconciler {
                     continue;
                 }
                 (NodeState::Deprovisioning, _) => {
-                    self.remove_server(plan, &hostname, now).await;
+                    if !self.releasing_listeners(&hostname, now) {
+                        self.remove_server(plan, &hostname, now).await;
+                    }
                     continue;
                 }
                 _ => {}
@@ -462,6 +470,23 @@ impl Reconciler {
                 Step::Forget => self.forget(&hostname, now).await,
             }
         }
+    }
+
+    /// Ein Server, der entfernt wird, trennt zuerst seine Hörer: Erst mit dem Ende der Verbindung stehen sie im
+    /// Zugriffsprotokoll. Liefert `true`, solange die Frist läuft, in der die Zeilen zu control gelangen.
+    fn releasing_listeners(&mut self, hostname: &str, now: u64) -> bool {
+        let flush = self.settings.retire_flush.as_secs();
+        let Some(node) = self.nodes.get_mut(hostname) else {
+            return false;
+        };
+        if flush == 0 || node.record.cloud_id.is_none() {
+            return false;
+        }
+        if !node.retire_asked {
+            node.retire_asked = true;
+            self.deps.stats.retire(hostname);
+        }
+        now.saturating_sub(node.record.since) < flush
     }
 
     async fn point_dns(&mut self, hostname: &str, now: u64) {
@@ -800,6 +825,7 @@ impl Reconciler {
                 dirty: false,
                 published: None,
                 message: None,
+                retire_asked: false,
             },
         );
         self.changed = true;

@@ -172,5 +172,9 @@ case "${1:-}" in
   refresh) refresh ;;
   firewall) shift; firewall "$@" ;;
   status) need_env; compose ps ;;
-  *) fail "Unbekannter Aufruf „${1:-}“. Möglich sind: start, refresh, firewall [--print], status." 64 ;;
+  # Messwerte dieses Servers, so wie eas sie liest: eine Zeile JSON.
+  stats) need_env; compose exec -T nss /usr/local/bin/nss --query ;;
+  # Trennt alle Hörer dieses Servers, wie eas es vor dem Entfernen tut; ihre Verbindungen stehen dann in der Statistik.
+  retire) need_env; compose exec -T nss /usr/local/bin/nss --retire ;;
+  *) fail "Unbekannter Aufruf „${1:-}“. Möglich sind: start, refresh, firewall [--print], status, stats, retire." 64 ;;
 esac

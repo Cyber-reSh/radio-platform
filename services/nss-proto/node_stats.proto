@@ -23,6 +23,18 @@ message Bandwidth {
 
 message LiveNodeStatsRequest {}
 
+message RetireRequest {}
+
+message RetireReply {
+    // Mounts, deren Hörer getrennt wurden.
+    uint32 mounts = 1;
+    // Hörer, die zum Zeitpunkt der Bitte verbunden waren.
+    uint32 listeners = 2;
+}
+
 service NodeStatsService {
     rpc GetLiveStats(LiveNodeStatsRequest) returns (stream NodeStats);
+    // Trennt alle Hörer des Servers. eas ruft das auf, bevor es den Server entfernt: Erst mit dem Ende der Verbindung
+    // steht ein Hörer im Zugriffsprotokoll und damit in der Statistik.
+    rpc Retire(RetireRequest) returns (RetireReply);
 }

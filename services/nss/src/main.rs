@@ -1,9 +1,10 @@
 //! Einstieg des nss. `--healthcheck` prüft, ob der eigene gRPC-Port Verbindungen annimmt; `--query [http://host:port]`
-//! holt einen Messwert, so wie eas ihn sieht (ohne Adresse vom eigenen Port, mit dem Kennwort aus NSS_TOKEN).
+//! holt einen Messwert, so wie eas ihn sieht (ohne Adresse vom eigenen Port, mit dem Kennwort aus NSS_TOKEN);
+//! `--retire [http://host:port]` trennt alle Hörer des Servers, so wie eas es vor dem Entfernen verlangt.
 
 use nss::config::{Config, DEFAULT_LISTEN};
 use nss::counters::ProcNetDev;
-use nss::listeners::IcecastStatus;
+use nss::listeners::{IcecastAdmin, IcecastStatus};
 use nss::sampler::{self, Sample, Stop};
 use nss::service::{serve, StatsService};
 use std::net::{SocketAddr, TcpStream};
@@ -15,7 +16,8 @@ use tracing::{error, info};
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("--healthcheck") => return healthcheck(),
-        Some("--query") => return query(std::env::args().nth(2)),
+        Some("--query") => return query(std::env::args().nth(2), false),
+        Some("--retire") => return query(std::env::args().nth(2), true),
         Some("--version") => {
             println!("nss {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -78,17 +80,32 @@ async fn run(config: Config) -> ExitCode {
         config.interval.as_millis(),
         config.listen
     );
-    let (stop_serving, stopped) = tokio::sync::oneshot::channel::<()>();
-    let serving = serve(
-        listener,
-        StatsService::new(receiver, config.token.clone()),
-        async {
-            tokio::select! {
-                () = shutdown_signal() => {}
-                _ = stopped => {}
+    let mut service = StatsService::new(receiver, config.token.clone());
+    match &config.icecast_admin_password {
+        Some(password) => match IcecastAdmin::new(
+            config.icecast_status_url.clone(),
+            config.icecast_admin_url.clone(),
+            config.icecast_admin_user.clone(),
+            password.clone(),
+            config.http_timeout,
+        ) {
+            Ok(admin) => service = service.with_admin(admin),
+            Err(e) => {
+                error!("Zugang zur Verwaltung von Icecast lässt sich nicht einrichten: {e}");
+                return ExitCode::from(70);
             }
         },
-    );
+        None => info!(
+            "NSS_ICECAST_ADMIN_PASSWORD fehlt: Vor dem Entfernen des Servers kann nss die Hörer nicht trennen; ihre letzte Verbindung fehlt dann in der Statistik."
+        ),
+    }
+    let (stop_serving, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = serve(listener, service, async {
+        tokio::select! {
+            () = shutdown_signal() => {}
+            _ = stopped => {}
+        }
+    });
     tokio::pin!(serving);
     let result = tokio::select! {
         result = &mut serving => result,
@@ -163,7 +180,7 @@ fn local_target() -> Result<SocketAddr, String> {
     })
 }
 
-fn query(url: Option<String>) -> ExitCode {
+fn query(url: Option<String>, retire: bool) -> ExitCode {
     let url = match url {
         Some(url) => url,
         None => match local_target() {
@@ -195,9 +212,18 @@ fn query(url: Option<String>) -> ExitCode {
             return ExitCode::from(70);
         }
     };
-    match runtime.block_on(nss::query::query(&url, token.as_deref(), timeout)) {
-        Ok(sample) => {
-            println!("{}", nss::query::line(&sample));
+    let outcome = if retire {
+        runtime
+            .block_on(nss::query::retire(&url, token.as_deref(), timeout))
+            .map(nss::query::retired_line)
+    } else {
+        runtime
+            .block_on(nss::query::query(&url, token.as_deref(), timeout))
+            .map(|sample| nss::query::line(&sample))
+    };
+    match outcome {
+        Ok(line) => {
+            println!("{line}");
             ExitCode::SUCCESS
         }
         Err(e) => {
