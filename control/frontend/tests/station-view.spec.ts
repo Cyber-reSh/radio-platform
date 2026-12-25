@@ -24,7 +24,7 @@ function part(name: string) {
   })
 }
 
-const stubs = Object.fromEntries(['LiveTab', 'SourceTab', 'StreamsTab', 'RelaysTab', 'HostsTab', 'MigrationTab', 'TeamTab', 'GeneralTab', 'SoundTab', 'StatsTab', 'ProgrammeTab', 'ReportsTab'].map((n) => [n, part(n)]))
+const stubs = Object.fromEntries(['LiveTab', 'SourceTab', 'StreamsTab', 'RelaysTab', 'HostsTab', 'MigrationTab', 'TeamTab', 'GeneralTab', 'SoundTab', 'StatsTab', 'ProgrammeTab', 'ReportsTab', 'UsageReportTab'].map((n) => [n, part(n)]))
 
 function station(slug: string, name: string): StationDetail {
   return {
@@ -78,7 +78,7 @@ describe('Senderseite', () => {
   it('öffnet mit Live und ordnet die Reiter nach Häufigkeit', async () => {
     login('operator')
     const { wrapper } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Team', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Sendemeldung', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Team', 'Allgemein'])
     expect(wrapper.get('[aria-current="page"]').text()).toBe('Live')
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual(['LiveTab'])
   })
@@ -94,7 +94,7 @@ describe('Senderseite', () => {
   it('zeigt Mitgliedern ohne Verwaltungsrecht weder Team noch Weitergabe', async () => {
     login('station_viewer')
     const { wrapper, router } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Sendemeldung', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Allgemein'])
     expect(wrapper.find('[data-testid="setup-checklist"]').exists()).toBe(false)
     await router.push('/stations/visador/streams')
     await flushPromises()

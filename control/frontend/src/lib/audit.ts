@@ -65,6 +65,8 @@ export const ACTIONS: Record<string, string> = {
   'programme.show_deleted': 'Sendung gelöscht',
   'programme.exception_added': 'Ausnahme im Programm eingetragen',
   'programme.exception_removed': 'Ausnahme im Programm entfernt',
+  'track_details.saved': 'Angaben zu einem Titel nachgetragen',
+  'track_details.removed': 'Nachgetragene Angaben zu einem Titel entfernt',
   'report.shared': 'Mediadaten freigegeben',
   'report.share_revoked': 'Freigabe der Mediadaten zurückgenommen',
   'stats.version_created': 'Korrektur der Mediadaten gespeichert',

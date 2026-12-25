@@ -60,6 +60,20 @@ final class DataRetentionTest extends ApiTestCase
         self::assertTrue($this->service(SourceState::class)->isConnected($this->station), 'Eine Quelle, die seit 200 Tagen verbunden ist, bleibt verbunden.');
     }
 
+    /** Die Sendemeldung rechnet die Sendezeit eines Quartals bis drei Monate später aus den Verbindungen. */
+    public function testConnectionsStayLongerThanReportedTitles(): void
+    {
+        foreach ([190, 100, 5] as $days) {
+            $this->event(SourceEvent::CONNECTED, $days);
+            $this->event(SourceEvent::METADATA, $days);
+        }
+        $this->clean();
+        self::assertSame([1, 3], [$this->rows("source_events WHERE type = 'metadata'"), $this->rows("source_events WHERE type = 'source_connected'")]);
+        $this->set('retention.source_state_days', 30);
+        $this->clean();
+        self::assertSame(1, $this->rows("source_events WHERE type = 'source_connected'"));
+    }
+
     public function testTitlesStayAsLongAsConfiguredAndTheRunningOneAlways(): void
     {
         $this->play(800, 800);

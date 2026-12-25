@@ -195,11 +195,13 @@ sleep 6
 
 check event test source_connected
 check event shout source_connected
-tools curl -sf -o /dev/null "http://source:$SOURCE_PASSWORD@encoder-test:8100/admin/metadata?mode=updinfo&mount=/live&song=Pr%C3%BCfband%20-%20Erster%20Titel"
+tools curl -sf -o /dev/null "http://source:$SOURCE_PASSWORD@encoder-test:8100/admin/metadata?mode=updinfo&mount=/live&song=Pr%C3%BCfband%20-%20Erster%20Titel&isrc=DEA122600001"
 report $? "titel per icecast gesetzt"
 tools curl -sf -o /dev/null "http://encoder-shout:8110/admin.cgi?pass=$SOURCE_PASSWORD&mode=updinfo&song=M%F6tley%20Cr%FCe%20-%20Dr.%20Feelgood"
 report $? "titel per shoutcast gesetzt (Latin-1)"
 check event test metadata "Prüfband"
+# Die Sendemeldung für GEMA und GVL braucht die Zusatzfelder, die ein Sendeprogramm mit dem Titel schickt.
+check event test metadata "DEA122600001"
 check event shout metadata "Mötley Crüe"
 
 # Mit dem ersten Ton meldet der Encoder, dass keine Stille herrscht; nach dem Verbinden gibt es keinen falschen Alarm.

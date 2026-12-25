@@ -22,6 +22,7 @@ import SoundTab from './station/SoundTab.vue'
 import StatsTab from './station/StatsTab.vue'
 import ProgrammeTab from './station/ProgrammeTab.vue'
 import ReportsTab from './station/ReportsTab.vue'
+import UsageReportTab from './station/UsageReportTab.vue'
 import SetupChecklist from './station/SetupChecklist.vue'
 
 interface StationTab { key: string; label: string; group: 'live' | 'setup'; parts: Component[] }
@@ -43,6 +44,7 @@ const tabs = computed<StationTab[]>(() => [
   { key: 'stats', label: 'Statistik', group: 'live', parts: [StatsTab] },
   { key: 'programme', label: 'Sendeplan', group: 'live', parts: [ProgrammeTab] },
   { key: 'reports', label: 'Mediadaten', group: 'live', parts: [ReportsTab] },
+  { key: 'usage-report', label: 'Sendemeldung', group: 'live', parts: [UsageReportTab] },
   { key: 'source', label: 'Zuspielung', group: 'setup', parts: [SourceTab] },
   { key: 'streams', label: 'Hörer-Streams', group: 'setup', parts: manage.value ? [StreamsTab, RelaysTab] : [StreamsTab] },
   { key: 'sound', label: 'Klang', group: 'setup', parts: [SoundTab] },

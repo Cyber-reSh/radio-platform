@@ -52,6 +52,7 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
 | Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
+| Sendemeldung | Alle gespielten Titel eines Zeitraums mit Uhrzeit, Spieldauer und Angaben zum Tonträger, für GEMA und GVL (Reiter „Sendemeldung“) |
 | Einbettungscode | Die Zeile HTML, die den Player auf einer Website einbindet; drei Fassungen, siehe „Player einbetten“ |
 
 Nach dem Anlegen eines Senders führt eine Einrichtungsliste auf der Senderseite durch die Schritte bis zum ersten Hörer.
@@ -105,6 +106,34 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 `COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild. Der Wächter
 `tests/guards/opam-switch-path.sh` meldet Pfade, die die OCaml-Version des Basisabbilds fest nennen; der Encoder nimmt
 seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
+
+## Sendemeldung für GEMA und GVL
+
+Der Reiter „Sendemeldung“ eines Senders liefert drei CSV-Dateien für einen Monat, ein Quartal oder einen eigenen Zeitraum:
+
+| Datei | Inhalt |
+|---|---|
+| Ausstrahlungen | Jede Ausstrahlung mit Datum, Uhrzeit, Dauer, Interpret, Titel, Album, Label, Labelcode, ISRC und Katalognummer |
+| Titel mit Anzahl | Jeder Titel einmal, mit Zahl der Ausstrahlungen und gesamter Spieldauer |
+| Lücken | Zeiten ohne gemeldeten Titel mit ihrem Grund und Titel, die auffällig lange liefen |
+
+Dazu stehen im Reiter die Zahlen, nach denen die Verträge fragen: Sendestunden, Musikanteil, Hörer im eigenen Land je
+Sendestunde, Anteil der Hörzeit im Ausland und Hörer je Tag. Welches Dateiformat angenommen wird, steht im Vertrag des
+Senders oder im Lizenzportal.
+
+ISRC, Label und die übrigen Angaben übernimmt die Plattform aus den Feldern, die das Sendeprogramm zusammen mit dem Titel
+schickt. Bei Icecast sind das zusätzliche Parameter der Titelmeldung:
+
+```
+/admin/metadata?mode=updinfo&mount=/live&song=Interpret%20-%20Titel&isrc=DEA122600001&label=Kutter%20Records&labelcode=01234
+```
+
+Welche Feldnamen gelten, bestimmt die Einstellung „Felder der Quelle für die Sendemeldung“. Was fehlt, trägt die
+Verwaltung des Senders im Reiter einmal je Titel nach. Nachrichten und Jingles bekommen dort die Markierung „Keine Musik“
+und fehlen dann in der Meldung.
+
+Die Sendezeit rechnet die Plattform aus den Verbindungen der Zuspielung. Sie bleiben 200 Tage gespeichert, das reicht für
+ein Quartal und die drei Monate danach. Ältere Zeiträume zeigt der Reiter mit dem Hinweis „unvollständig“.
 
 ## Prüfen
 

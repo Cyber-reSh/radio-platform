@@ -17,5 +17,6 @@ export const SETTING_GROUPS: Record<string, string> = {
   programme: 'Sendeplan',
   player: 'Player zum Einbetten',
   reports: 'Mediadaten und Freigaben',
+  usage_reports: 'Sendemeldung für GEMA und GVL',
   retention: 'Aufbewahrung',
 }

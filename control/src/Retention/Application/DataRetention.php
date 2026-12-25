@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Retention\Application;
 
+use App\Encoder\Domain\SourceEvent;
 use App\Settings\Application\SettingsRegistry;
 use App\Stats\Infrastructure\SessionPartitions;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -37,9 +39,7 @@ final readonly class DataRetention
         $removed = [
             'Adressen abgelehnter Anmeldungen' => $this->execute(
                 "UPDATE source_events SET data = data - 'address' WHERE occurred_at < ? AND jsonb_exists(data, 'address')", 'retention.source_address_days'),
-            'Ereignisse der Zuspielung' => $this->execute(
-                'DELETE FROM source_events e WHERE occurred_at < ? AND EXISTS (SELECT 1 FROM source_events n WHERE n.station_id = e.station_id AND n.type = e.type AND n.occurred_at > e.occurred_at)',
-                'retention.source_event_days'),
+            'Ereignisse der Zuspielung' => $this->sourceEvents('NOT IN', 'retention.source_event_days') + $this->sourceEvents('IN', 'retention.source_state_days'),
             'gespielte Titel' => $this->execute('DELETE FROM track_plays WHERE started_at < ? AND ended_at IS NOT NULL', 'retention.track_play_days'),
             'Cover' => $this->execute('DELETE FROM cover_art WHERE looked_up_at < ?', 'retention.cover_days'),
             'Einträge im Protokoll' => $this->execute('DELETE FROM audit_events WHERE created_at < ?', 'retention.audit_days'),
@@ -60,6 +60,17 @@ final readonly class DataRetention
         }
 
         return $removed;
+    }
+
+    /** Das jeweils letzte Ereignis einer Art bleibt: Daran erkennt die Plattform den Zustand der Quelle. */
+    private function sourceEvents(string $operator, string $setting): int
+    {
+        return (int) $this->db->executeStatement(
+            'DELETE FROM source_events e WHERE occurred_at < ? AND type '.$operator.' (?)
+                AND EXISTS (SELECT 1 FROM source_events n WHERE n.station_id = e.station_id AND n.type = e.type AND n.occurred_at > e.occurred_at)',
+            [$this->cutoff($setting)->format('Y-m-d H:i:sP'), SourceEvent::STATE_TYPES],
+            [1 => ArrayParameterType::STRING],
+        );
     }
 
     private function execute(string $sql, string $setting): int
