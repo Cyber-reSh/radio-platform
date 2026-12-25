@@ -72,7 +72,7 @@ final class PublicPlayerControllerTest extends ApiTestCase
         self::assertSame([
             'url' => 'https://visador.listen.radio.localhost/hls/live.m3u8?src=hlsports&player='.$id,
             'script_url' => 'https://visador.listen.radio.localhost/player/hls-'.$version.'.js',
-            'script_integrity' => 'sha384-'.base64_encode(hash_file('sha384', __DIR__.'/../Fixtures/player-hls.js', true)),
+            'script_integrity' => 'sha384-'.base64_encode((string) hash_file('sha384', __DIR__.'/../Fixtures/player-hls.js', true)),
             'max_errors' => 5,
         ], $hls);
 
