@@ -5,5 +5,6 @@
 pub mod config;
 pub mod counters;
 pub mod listeners;
+pub mod query;
 pub mod sampler;
 pub mod service;

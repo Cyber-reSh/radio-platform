@@ -20,6 +20,12 @@ security:
             custom_authenticators:
                 - App\Shared\Infrastructure\InternalTokenAuthenticator
         # Knoten liefern das Zugriffsprotokoll mit ihrem Token aus INGEST_TOKENS. Erreichbar auch für Edges von außen.
+        # Edge-Server holen hier Liste der Streams, Zertifikat, Dateien und Einstellungen ab.
+        edge:
+            pattern: ^/api/edge/
+            stateless: true
+            custom_authenticators:
+                - App\Edges\Infrastructure\EdgeAuthenticator
         ingest:
             pattern: ^/api/ingest/
             stateless: true
@@ -37,6 +43,7 @@ security:
     access_control:
         - { path: ^/api/internal/, roles: ROLE_INTERNAL }
         - { path: ^/api/ingest/, roles: ROLE_INGEST }
+        - { path: ^/api/edge/, roles: ROLE_EDGE }
         - { path: ^/api/(setup|login|meta)$, roles: PUBLIC_ACCESS }
         - { path: ^/api/login/(link|passkey(/options)?)$, roles: PUBLIC_ACCESS, methods: [POST] }
         - { path: ^/api/password/, roles: PUBLIC_ACCESS }

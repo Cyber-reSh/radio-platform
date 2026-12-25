@@ -1,0 +1,80 @@
+#cloud-config
+# Startdaten eines Edge-Servers. eas füllt die Werte in doppelten geschweiften Klammern beim Anlegen des Servers:
+# Zugangsdaten von control, Name und Adresse des Servers, seine Gruppe und das Kennwort für die Messwerte.
+# Alles Weitere (Dateien, Einstellungen, Zertifikat) holt der Server mit seinem Token bei control ab.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-cli
+  - docker-compose
+  - nftables
+
+write_files:
+  - path: /opt/edge/.env
+    permissions: '0600'
+    content: |
+      CONTROL_URL={{CONTROL_URL}}
+      EDGE_TOKEN={{EDGE_TOKEN}}
+      RELAY_PASSWORD={{RELAY_PASSWORD}}
+      EDGE_HOSTNAME={{HOSTNAME}}
+      EDGE_FQDN={{EDGE_FQDN}}
+      NODE_GROUP={{NODE_GROUP}}
+      NSS_TOKEN={{NSS_TOKEN}}
+  # Holt das Paket mit den Dateien des Edge-Servers und startet ihn. Wiederholt, bis control antwortet.
+  - path: /opt/edge/bootstrap.sh
+    permissions: '0700'
+    content: |
+      #!/bin/sh
+      set -eu
+      cd /opt/edge
+      value() { sed -n "s/^$1=//p" .env | tail -n 1; }
+      CONTROL_URL="$(value CONTROL_URL)"
+      EDGE_TOKEN="$(value EDGE_TOKEN)"
+      header="$(mktemp)"; chmod 600 "$header"
+      printf 'header = "Authorization: Bearer %s"\n' "$EDGE_TOKEN" > "$header"
+      attempt=1
+      until curl -fsS -K "$header" --max-time 60 -o bundle.tar.gz "$CONTROL_URL/api/edge/bundle"; do
+        [ "$attempt" -lt 60 ] || { rm -f "$header"; echo "Edge-Server: Das Paket ließ sich bei $CONTROL_URL nicht abholen. Prüfe, ob der Server control erreicht, und starte /opt/edge/bootstrap.sh erneut." >&2; exit 1; }
+        attempt=$((attempt + 1)); sleep 10
+      done
+      rm -f "$header"
+      tar -xzf bundle.tar.gz -C /opt/edge && rm -f bundle.tar.gz
+      sh /opt/edge/setup.sh start
+      sh /opt/edge/setup.sh firewall
+  - path: /etc/systemd/system/edge-firewall.service
+    content: |
+      [Unit]
+      Description=Firewall des Edge-Servers
+      After=network-pre.target docker.service
+      ConditionPathExists=/opt/edge/firewall.nft
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/sbin/nft -f /opt/edge/firewall.nft
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/edge-refresh.service
+    content: |
+      [Unit]
+      Description=Zertifikat des Edge-Servers erneuern
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh /opt/edge/setup.sh refresh
+  - path: /etc/systemd/system/edge-refresh.timer
+    content: |
+      [Unit]
+      Description=Zertifikat des Edge-Servers täglich prüfen
+      [Timer]
+      OnCalendar=daily
+      RandomizedDelaySec=3600
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+
+runcmd:
+  - systemctl enable --now docker
+  - /opt/edge/bootstrap.sh
+  - systemctl daemon-reload
+  - systemctl enable edge-firewall.service
+  - systemctl enable --now edge-refresh.timer

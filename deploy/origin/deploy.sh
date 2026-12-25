@@ -77,6 +77,14 @@ REMOTE_BACKUP="$(setting BACKUP_REPOSITORY "")"
 backup_active() { [ -n "$REMOTE_BACKUP" ] && [ -z "${BACKUP_SKIPPED[$1]:-}" ]; }
 [ -z "$REMOTE_BACKUP" ] || PUBLISHED_SERVICES+=(backup)
 
+# Edge-Server: Consul, eas und der Zertifikatsdienst (compose.edges.yaml) gehören dazu, sobald EDGE_DOMAIN gesetzt ist.
+# EDGES_SKIPPED nennt Versionen, für die es das Abbild von eas nicht gibt (Rückweg auf eine Version vor den Edge-Servern).
+EDGES_FILE="$DIR/compose.edges.yaml"
+declare -A EDGES_SKIPPED=()
+EDGE_DOMAIN_VALUE="$(setting EDGE_DOMAIN "")"
+edges_active() { [ -n "$EDGE_DOMAIN_VALUE" ] && [ -z "${EDGES_SKIPPED[$1]:-}" ]; }
+if [ -n "$EDGE_DOMAIN_VALUE" ]; then BASE_SERVICES+=(consul); PUBLISHED_SERVICES+=(eas edge-certificate); fi
+
 # Abbild von Icecast je Version als Digest (leer: Compose nimmt das Tag der Version). Gefüllt von pin_icecast.
 declare -A ICECAST_PINS=()
 # Label, in dem images.yml die Kennung des Inhalts ablegt, aus dem ein Abbild entstand (bin/content-id).
@@ -86,6 +94,7 @@ compose() {
   local version="$1"; shift
   local -a pin=() files=(-f "$DIR/compose.yaml" -f "$PORTS_FILE")
   ! backup_active "$version" || files+=(-f "$BACKUP_FILE")
+  ! edges_active "$version" || files+=(-f "$EDGES_FILE")
   [ -z "${ICECAST_PINS[$version]:-}" ] || pin=(RADIO_ICECAST_IMAGE="${ICECAST_PINS[$version]}")
   env RADIO_VERSION="$version" "${pin[@]}" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
     "${files[@]}" "$@"
@@ -171,6 +180,19 @@ check_backup_image() {
   say "Hinweis: Das Abbild $ref gibt es nicht oder es ließ sich nicht holen. Version $version startet ohne die tägliche Sicherung auf dem anderen Server; sie setzt aus, bis eine Version mit ihr läuft."
 }
 
+# Dasselbe für die Edge-Server: Fehlt das Abbild von eas für eine Version, startet sie ohne Consul, eas und den
+# Zertifikatsdienst. Laufende Edge-Server senden weiter; neue kommen erst mit einer Version dazu, die eas mitbringt.
+check_edges_image() {
+  local version="$1" ref
+  edges_active "$version" || return 0
+  ref="$(compose "$version" config --images eas 2>/dev/null | grep '/radio-platform-eas:' || true)"
+  [ -n "$ref" ] || return 0
+  docker image inspect --format '{{.Id}}' "$ref" > /dev/null 2>&1 && return 0
+  compose "$version" pull --quiet eas > /dev/null 2>&1 && return 0
+  EDGES_SKIPPED[$version]=1
+  say "Hinweis: Das Abbild $ref gibt es nicht oder es ließ sich nicht holen. Version $version startet ohne die Dienste der Edge-Server; laufende Edge-Server senden weiter, neue kommen erst wieder mit einer Version dazu, die eas mitbringt."
+}
+
 # Kennt das Abbild von control den Mitschnitt? Er kam zusammen mit RECORDINGS_DIR. Beim Rückweg auf eine ältere Version
 # bleibt der Dienst aus, sonst startete er dort endlos neu. Liegt das Abbild noch nicht hier, zählt es als neu.
 recorder_supported() {
@@ -186,6 +208,7 @@ up() {
   local version="$1"; shift
   local -a scale=()
   check_backup_image "$version"
+  check_edges_image "$version"
   pin_icecast "$version"
   if ! recorder_supported "$version"; then
     scale=(--scale recorder=0)
@@ -279,6 +302,64 @@ check_backup_settings() {
   number_setting BACKUP_CPU_WEIGHT 128 "$CPU_WEIGHT_MIN" "$CPU_WEIGHT_MAX" "CPU-Gewicht der Sicherung; ein Dienst ohne Angabe hat 1024"
 }
 
+# Edge-Server. Dieselben Grenzen prüfen eas, control und der Zertifikatsdienst beim Start.
+check_edge_settings() {
+  local value entry name
+  [ -n "$EDGE_DOMAIN_VALUE" ] || return 0
+  [[ "$EDGE_DOMAIN_VALUE" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
+    || fail "EDGE_DOMAIN muss eine Domain sein, etwa edge.radio.example, ist aber „$EDGE_DOMAIN_VALUE“. Unter ihr bekommt jeder Edge-Server seinen Namen; leer lassen schaltet die Edge-Server ab."
+  value="$(setting INTERNAL_TOKEN_EAS "")"
+  [ "${#value}" -ge 16 ] \
+    || fail "INTERNAL_TOKEN_EAS fehlt oder ist kürzer als 16 Zeichen. Mit ihm meldet sich eas bei control an. Erzeuge es mit „openssl rand -hex 24“ und trage es in .env ein."
+  value="$(setting EAS_NSS_TOKEN "")"
+  [[ "$value" =~ ^[A-Za-z0-9._-]{16,}$ ]] \
+    || fail "EAS_NSS_TOKEN fehlt, ist kürzer als 16 Zeichen oder enthält andere Zeichen als Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich. Mit ihm fragt eas die Messwerte der Edge-Server ab. Erzeuge es mit „openssl rand -hex 24“ und trage es in .env ein."
+  value="$(setting EAS_CLOUD_PROVIDER hetzner)"
+  case "$value" in
+    hetzner) [ -n "$(setting HCLOUD_TOKEN "")" ] \
+      || fail "HCLOUD_TOKEN fehlt. Mit diesem Zugang legt eas die Edge-Server bei Hetzner an und entfernt sie. Lege im Projekt der Hetzner Cloud ein Token mit Lese- und Schreibrecht an und trage es in .env ein." ;;
+    mock) ;;
+    *) fail "EAS_CLOUD_PROVIDER kennt hetzner und mock (Attrappe für den lokalen Lauf), ist aber „$value“." ;;
+  esac
+  value="$(setting EAS_DNS_PROVIDER cloudflare)"
+  case "$value" in
+    cloudflare) [ -n "$(setting CLOUDFLARE_API_TOKEN "")" ] && [ -n "$(setting CLOUDFLARE_ZONE_ID "")" ] \
+      || fail "CLOUDFLARE_API_TOKEN oder CLOUDFLARE_ZONE_ID fehlt. Mit diesem Zugang trägt eas die Namen der Edge-Server unter $EDGE_DOMAIN_VALUE ein. Lege bei Cloudflare ein Token mit dem Recht „DNS bearbeiten“ für die Zone an und trage Token und Kennung der Zone in .env ein." ;;
+    mock) ;;
+    *) fail "EAS_DNS_PROVIDER kennt cloudflare und mock (Attrappe für den lokalen Lauf), ist aber „$value“." ;;
+  esac
+  # Weitere Einstellungen für alle Edge-Server; control prüft sie beim Start genauso.
+  value="$(setting EDGE_ENV "")"
+  while IFS= read -r entry; do
+    entry="${entry#"${entry%%[![:space:]]*}"}"; entry="${entry%"${entry##*[![:space:]]}"}"
+    [ -n "$entry" ] || continue
+    # Die Länge steht als eigene Prüfung da: Manche Systeme lassen in Mustern nur Wiederholungen bis 255 zu.
+    [[ "$entry" =~ ^[A-Z][A-Z0-9_]{0,63}=[^[:space:],]*$ ]] && [ "${#entry}" -le 565 ] \
+      || fail "EDGE_ENV enthält den Eintrag „$entry“, der sich nicht lesen lässt. Erwartet werden Einträge der Form NAME=wert, durch Komma getrennt, etwa ICECAST_MAX_CLIENTS=8000,RELAY_UPDATE_SECONDS=30."
+    name="${entry%%=*}"
+    case " CONTROL_URL EDGE_TOKEN RELAY_PASSWORD RELAY_AUTH EDGE_HOSTNAME EDGE_FQDN NODE_GROUP NSS_TOKEN ORIGIN_URL ICECAST_IMAGE NSS_IMAGE " in
+      *" $name "*) fail "EDGE_ENV darf $name nicht setzen: Diesen Wert vergibt die Plattform je Edge-Server selbst. Entferne den Eintrag." ;;
+    esac
+  done <<< "${value//,/$'\n'}"
+  number_setting EDGE_CERTIFICATE_INTERVAL_SECONDS 3600 60 86400 "Sekunden zwischen zwei Prüfungen, ob Traefik das Zertifikat der Edge-Server erneuert hat"
+  number_setting EAS_DNS_TTL_SECONDS 60 60 86400 "Sekunden, die ein Name eines Edge-Servers im Zwischenspeicher bleiben darf"
+  number_setting EAS_EDGE_PORT 443 1 65535 "Port, auf dem ein Edge-Server Messwerte und Prüfadresse anbietet"
+  number_setting EAS_TICK_SECONDS 5 1 300 "Sekunden zwischen zwei Abgleichen von eas"
+  number_setting EAS_RETRY_BACKOFF_SECONDS 60 1 3600 "Sekunden bis zum nächsten Versuch nach einem Fehler beim Anbieter"
+  number_setting EAS_HTTP_TIMEOUT_SECONDS 15 1 120 "Sekunden, die eas auf eine Antwort von Anbieter, Consul oder control wartet"
+  number_setting EAS_NSS_RECONNECT_SECONDS 5 1 300 "Sekunden bis zur neuen Verbindung zum Messdienst eines Edge-Servers"
+  number_setting EAS_SCALE_COOLDOWN_SECONDS 120 5 3600 "Sekunden Ruhe je Gruppe nach einer Änderung der Serverzahl"
+  number_setting EAS_REPORT_SECONDS 15 5 300 "Sekunden zwischen zwei Berichten an control"
+  number_setting EAS_CLOUD_SYNC_SECONDS 60 10 3600 "Sekunden zwischen zwei Abgleichen mit der Serverliste des Anbieters"
+  number_setting EAS_EDGE_CHECK_INTERVAL_SECONDS 10 1 300 "Sekunden zwischen zwei Prüfungen eines Edge-Servers durch Consul"
+  number_setting EAS_EDGE_CHECK_TIMEOUT_SECONDS 3 1 60 "Sekunden, die eine solche Prüfung dauern darf"
+  number_setting EAS_PROVISION_TIMEOUT_SECONDS 900 60 7200 "Sekunden, die ein neuer Edge-Server bis zur Bereitschaft brauchen darf"
+  number_setting EAS_NODE_LOST_SECONDS 600 30 86400 "Sekunden ohne Lebenszeichen, nach denen ein Edge-Server als verloren gilt"
+  number_setting EAS_STATS_MAX_AGE_SECONDS 30 2 600 "Sekunden, die ein Messwert eines Edge-Servers alt sein darf"
+  [ -f "$TRAEFIK_ENV_FILE" ] && grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.+' "$TRAEFIK_ENV_FILE" \
+    || say "Hinweis: Ohne Zugangsdaten des DNS-Anbieters in $TRAEFIK_ENV_FILE holt Traefik kein Zertifikat für *.$EDGE_DOMAIN_VALUE. Neue Edge-Server werden dann nicht bereit; die Seite „Edge-Server“ meldet das fehlende Zertifikat."
+}
+
 # Altports aus LEGACY_LISTENER_PORTS: Traefik nimmt sie an (Docker gibt sie frei) und reicht sie an denselben Port des
 # Verteilers weiter, der dafür zusätzlich auf ihnen lauscht.
 # Zugangsdaten des DNS-Anbieters für die Zertifikate (traefik.env). Fehlen sie, läuft render weiter und sagt, was
@@ -333,6 +414,7 @@ render() {
   check_stats_settings
   check_control_settings
   check_backup_settings
+  check_edge_settings
   check_recording_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
@@ -554,6 +636,7 @@ wait_healthy() {
   local version="$1" waited=0 lines missing service
   local -a required=("${REQUIRED_SERVICES[@]}")
   ! backup_active "$version" || required+=(backup)
+  ! edges_active "$version" || required+=(consul eas edge-certificate)
   while :; do
     lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
     missing=""

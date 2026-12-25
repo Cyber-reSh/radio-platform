@@ -23,6 +23,7 @@ final readonly class EdgeCredentials
     public function __construct(
         private EntityManagerInterface $em,
         private NodeGroups $groups,
+        private EdgeDeployment $deployment,
         private AuditRecorder $audit,
         private ClockInterface $clock,
     ) {
@@ -47,7 +48,7 @@ final readonly class EdgeCredentials
         $this->audit->record(null, 'edge.credentials_issued', 'edge', $hostname, ['group' => $group]);
         $this->em->flush();
 
-        return ['EDGE_TOKEN' => $token, 'RELAY_PASSWORD' => $relayPassword];
+        return ['CONTROL_URL' => $this->deployment->controlUrl, 'EDGE_TOKEN' => $token, 'RELAY_PASSWORD' => $relayPassword];
     }
 
     /** Löscht die Zugangsdaten. Liefert false, wenn control den Server nicht kennt. */
@@ -75,6 +76,17 @@ final readonly class EdgeCredentials
         $hostname = $this->em->getConnection()->fetchOne('SELECT hostname FROM edge_nodes WHERE token_hash = ?', [hash('sha256', $token)]);
 
         return \is_string($hostname) ? $hostname : null;
+    }
+
+    /** Name des Edge-Servers, wenn Name und Relay-Passwort zusammengehören, sonst null. */
+    public function hostnameForRelay(string $hostname, string $password): ?string
+    {
+        if (preg_match(EdgeNode::HOSTNAME_PATTERN, $hostname) !== 1 || \strlen($password) !== self::RELAY_PASSWORD_BYTES * 2 || !ctype_xdigit($password)) {
+            return null;
+        }
+        $stored = $this->em->getConnection()->fetchOne('SELECT relay_password_hash FROM edge_nodes WHERE hostname = ?', [$hostname]);
+
+        return \is_string($stored) && hash_equals($stored, hash('sha256', $password)) ? $hostname : null;
     }
 
     private function find(string $hostname): ?EdgeNode

@@ -43,6 +43,7 @@ async fn start_nss(token: &str) -> (std::net::SocketAddr, oneshot::Sender<()>) {
         Rising(0),
         Fixed(7),
         Duration::from_millis(100),
+        None,
         sender,
     ));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

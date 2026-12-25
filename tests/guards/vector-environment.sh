@@ -2,13 +2,13 @@
 # Wächter: Jeder Wert, den die Vector-Konfiguration als ${NAME} liest, steht in jeder Compose-Datei beim Dienst vector.
 # Fehlt einer, startet Vector dort nicht („Missing environment variable in config“), und die Statistik bleibt leer. Der
 # Gesamtlauf merkt das erst nach dem Bau aller Abbilder.
-#   vector-environment.sh [compose-datei …]   ohne Angabe: die Dateien für den Betrieb und für den Gesamtlauf
+#   vector-environment.sh [compose-datei …]   ohne Angabe: die Dateien für den Betrieb (Origin und Edge-Server) und für den Gesamtlauf
 # Einstellung VECTOR_CONFIG_FILE: geprüfte Vector-Konfiguration, Vorgabe deploy/origin/vector/vector.yaml.
 set -uo pipefail
 
 config="${VECTOR_CONFIG_FILE:-deploy/origin/vector/vector.yaml}"
 [ -r "$config" ] || { echo "FEHLER: $config ist nicht lesbar. Starte den Wächter im Wurzelordner des Repositorys oder setz VECTOR_CONFIG_FILE."; exit 1; }
-if [ "$#" -gt 0 ]; then files=("$@"); else files=(deploy/origin/compose.yaml deploy/test/compose.yaml); fi
+if [ "$#" -gt 0 ]; then files=("$@"); else files=(deploy/origin/compose.yaml deploy/test/compose.yaml deploy/edge/compose.yaml); fi
 
 mapfile -t names < <(sed 's/\r$//' "$config" | grep -vE '^[[:space:]]*#' | grep -oE '\$\{[A-Z0-9_]+' | cut -c3- | sort -u)
 [ "${#names[@]}" -gt 0 ] || { echo "FEHLER: $config liest keinen Wert aus der Umgebung, der Wächter hätte nichts geprüft. Prüf VECTOR_CONFIG_FILE."; exit 1; }

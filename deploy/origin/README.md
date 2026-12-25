@@ -273,6 +273,36 @@ Du brauchst aus dem Tresor `BACKUP_REPOSITORY`, `BACKUP_PASSWORD` und den Zugang
 5. Die DNS-Einträge auf den neuen Server umstellen (Schritt 6 unter „Server vorbereiten“). Hat er eine andere Adresse,
    passen auch `PLATFORM_PUBLIC_IPS` und ähnliche Werte in `.env` nicht mehr; danach noch einmal `./deploy.sh deploy <version>`.
 
+## Edge-Server
+
+Edge-Server reichen die Streams an Hörer weiter und entlasten den Origin. Der Dienst `eas` legt sie je nach Auslastung
+bei Hetzner an und baut sie wieder ab; jeder Server kostet, solange er existiert. Eingeschaltet wird das mit einer
+Domain in `.env`:
+
+```bash
+EDGE_DOMAIN=edge.radio.example
+INTERNAL_TOKEN_EAS=…        # openssl rand -hex 24
+EAS_NSS_TOKEN=…             # openssl rand -hex 24
+HCLOUD_TOKEN=…
+CLOUDFLARE_API_TOKEN=…
+CLOUDFLARE_ZONE_ID=…
+```
+
+Mit `EDGE_DOMAIN` nimmt `deploy.sh` die Datei `compose.edges.yaml` dazu. Sie bringt drei Dienste mit:
+
+| Dienst | Aufgabe |
+|---|---|
+| `consul` | hält die Knotengruppen und den Stand jedes Edge-Servers; erreichbar nur im Netz `edges` |
+| `eas` | vergleicht Auslastung und Grenzen der Gruppen, legt Server an, trägt ihre Namen im DNS ein und baut sie ab |
+| `edge-certificate` | legt das Zertifikat für `*.<EDGE_DOMAIN>` aus der Ablage von Traefik für control ab |
+
+Traefik bekommt am Origin zusätzliche Wege: Edge-Server holen die Streams unter `/_edge/` mit ihrem Passwort ab, und
+Namen unter `EDGE_DOMAIN`, die auf den Origin zeigen (abgebaute Server), landen beim Icecast des Origin. Die Gruppen
+pflegst du in der Oberfläche unter „Edge-Server“. Einrichten Schritt für Schritt, alle Einstellungen und die
+Fehlersuche: `deploy/edge/README.md`.
+
+Ein leeres `EDGE_DOMAIN` schaltet die Edge-Server ab; die drei Dienste entfallen beim nächsten Ausrollen.
+
 ## Mitschnitt des Programms
 
 Der Dienst `recorder` holt die Streams der Sender mit eingeschaltetem Mitschnitt direkt bei Icecast ab und legt sie in
@@ -411,13 +441,14 @@ Der andere Proxy beendet TLS und reicht `APP_HOST`, `PLATFORM_HOST`, `ORIGIN_HOS
 
 ## Netze und Härtung
 
-Die Dienste liegen in drei Netzen, damit ein Dienst nur erreicht, was er braucht:
+Die Dienste liegen in getrennten Netzen, damit ein Dienst nur erreicht, was er braucht:
 
 | Netz | Dienste | Zweck |
 |---|---|---|
 | `default` | traefik, control, worker, migrate, icecast, balancer, vector | Oberfläche, Streams, Protokollversand, Laden der GeoIP-Daten |
 | `db` | postgres, control, worker, recorder, migrate | Datenbank, ohne Weg nach außen |
 | `encoding` | encoder, control, worker, recorder, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
+| `edges` | consul, eas, control, worker | Stand der Edge-Server, ohne Weg nach außen; nur mit `EDGE_DOMAIN` |
 
 Der Encoder erreicht damit control und icecast, aber weder die Datenbank noch Traefik. `logrotate` hat kein Netz.
 Jeder Dienst gibt alle Fähigkeiten ab (`cap_drop: ALL`) und darf keine neuen Rechte erlangen (`no-new-privileges`).

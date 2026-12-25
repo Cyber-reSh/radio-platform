@@ -19,6 +19,7 @@ final readonly class EdgeOverview
         private EntityManagerInterface $em,
         private NodeGroups $groups,
         private NodeGroupSync $sync,
+        private EdgeDeployment $deployment,
         private ConsulKv $consul,
         private SettingsRegistry $settings,
         private ClockInterface $clock,
@@ -49,6 +50,7 @@ final readonly class EdgeOverview
             'problems' => $status->reportProblems(),
             'eas' => $this->eas($received),
             'sync' => $this->sync->state(),
+            'certificate' => $this->certificate(),
             'settings' => [
                 'drain_listener_threshold' => $this->settings->int('edges.drain_listener_threshold'),
                 'drain_max_duration_minutes' => $this->settings->int('edges.drain_max_duration_minutes'),
@@ -73,5 +75,33 @@ final readonly class EdgeOverview
         }
 
         return ['state' => 'ok', 'last_report_at' => $last, 'message' => null];
+    }
+
+    /**
+     * Stand des Zertifikats, das die Edge-Server für ihre Adressen brauchen.
+     *
+     * @return array{state: string, not_after: ?string, message: ?string}
+     */
+    private function certificate(): array
+    {
+        $certificate = $this->deployment->certificate();
+        if ($certificate['not_after'] === null) {
+            return ['state' => $certificate['code'] === 'certificate_missing' ? 'missing' : 'unreadable', 'not_after' => null, 'message' => $certificate['message']];
+        }
+        $notAfter = $certificate['not_after'];
+        $now = $this->clock->now();
+        $days = (int) floor(($notAfter->getTimestamp() - $now->getTimestamp()) / 86400);
+        $state = match (true) {
+            $notAfter <= $now => 'expired',
+            $days < $this->settings->int('edges.certificate_warn_days') => 'expiring',
+            default => 'ok',
+        };
+        $message = match ($state) {
+            'expired' => 'Das Zertifikat der Edge-Server ist abgelaufen; Hörer bekommen dort eine Warnung. Prüfe, ob Traefik es erneuern kann („docker compose logs traefik“), und danach den Dienst edge-certificate.',
+            'expiring' => \sprintf('Das Zertifikat der Edge-Server läuft in %d %s ab. Traefik erneuert es sonst von selbst; prüfe „docker compose logs traefik“ und den Dienst edge-certificate.', max(0, $days), $days === 1 ? 'Tag' : 'Tagen'),
+            default => null,
+        };
+
+        return ['state' => $state, 'not_after' => $notAfter->format(\DATE_ATOM), 'message' => $message];
     }
 }

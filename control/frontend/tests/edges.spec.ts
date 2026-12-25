@@ -28,6 +28,7 @@ function overview(change: Partial<EdgeOverview> = {}): EdgeOverview {
     problems: [],
     eas: { state: 'ok', last_report_at: '2026-12-25T12:00:00+00:00', message: null },
     sync: { state: 'ok', message: null, written_at: '2026-12-25T11:59:00+00:00' },
+    certificate: { state: 'ok', not_after: '2027-03-01T00:00:00+00:00', message: null },
     settings: { drain_listener_threshold: 3, drain_max_duration_minutes: 360, dns_redirect_duration_hours: 24 },
     refresh_seconds: 10,
     ...change,
@@ -118,6 +119,27 @@ describe('Edge-Server', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/edges/sync')).toBe(true)
     expect(wrapper.text()).not.toContain(down)
     expect(wrapper.get('[role="status"]').text()).toContain('stehen wieder in Consul')
+  })
+
+  it('meldet ein fehlendes oder bald ablaufendes Zertifikat', async () => {
+    const missing = 'Das Zertifikat der Edge-Server liegt noch nicht unter /edge-cert/edge.pem. Prüfe EDGE_DOMAIN in der .env des Origin.'
+    let page = await open(overview({ certificate: { state: 'missing', not_after: null, message: missing } }))
+    let alert = page.wrapper.get('[data-testid="edge-certificate"]')
+    expect(alert.text()).toContain('Das Zertifikat der Edge-Server fehlt')
+    expect(alert.text()).toContain(missing)
+    expect(alert.classes()).toContain('bc-alert--bad')
+
+    page = await open(overview({ certificate: { state: 'expiring', not_after: '2027-01-02T10:00:00+00:00', message: 'Das Zertifikat der Edge-Server läuft in 8 Tagen ab.' } }))
+    alert = page.wrapper.get('[data-testid="edge-certificate"]')
+    expect(alert.text()).toContain('läuft bald ab')
+    expect(alert.text()).toContain('02.01.2027')
+    expect(alert.classes()).toContain('bc-alert--warn')
+
+    page = await open(overview())
+    expect(page.wrapper.find('[data-testid="edge-certificate"]').exists()).toBe(false)
+    // Ohne eingerichtete Edge-Server braucht niemand das Zertifikat.
+    page = await open(overview({ sync: { state: 'off', message: 'Edge-Server sind nicht eingerichtet.', written_at: null }, certificate: { state: 'missing', not_after: null, message: missing } }))
+    expect(page.wrapper.find('[data-testid="edge-certificate"]').exists()).toBe(false)
   })
 
   it('erklärt, wenn Edge-Server nicht eingerichtet sind', async () => {

@@ -17,7 +17,7 @@ function "cache_to" {
 }
 
 group "encoder-check" { targets = ["liquidsoap", "icecast", "tools"] }
-group "e2e" { targets = ["control", "encoder", "icecast", "balancer", "tools"] }
+group "e2e" { targets = ["control", "encoder", "icecast", "balancer", "tools", "nss"] }
 
 target "liquidsoap" {
   dockerfile = "encoder/Dockerfile"

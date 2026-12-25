@@ -101,7 +101,7 @@ async fn start(interval: Duration, token: Option<&str>) -> (SocketAddr, oneshot:
             tx_bytes: 0,
         },
     };
-    tokio::spawn(sampler::run(counters, Fixed(7), interval, sender));
+    tokio::spawn(sampler::run(counters, Fixed(7), interval, None, sender));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
@@ -255,4 +255,61 @@ async fn icecast_unreachable_reports_zero_and_logs_once() {
     .unwrap();
     assert_eq!(icecast.listeners().await, 7);
     assert_eq!(icecast.failures_logged, 0);
+}
+
+#[tokio::test]
+async fn query_returns_the_next_sample() {
+    let (addr, _stop) = start(Duration::from_millis(100), Some("edge-geheim")).await;
+    let sample = nss::query::query(
+        &format!("http://{addr}"),
+        Some("edge-geheim"),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sample.listeners, 7);
+    assert_eq!(
+        nss::query::line(sample),
+        format!(
+            "{{\"tx_bps\":{},\"rx_bps\":{},\"listeners\":7}}",
+            sample.tx_bps, sample.rx_bps
+        )
+    );
+}
+
+#[tokio::test]
+async fn query_explains_what_went_wrong() {
+    let (addr, _stop) = start(Duration::from_millis(100), Some("edge-geheim")).await;
+    let url = format!("http://{addr}");
+    let refused = nss::query::query(&url, Some("falsch"), Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("NSS_TOKEN"), "{refused}");
+
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gone = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let unreachable = nss::query::query(&gone, None, Duration::from_secs(2))
+        .await
+        .unwrap_err();
+    assert!(
+        unreachable.contains(&gone) && unreachable.contains("nicht erreichbar"),
+        "{unreachable}"
+    );
+
+    let invalid = nss::query::query("kein url", None, Duration::from_secs(2))
+        .await
+        .unwrap_err();
+    assert!(invalid.contains("http://"), "{invalid}");
+
+    // Ein Dienst, der die Verbindung annimmt und schweigt: Die Abfrage endet nach der Frist.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent_url = format!("http://{}", silent.local_addr().unwrap());
+    let started = Instant::now();
+    let late = nss::query::query(&silent_url, None, Duration::from_millis(300))
+        .await
+        .unwrap_err();
+    assert!(late.contains("300 ms"), "{late}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    drop(silent);
 }

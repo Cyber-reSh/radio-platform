@@ -24,6 +24,9 @@ pub struct Config {
     pub http_timeout: Duration,
     /// Kennwort, das Abfragen mitschicken müssen; leer heißt ohne Prüfung (NSS_TOKEN).
     pub token: Option<String>,
+    /// Fehlt die Netzwerkkarte so lange am Stück, endet der Dienst und startet neu; `None` schaltet das ab
+    /// (NSS_INTERFACE_GONE_EXIT_SECONDS, 0 = aus).
+    pub interface_gone_exit: Option<Duration>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,6 +90,18 @@ impl Config {
             interval: millis(&get, "NSS_INTERVAL_MS", 1_000, 100, 60_000)?,
             http_timeout: millis(&get, "NSS_HTTP_TIMEOUT_MS", 2_000, 100, 30_000)?,
             token: get("NSS_TOKEN"),
+            interface_gone_exit: match get("NSS_INTERFACE_GONE_EXIT_SECONDS") {
+                None => Some(Duration::from_secs(30)),
+                Some(raw) => match raw.parse::<u64>() {
+                    Ok(0) => None,
+                    Ok(seconds) if seconds <= 3_600 => Some(Duration::from_secs(seconds)),
+                    _ => {
+                        return Err(ConfigError(format!(
+                            "NSS_INTERFACE_GONE_EXIT_SECONDS muss eine Zahl von Sekunden zwischen 0 und 3600 sein (0 schaltet das Beenden ab), etwa 30, ist aber „{raw}“."
+                        )))
+                    }
+                },
+            },
         })
     }
 }
@@ -132,6 +147,25 @@ mod tests {
         assert_eq!(config.interface, "eth0");
         assert_eq!(config.interval, Duration::from_millis(1_000));
         assert_eq!(config.token, None);
+        assert_eq!(config.interface_gone_exit, Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn exit_on_missing_interface_is_a_setting() {
+        let gone = |value: &str| config(&[("NSS_INTERFACE_GONE_EXIT_SECONDS", value)]);
+        assert_eq!(
+            gone("5").unwrap().interface_gone_exit,
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(gone("0").unwrap().interface_gone_exit, None);
+        for wrong in ["3601", "-1", "bald"] {
+            let message = gone(wrong).unwrap_err().0;
+            assert!(
+                message.contains("NSS_INTERFACE_GONE_EXIT_SECONDS")
+                    && message.contains("zwischen 0 und 3600"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

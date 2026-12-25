@@ -1,0 +1,15 @@
+# Zusatz zu deploy/edge/compose.yaml für edge.sh: Der Edge-Server läuft als Container neben dem Gesamtlauf des Origin.
+# Traefik erreicht den Origin über dessen Netz, und Vector liefert das Zugriffsprotokoll direkt an control; im Betrieb
+# gehen beide Wege über das Internet.
+services:
+  traefik:
+    networks: [default, origin]
+  vector:
+    networks: [default, origin]
+    environment:
+      CONTROL_INGEST_URL: http://control:8080/api/ingest/access-log
+
+networks:
+  origin:
+    external: true
+    name: ${EDGE_TEST_ORIGIN_NETWORK:?EDGE_TEST_ORIGIN_NETWORK fehlt; edge.sh setzt den Namen des Netzes}

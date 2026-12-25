@@ -442,6 +442,8 @@ export interface EdgeOverview {
   problems: string[]
   eas: { state: 'ok' | 'stale' | 'never' | 'off'; last_report_at: string | null; message: string | null }
   sync: EdgeSync
+  /** Zertifikat für die Adressen der Edge-Server; ohne gültiges Zertifikat wird kein neuer Server bereit. */
+  certificate: { state: 'ok' | 'missing' | 'unreadable' | 'expiring' | 'expired'; not_after: string | null; message: string | null }
   settings: { drain_listener_threshold: number; drain_max_duration_minutes: number; dns_redirect_duration_hours: number }
   refresh_seconds: number
 }

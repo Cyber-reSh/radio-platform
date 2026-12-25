@@ -31,7 +31,14 @@ x-control-env: &control-env
   # Browser geben Passkeys ohne TLS nur auf localhost heraus; dort steht der Prüfer (tests/e2e/passkey-check.mjs).
   PASSKEY_ORIGIN: http://localhost:18181
   INGEST_HOST: ingest.radio.test
-  ORIGIN_PUBLIC_URL: https://origin.radio.test
+  ORIGIN_PUBLIC_URL: ${E2E_ORIGIN_PUBLIC_URL:-https://origin.radio.test}
+  # Edge-Server (deploy/edge/tests/edge.sh): Der Test spielt eas und meldet sich mit diesem Token an. Die Edge-Server
+  # laufen dort als Container aus den Abbildern dieses Laufs; weitere Einstellungen gibt der Test über E2E_EDGE_ENV mit.
+  INTERNAL_TOKEN_EAS: e2e-eas-token-0123456789
+  EDGE_ICECAST_IMAGE: ${ICECAST_IMAGE:-radio-platform-icecast:test}
+  EDGE_NSS_IMAGE: ${NSS_IMAGE:-radio-platform-nss:test}
+  EDGE_ENV: ${E2E_EDGE_ENV:-}
+  EDGE_CERTIFICATE_FILE: /app/var/edge/edge.pem
   ICECAST_INTERNAL_URL: http://icecast:8000
   ENCODER_AGENT_URL: http://encoder:9100
   ENCODER_PORT_RANGE: 8100-8299
@@ -191,7 +198,7 @@ services:
     # Namen des Senders „e2e“, wie sie sonst das DNS auf diesen Server zeigen lässt.
     networks:
       default:
-        aliases: [e2e.in.radio.test, e2e.in-legacy.radio.test, e2e.out.radio.test]
+        aliases: [e2e.in.radio.test, e2e.in-legacy.radio.test, e2e.out.radio.test, origin.radio.test]
     volumes:
       - ./traefik.yml:/etc/traefik/dynamic.yml:ro
       - traefik-logs:/logs

@@ -25,6 +25,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10006 --no-create-home --shell /usr/sbin/nologin eas
 COPY --from=build /out/eas /usr/local/bin/eas
+# Startdaten eines Edge-Servers; EAS_CLOUD_INIT_TEMPLATE nennt bei Bedarf eine eigene Vorlage.
+COPY deploy/edge/cloud-init.yaml.tmpl /etc/eas/cloud-init.yaml.tmpl
 USER eas
 ENTRYPOINT ["/usr/bin/tini", "--"]
 HEALTHCHECK --interval=15s --timeout=3s CMD ["/usr/local/bin/eas", "--healthcheck"]

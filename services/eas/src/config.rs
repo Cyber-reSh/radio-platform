@@ -212,12 +212,18 @@ impl Config {
         }
         let nss_token = get("EAS_NSS_TOKEN").ok_or_else(|| {
             ConfigError(
-                "EAS_NSS_TOKEN fehlt. deploy.sh erzeugt es; jeder Edge bekommt es in seinen Startdaten für den Messdienst.".into(),
+                "EAS_NSS_TOKEN fehlt. Erzeuge es mit „openssl rand -hex 24“ und trage es in .env ein; jeder Edge bekommt es in seinen Startdaten für den Messdienst.".into(),
             )
         })?;
-        if nss_token.len() < 16 || !nss_token.chars().all(|c| c.is_ascii_graphic()) {
+        // Das Kennwort steht in den Startdaten und in der Umgebung des Edge-Servers; Zeichen mit Bedeutung für die
+        // Shell oder für Compose gelten deshalb nicht.
+        if nss_token.len() < 16
+            || !nss_token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
             return Err(ConfigError(
-                "EAS_NSS_TOKEN muss mindestens 16 druckbare ASCII-Zeichen ohne Leerzeichen haben. Erzeuge es neu, etwa mit „openssl rand -hex 24“.".into(),
+                "EAS_NSS_TOKEN muss mindestens 16 Zeichen haben und darf nur Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich enthalten. Erzeuge es neu, etwa mit „openssl rand -hex 24“.".into(),
             ));
         }
 
@@ -240,7 +246,7 @@ impl Config {
             control_url: url(&get, "CONTROL_URL", "http://control:8080")?,
             control_token: get("EAS_CONTROL_TOKEN").ok_or_else(|| {
                 ConfigError(
-                    "EAS_CONTROL_TOKEN fehlt. deploy.sh erzeugt es; es muss bei control und bei eas gleich sein.".into(),
+                    "EAS_CONTROL_TOKEN fehlt. Trage in .env INTERNAL_TOKEN_EAS ein (erzeugt mit „openssl rand -hex 24“); control und eas bekommen denselben Wert.".into(),
                 )
             })?,
             edge_port: u16::try_from(number(&get, "EAS_EDGE_PORT", 443, 1, 65_535)?).unwrap_or(443),
@@ -551,6 +557,18 @@ mod tests {
         }
         let short = config(&with(&[("EAS_NSS_TOKEN", "kurz")])).unwrap_err();
         assert!(short.0.contains("mindestens 16"), "{short}");
+        // Das Kennwort steht in den Startdaten und in der Umgebung des Edge-Servers: Zeichen, die dort eine
+        // Bedeutung haben, gelten nicht.
+        for unsafe_token in [
+            "mit$dollar-0123456789",
+            "mit'hochkomma-0123456",
+            "mit#raute-01234567890",
+            "mit\\backslash-012345",
+        ] {
+            let refused = config(&with(&[("EAS_NSS_TOKEN", unsafe_token)])).unwrap_err();
+            assert!(refused.0.contains("Buchstaben, Ziffern"), "{refused}");
+        }
+        assert!(config(&with(&[("EAS_NSS_TOKEN", "Gut_genug.0123-4567")])).is_ok());
         assert!(
             !short.0.contains("kurz"),
             "Das Kennwort steht in der Meldung: {short}"

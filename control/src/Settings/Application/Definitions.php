@@ -438,6 +438,8 @@ final class Definitions
                 'Meldet eas so lange keinen Stand, zeigt die Seite „Edge-Server“, dass der Dienst sich nicht meldet. Der Wert sollte ein Mehrfaches von EAS_REPORT_SECONDS sein.', 30, 3600, 'Sekunden'),
             new SettingDefinition('edges.ui_refresh_seconds', 'Aktualisierung der Seite „Edge-Server“', SettingDefinition::TYPE_INT, 10,
                 'In diesem Abstand holt die Seite „Edge-Server“ den Stand neu.', 5, 300, 'Sekunden'),
+            new SettingDefinition('edges.certificate_warn_days', 'Warnung vor Ablauf des Edge-Zertifikats', SettingDefinition::TYPE_INT, 14,
+                'Läuft das Zertifikat der Edge-Server in weniger Tagen ab, meldet die Seite „Edge-Server“ das. Traefik erneuert es sonst rund 30 Tage vorher.', 1, 60, 'Tage'),
             new SettingDefinition('edges.report_max_kilobytes', 'Größe eines Berichts von eas', SettingDefinition::TYPE_INT, 1024,
                 'Größere Berichte lehnt die Plattform ab. Die Vorgabe reicht für mehrere tausend Server.', 64, 16384, 'KB'),
             new SettingDefinition('retention.source_address_days', 'Adressen abgelehnter Anmeldungen', SettingDefinition::TYPE_INT, 7,

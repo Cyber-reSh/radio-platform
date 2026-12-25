@@ -1,0 +1,66 @@
+<!-- Erzeugt beim Start aus icecast.xml.template. Änderungen hier gehen beim nächsten Start verloren. -->
+<icecast>
+    <location>${ICECAST_LOCATION_XML}</location>
+    <admin>${ICECAST_ADMIN_EMAIL_XML}</admin>
+    <hostname>${ICECAST_HOSTNAME_XML}</hostname>
+
+    <limits>
+        <clients>${ICECAST_MAX_CLIENTS}</clients>
+        <sources>${ICECAST_MAX_SOURCES}</sources>
+        <queue-size>${ICECAST_QUEUE_SIZE}</queue-size>
+        <client-timeout>${ICECAST_CLIENT_TIMEOUT}</client-timeout>
+        <header-timeout>15</header-timeout>
+        <source-timeout>${ICECAST_SOURCE_TIMEOUT}</source-timeout>
+        <burst-on-connect>1</burst-on-connect>
+        <burst-size>${ICECAST_BURST_SIZE}</burst-size>
+    </limits>
+
+    <authentication>
+        <!-- Auf einem Edge-Server sendet niemand ein; beide Passwörter erzeugt setup.sh je Server. -->
+        <source-password>${ICECAST_SOURCE_PASSWORD_XML}</source-password>
+        <admin-user>admin</admin-user>
+        <admin-password>${ICECAST_ADMIN_PASSWORD_XML}</admin-password>
+    </authentication>
+
+    <!-- Relay aller Streams des Origin. Icecast fragt die Liste der Streams alle master-update-interval Sekunden ab
+         und baut dabei abgebrochene Verbindungen neu auf. Der Weg führt über Traefik auf diesem Server; Traefik
+         meldet den Server am Origin an, Name und Passwort hier dienen nur dazu, dass Icecast die Abfrage stellt. -->
+    <master-server>${RELAY_MASTER_HOST}</master-server>
+    <master-server-port>${RELAY_MASTER_PORT}</master-server-port>
+    <master-update-interval>${RELAY_UPDATE_SECONDS}</master-update-interval>
+    <master-username>relay</master-username>
+    <master-password>edge</master-password>
+    <relays-on-demand>${RELAY_ON_DEMAND}</relays-on-demand>
+
+    <listen-socket>
+        <port>8000</port>
+    </listen-socket>
+
+    <http-headers>
+        <header name="Access-Control-Allow-Origin" value="*" />
+    </http-headers>
+
+    <fileserve>1</fileserve>
+
+    <paths>
+        <basedir>/usr/share/icecast2</basedir>
+        <logdir>/var/log/icecast2</logdir>
+        <webroot>/usr/share/icecast2/web</webroot>
+        <adminroot>/usr/share/icecast2/admin</adminroot>
+        <pidfile>/tmp/icecast.pid</pidfile>
+    </paths>
+
+    <logging>
+        <!-- Das Zugriffsprotokoll dient der Fehlersuche; die Statistik liest das Protokoll von Traefik. Icecast dreht
+             die Datei ab ICECAST_LOG_SIZE_KB. Das Fehlerprotokoll geht mit „-“ direkt nach stderr (docker logs). -->
+        <accesslog>access.log</accesslog>
+        <errorlog>-</errorlog>
+        <loglevel>3</loglevel>
+        <logsize>${ICECAST_LOG_SIZE_KB}</logsize>
+        <logarchive>${ICECAST_LOG_ARCHIVE}</logarchive>
+    </logging>
+
+    <security>
+        <chroot>0</chroot>
+    </security>
+</icecast>

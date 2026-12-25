@@ -33,6 +33,14 @@ const groups = computed(() => data.value?.groups ?? [])
 const nodes = computed(() => data.value?.nodes ?? [])
 const eas = computed(() => data.value?.eas ?? null)
 const sync = computed(() => data.value?.sync ?? null)
+const certificateTitle = computed(() => {
+  switch (data.value?.certificate.state) {
+    case 'expiring': return 'Das Zertifikat der Edge-Server läuft bald ab'
+    case 'expired': return 'Das Zertifikat der Edge-Server ist abgelaufen'
+    case 'unreadable': return 'Das Zertifikat der Edge-Server ist nicht lesbar'
+    default: return 'Das Zertifikat der Edge-Server fehlt'
+  }
+})
 
 function blank(): Draft {
   return { name: '', capacity_tx_mbit: 1000, capacity_rx_mbit: 1000, scale_up_percent: 70, scale_down_percent: 30, min_active: 1, max_nodes: 3, min_spare: 0, max_spare: 1, server_type: '', location: '' }
@@ -134,6 +142,11 @@ onUnmounted(() => stopPolling?.())
     <p>{{ sync.message }}</p>
     <p v-if="sync.written_at" class="rp-muted">Zuletzt geschrieben: {{ formatDateTime(sync.written_at) }}</p>
     <p><button class="bc-button bc-button--secondary" type="button" data-testid="edge-sync" :disabled="rowAction.busy.value" @click="writeAgain"><RefreshCw aria-hidden="true" /> Erneut nach Consul schreiben</button></p>
+  </div>
+  <div v-if="data && sync?.state !== 'off' && data.certificate.message" class="bc-alert" :class="data.certificate.state === 'expiring' ? 'bc-alert--warn' : 'bc-alert--bad'" role="alert" data-testid="edge-certificate">
+    <p class="bc-alert__title">{{ certificateTitle }}</p>
+    <p>{{ data.certificate.message }}</p>
+    <p v-if="data.certificate.not_after" class="rp-muted">Gültig bis: {{ formatDateTime(data.certificate.not_after) }}</p>
   </div>
   <div v-if="eas && (eas.state === 'stale' || eas.state === 'never')" class="bc-alert bc-alert--warn" role="alert">
     <p class="bc-alert__title">{{ eas.state === 'stale' ? 'eas meldet sich nicht' : 'Noch kein Stand von eas' }}</p>

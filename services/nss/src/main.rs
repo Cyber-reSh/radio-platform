@@ -1,9 +1,10 @@
-//! Einstieg des nss. `--healthcheck` prüft, ob der eigene gRPC-Port Verbindungen annimmt.
+//! Einstieg des nss. `--healthcheck` prüft, ob der eigene gRPC-Port Verbindungen annimmt; `--query [http://host:port]`
+//! holt einen Messwert, so wie eas ihn sieht (ohne Adresse vom eigenen Port, mit dem Kennwort aus NSS_TOKEN).
 
 use nss::config::{Config, DEFAULT_LISTEN};
 use nss::counters::ProcNetDev;
 use nss::listeners::IcecastStatus;
-use nss::sampler::{self, Sample};
+use nss::sampler::{self, Sample, Stop};
 use nss::service::{serve, StatsService};
 use std::net::{SocketAddr, TcpStream};
 use std::process::ExitCode;
@@ -14,6 +15,7 @@ use tracing::{error, info};
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("--healthcheck") => return healthcheck(),
+        Some("--query") => return query(std::env::args().nth(2)),
         Some("--version") => {
             println!("nss {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -61,19 +63,48 @@ async fn run(config: Config) -> ExitCode {
     };
     let (sender, receiver) = watch::channel(Sample::default());
     let counters = ProcNetDev::new(config.proc_net_dev.clone(), config.interface.clone());
-    let sampling = tokio::spawn(sampler::run(counters, icecast, config.interval, sender));
+    let mut sampling = tokio::spawn(sampler::run(
+        counters,
+        icecast,
+        config.interval,
+        config.interface_gone_exit,
+        sender,
+    ));
     info!(
         "nss misst {} alle {} ms und antwortet auf {}.",
         config.interface,
         config.interval.as_millis(),
         config.listen
     );
-    let result = serve(
+    let (stop_serving, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = serve(
         listener,
         StatsService::new(receiver, config.token.clone()),
-        shutdown_signal(),
-    )
-    .await;
+        async {
+            tokio::select! {
+                () = shutdown_signal() => {}
+                _ = stopped => {}
+            }
+        },
+    );
+    tokio::pin!(serving);
+    let result = tokio::select! {
+        result = &mut serving => result,
+        stop = &mut sampling => {
+            if let Ok(Stop::InterfaceGone(gone)) = stop {
+                error!(
+                    "Die Netzwerkkarte {} fehlt seit {} s in {}. nss endet, damit der Dienst neu startet und wieder am richtigen Netz misst. Bleibt es dabei, prüfe NSS_INTERFACE; NSS_INTERFACE_GONE_EXIT_SECONDS=0 schaltet das Beenden ab.",
+                    config.interface,
+                    gone.as_secs(),
+                    config.proc_net_dev.display()
+                );
+                let _ = stop_serving.send(());
+                let _ = serving.await;
+                return ExitCode::from(75);
+            }
+            serving.await
+        }
+    };
     sampling.abort();
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -100,20 +131,75 @@ async fn shutdown_signal() {
 }
 
 fn healthcheck() -> ExitCode {
-    let listen = std::env::var("NSS_LISTEN").unwrap_or_else(|_| DEFAULT_LISTEN.into());
-    let Ok(addr) = listen.trim().parse::<SocketAddr>() else {
-        eprintln!("NSS_LISTEN „{listen}“ ist nicht Adresse und Port.");
-        return ExitCode::FAILURE;
-    };
-    let target = if addr.ip().is_unspecified() {
-        SocketAddr::from(([127, 0, 0, 1], addr.port()))
-    } else {
-        addr
+    let target = match local_target() {
+        Ok(target) => target,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
     };
     match TcpStream::connect_timeout(&target, Duration::from_secs(3)) {
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("nss ist unter {target} nicht erreichbar: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Der eigene Port als Ziel für Abfragen von diesem Rechner aus.
+fn local_target() -> Result<SocketAddr, String> {
+    let listen = std::env::var("NSS_LISTEN").unwrap_or_else(|_| DEFAULT_LISTEN.into());
+    let addr = listen
+        .trim()
+        .parse::<SocketAddr>()
+        .map_err(|_| format!("NSS_LISTEN „{listen}“ ist nicht Adresse und Port."))?;
+    Ok(if addr.ip().is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], addr.port()))
+    } else {
+        addr
+    })
+}
+
+fn query(url: Option<String>) -> ExitCode {
+    let url = match url {
+        Some(url) => url,
+        None => match local_target() {
+            Ok(addr) => format!("http://{addr}"),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(64);
+            }
+        },
+    };
+    let token = std::env::var("NSS_TOKEN").ok().filter(|t| !t.is_empty());
+    let timeout = match std::env::var("NSS_QUERY_TIMEOUT_MS") {
+        Err(_) => Duration::from_millis(5_000),
+        Ok(raw) => match raw.parse::<u64>() {
+            Ok(ms) if (100..=120_000).contains(&ms) => Duration::from_millis(ms),
+            _ => {
+                eprintln!("NSS_QUERY_TIMEOUT_MS muss eine Zahl von Millisekunden zwischen 100 und 120000 sein, etwa 5000, ist aber „{raw}“.");
+                return ExitCode::from(64);
+            }
+        },
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("Die Abfrage startet nicht: Laufzeit ließ sich nicht anlegen ({e}).");
+            return ExitCode::from(70);
+        }
+    };
+    match runtime.block_on(nss::query::query(&url, token.as_deref(), timeout)) {
+        Ok(sample) => {
+            println!("{}", nss::query::line(sample));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
             ExitCode::FAILURE
         }
     }

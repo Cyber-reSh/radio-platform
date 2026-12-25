@@ -122,6 +122,39 @@ out="$(q '[.services.control, .services.worker] | map([.environment.BACKUP_ENABL
 [ "$out" = "|true |true" ]
 report $? "ohne ziel wissen control und worker, dass es keine sicherung gibt" "$out"
 
+# Edge-Server: Consul ist nur im eigenen Netz erreichbar, eas zusätzlich nach außen, der Zertifikatsdienst hat kein
+# Netz. control liest das Zertifikat, schreibt es aber nicht. Kein Dienst gibt einen Port frei.
+out="$(q '[.services.control.environment.CONSUL_HTTP_ADDR, .services.worker.environment.CONSUL_HTTP_ADDR, .services.control.environment.INTERNAL_TOKEN_EAS, .services.traefik.environment.EDGE_DOMAIN, (.services | has("eas"))] | join("|")')"
+[ "$out" = "||||false" ]
+report $? "ohne EDGE_DOMAIN sind die edge-server aus" "$out"
+{ cat "$WORK/.env"; printf '%s\n' EDGE_DOMAIN=edge.radio.example INTERNAL_TOKEN_EAS=0123456789abcdef0123 EAS_NSS_TOKEN=fedcba9876543210fedc HCLOUD_TOKEN=h CLOUDFLARE_API_TOKEN=c CLOUDFLARE_ZONE_ID=z EAS_TICK_SECONDS=9 EDGE_ENV=ICECAST_MAX_CLIENTS=5000 IMAGE_REGISTRY=registry.example/funk RADIO_VERSION=0.0.0-test; } > "$WORK/.env.edges"
+if other="$(docker compose --env-file "$WORK/.env.edges" -f "$COMPOSE_FILE_PATH" -f "$HERE/../compose.edges.yaml" config --format json 2>&1)"; then
+  e() { printf '%s' "$other" | jq -r "$1"; }
+  out="$(e '[.services.consul, .services.eas, .services["edge-certificate"]] | map([(.networks // {} | keys | sort | join("+")), (.network_mode // "-"), (.cap_drop | join("+")), ((.cap_add // []) | join("+")), (.security_opt | join("+")), (.ports // [] | length)] | join(" ")) | join(" | ")')"
+  [ "$out" = "edges - ALL  no-new-privileges:true 0 | default+edges - ALL  no-new-privileges:true 0 |  none ALL CHOWN+DAC_READ_SEARCH no-new-privileges:true 0" ]
+  report $? "die dienste der edge-server sind gehärtet und geben keinen port frei" "$out"
+  out="$(e '.networks.edges.internal')"
+  [ "$out" = true ]
+  report $? "das netz von consul hat keinen weg nach außen" "$out"
+  out="$(e '[.services.control, .services.worker] | map(.networks | keys | sort | join("+")) | join(" ")')"
+  [ "$out" = "db+default+edges+encoding db+default+edges+encoding" ]
+  report $? "control und worker erreichen consul zusätzlich zu ihren netzen" "$out"
+  out="$(e '[(.services.control.volumes[] | select(.target == "/edge-cert") | .read_only), (.services["edge-certificate"].volumes | map("\(.target)=\(if .read_only then "ro" else "rw" end)") | sort | join(" "))] | join(" ")')"
+  [ "$out" = "true /acme=ro /edge-cert=rw" ]
+  report $? "control liest das zertifikat, der zertifikatsdienst liest die ablage von traefik und schreibt nur das zertifikat" "$out"
+  out="$(e '[.services.control.environment.CONSUL_HTTP_ADDR, .services.control.environment.EDGE_CONTROL_URL, .services.control.environment.EDGE_IMAGE_REGISTRY, .services.control.environment.EDGE_ENV, .services.control.environment.EDGE_CERTIFICATE_FILE, .services.traefik.environment.EDGE_DOMAIN] | join(" ")')"
+  [ "$out" = "http://consul:8500 https://app.radio.test registry.example/funk ICECAST_MAX_CLIENTS=5000 /edge-cert/edge.pem edge.radio.example" ]
+  report $? "control und traefik bekommen die einstellungen der edge-server" "$out"
+  out="$(e '.services.eas | [.image, .environment.EAS_EDGE_DOMAIN, .environment.EAS_DNS_REDIRECT_TARGET, .environment.EAS_TICK_SECONDS, .environment.EAS_SCALE_COOLDOWN_SECONDS, .environment.EAS_CONTROL_TOKEN, .environment.CONTROL_URL] | join(" ")')"
+  [ "$out" = "registry.example/funk/radio-platform-eas:0.0.0-test edge.radio.example origin.radio.test 9 120 0123456789abcdef0123 http://control:8080" ]
+  report $? "eas bekommt werte aus der .env und vorgaben" "$out"
+  out="$(e '.services["edge-certificate"] | [.image, .user, (.entrypoint | join(" ")), .environment.EDGE_CERTIFICATE_OWNER, .environment.EDGE_CERTIFICATE_INTERVAL_SECONDS] | join(" ")')"
+  [ "$out" = "registry.example/funk/radio-platform-control:0.0.0-test 0:0 php /app/bin/export-edge-certificate 10002 3600" ]
+  report $? "der zertifikatsdienst läuft aus dem abbild von control" "$out"
+else
+  report 1 "compose.edges.yaml lässt sich auflösen" "${other##*$'\n'}"
+fi
+
 # Mitschnitt des Programms (Issue 178): Nur sein Dienst schreibt, control und worker lesen, die Sicherung lässt ihn aus.
 recordings() { printf '%s' "$1" | jq -r '[.services | to_entries[] | .key as $s | (.value.volumes // [])[] | select(.target == "/recordings") | "\($s):\(.type):\(.source):\(if .read_only then "ro" else "rw" end)"] | sort | join(" ")'; }
 out="$(recordings "$config")"

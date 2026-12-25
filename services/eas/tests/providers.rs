@@ -779,3 +779,58 @@ fn cloud_init_fills_placeholders_and_refuses_unknown_ones() {
     let too_big = cloud_init::render("{{HOSTNAME}}", &values).unwrap_err();
     assert!(too_big.contains("32 KiB"), "{too_big}");
 }
+
+/// Die mitgelieferte Vorlage nutzt nur Werte, die eas beim Anlegen eines Servers kennt, und bleibt unter der Grenze.
+#[test]
+fn shipped_cloud_init_template_renders_with_the_known_values() {
+    let template = include_str!("../../../deploy/edge/cloud-init.yaml.tmpl");
+    let values: BTreeMap<String, String> = [
+        // von control (Zugangsdaten des Servers)
+        ("CONTROL_URL", "https://app.radio.example"),
+        (
+            "EDGE_TOKEN",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        ),
+        (
+            "RELAY_PASSWORD",
+            "fedcba9876543210fedcba9876543210fedcba9876543210",
+        ),
+        // von eas
+        ("NSS_TOKEN", "test-nss-token-0123456789"),
+        ("EDGE_DOMAIN", "edge.radio.example"),
+        ("HOSTNAME", "edge-nord-a1b2c3d4"),
+        ("EDGE_FQDN", "edge-nord-a1b2c3d4.edge.radio.example"),
+        ("NODE_GROUP", "nord"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+
+    let filled = cloud_init::render(template, &values).unwrap();
+    assert!(
+        filled.starts_with("#cloud-config\n"),
+        "cloud-init erkennt die Datei an der ersten Zeile"
+    );
+    assert!(!filled.contains("{{"), "kein Platzhalter bleibt stehen");
+    for line in [
+        "      CONTROL_URL=https://app.radio.example",
+        "      EDGE_HOSTNAME=edge-nord-a1b2c3d4",
+        "      EDGE_FQDN=edge-nord-a1b2c3d4.edge.radio.example",
+        "      NODE_GROUP=nord",
+        "      NSS_TOKEN=test-nss-token-0123456789",
+    ] {
+        assert!(filled.lines().any(|l| l == line), "Zeile fehlt: {line}");
+    }
+    assert!(
+        filled.len() < cloud_init::MAX_USER_DATA_BYTES / 4,
+        "{} Bytes",
+        filled.len()
+    );
+    // Die Zugangsdaten stehen nur in der Datei mit engen Rechten.
+    for secret in [
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "fedcba9876543210fedcba9876543210fedcba9876543210",
+    ] {
+        assert_eq!(filled.matches(secret).count(), 1, "{secret}");
+    }
+}

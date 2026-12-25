@@ -123,6 +123,56 @@ http:
       rule: Host(`{{ env "ORIGIN_HOST" }}`) && !PathPrefix(`/admin`){{ with env "ORIGIN_BLOCKED_PATH_REGEX" }} && !PathRegexp(`{{ . }}`){{ end }}
       entryPoints: [web]
       service: icecast
+{{- if env "EDGE_DOMAIN" }}
+
+    # Edge-Server (EDGE_DOMAIN, deploy/edge/README.md): Sie holen die Streams unter /_edge/ am Origin ab und melden
+    # sich dabei mit ihren Zugangsdaten an; control prüft sie. Diese Abrufe sind Zubringer und stehen deshalb nicht im
+    # Zugriffsprotokoll; die Hörer zählt der Edge-Server selbst. Nur über HTTPS, weil die Anmeldung mitreist.
+    # Icecast auf dem Edge-Server fragt hier die Liste der Streams ab; control antwortet an Stelle des Origin-Icecast.
+    edge-streamlist:
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && Path(`/_edge/admin/streamlist.txt`)
+      priority: 1010
+      entryPoints: [websecure]
+      service: control
+      middlewares: [edge-streamlist-path]
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    edge-relay:
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && PathPrefix(`/_edge/`) && !PathPrefix(`/_edge/admin`)
+      priority: 1000
+      entryPoints: [websecure]
+      service: icecast
+      middlewares: [edge-relay-auth, edge-relay-path]
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    # Namen unter EDGE_DOMAIN, die gerade auf den Origin zeigen: Ein abgebauter Edge-Server zeigt für die Dauer der
+    # Umleitung hierher, und seine Hörer bekommen denselben Stream vom Origin. Dieser Router lässt Traefik außerdem das
+    # Zertifikat für *.EDGE_DOMAIN holen; der Dienst edge-certificate reicht es an control und damit an die Edge-Server.
+    edge-fallback:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "EDGE_DOMAIN" | replace "." "\\." }}$`) && !PathPrefix(`/admin`){{ with env "ORIGIN_BLOCKED_PATH_REGEX" }} && !PathRegexp(`{{ . }}`){{ end }}
+      entryPoints: [websecure]
+      service: icecast
+      middlewares: [hsts]
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "EDGE_DOMAIN" }}'
+            sans: ['*.{{ env "EDGE_DOMAIN" }}']
+    edge-fallback-http:
+      rule: HostRegexp(`^[a-z0-9-]+\.{{ env "EDGE_DOMAIN" | replace "." "\\." }}$`) && !PathPrefix(`/admin`){{ with env "ORIGIN_BLOCKED_PATH_REGEX" }} && !PathRegexp(`{{ . }}`){{ end }}
+      entryPoints: [web]
+      service: icecast
+{{- end }}
 
     # Altports (LEGACY_LISTENER_PORTS): Traefik nimmt sie an, damit jede Hörerverbindung im Zugriffsprotokoll steht,
     # und reicht sie an denselben Port des Verteilers weiter; der Verteiler ordnet Aliase nach Port zu.
@@ -154,6 +204,18 @@ http:
         # Richtlinie für die Oberfläche (TRAEFIK_CSP): Skripte nur von der eigenen Adresse. „off“ lässt die Kopfzeile weg.
 {{- $csp := env "TRAEFIK_CSP" }}{{ if and $csp (ne $csp "off") }}
         contentSecurityPolicy: "{{ $csp }}"
+{{- end }}
+{{- if env "EDGE_DOMAIN" }}
+    edge-streamlist-path:
+      replacePath:
+        path: /api/edge/streamlist
+    # control antwortet 204 für gültige Zugangsdaten eines Edge-Servers und sonst 401; Traefik reicht die Antwort durch.
+    edge-relay-auth:
+      forwardAuth:
+        address: http://control:8080/api/edge/relay-auth
+    edge-relay-path:
+      stripPrefix:
+        prefixes: [/_edge]
 {{- end }}
 
   services:
