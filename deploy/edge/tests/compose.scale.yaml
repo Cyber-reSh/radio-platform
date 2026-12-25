@@ -1,0 +1,14 @@
+# Zusatz zu compose.test.yaml für scale.sh: Jeder Edge-Server ist unter seinem Namen erreichbar, für Hörer und eas im
+# Netz des Origin und für die Prüfung von Consul in dessen Netz mit Weg nach außen.
+services:
+  traefik:
+    networks:
+      origin:
+        aliases: ["${EDGE_FQDN:?EDGE_FQDN fehlt in .env}"]
+      checks:
+        aliases: ["${EDGE_FQDN}"]
+
+networks:
+  checks:
+    external: true
+    name: ${EDGE_TEST_CHECKS_NETWORK:?EDGE_TEST_CHECKS_NETWORK fehlt; scale.sh setzt den Namen des Netzes}
