@@ -4,7 +4,7 @@ Streaming-Plattform für lokale Radiosender. Die Sender schicken ihr Programm wi
 die Plattform kodiert es in HE-AAC, AAC-LC und MP3, liefert es über HTTPS an die Hörer aus und erfasst jede Hörsitzung für
 Statistik und Mediadaten. Grundlage ist GRoSP von peaceman.
 
-Aktuelle Version: <!--version-->0.47.0<!--/version-->
+Aktuelle Version: <!--version-->0.48.0<!--/version-->
 
 ## Aufbau
 
@@ -125,7 +125,7 @@ wenn die Hauptliste fehlt, sonst nach so vielen Fehlern in Folge, wie „Fehler 
 
 ## HLS mit wechselnder Qualität
 
-Seit Version @@VERSION@@ gibt es jeden Sender zusätzlich als HLS. Der Schalter „HLS“ steht im Reiter „Allgemein“ der
+Seit Version 0.48.0 gibt es jeden Sender zusätzlich als HLS. Der Schalter „HLS“ steht im Reiter „Allgemein“ der
 Senderseite; die Icecast-Streams laufen daneben weiter.
 
 - **Adresse:** `https://<kürzel>.out.<domain>/hls/live.m3u8`. Sie nennt die Qualitäten aus der Einstellung „Qualitäten
