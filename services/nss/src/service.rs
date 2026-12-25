@@ -2,7 +2,7 @@
 
 use crate::sampler::Sample;
 use nss_proto::node_stats_service_server::{NodeStatsService, NodeStatsServiceServer};
-use nss_proto::{Bandwidth, LiveNodeStatsRequest, NodeStats};
+use nss_proto::{Bandwidth, LiveNodeStatsRequest, MountListeners, NodeStats};
 use std::future::Future;
 use std::pin::Pin;
 use tokio::net::TcpListener;
@@ -46,6 +46,11 @@ impl From<Sample> for NodeStats {
                 rx_bps: sample.rx_bps,
             }),
             listeners: sample.listeners,
+            mounts: sample
+                .mounts
+                .into_iter()
+                .map(|(mount, listeners)| MountListeners { mount, listeners })
+                .collect(),
         }
     }
 }

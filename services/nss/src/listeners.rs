@@ -16,9 +16,46 @@ pub fn sum_listeners(status: &Value) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
+/// Vorgabe für die Zahl der Mounts, die der Dienst einzeln nennt (NSS_MAX_MOUNTS).
+pub const DEFAULT_MAX_MOUNTS: usize = 500;
+
+/// Hörer je Mount, nach Namen geordnet und auf `limit` Einträge begrenzt. Der Name ist der Pfad aus `listenurl`;
+/// Mounts ohne lesbaren Pfad haben keinen Namen und zählen nur in der Summe.
+pub fn mount_listeners(status: &Value, limit: usize) -> Vec<(String, u32)> {
+    let named = |mount: &Value| {
+        let path = mount_path(mount.get("listenurl")?.as_str()?)?;
+        let count = mount.get("listeners").and_then(Value::as_u64).unwrap_or(0);
+        Some((path, u32::try_from(count).unwrap_or(u32::MAX)))
+    };
+    let mut mounts: Vec<(String, u32)> = match status.pointer("/icestats/source") {
+        Some(Value::Array(list)) => list.iter().filter_map(named).collect(),
+        Some(mount @ Value::Object(_)) => named(mount).into_iter().collect(),
+        _ => Vec::new(),
+    };
+    mounts.sort();
+    mounts.dedup_by(|later, earlier| later.0 == earlier.0);
+    mounts.truncate(limit);
+    mounts
+}
+
+/// Pfad einer Adresse wie `http://edge:8000/visador/mp3`, ohne Abfrage. Nur Pfade aus sichtbaren Zeichen ohne
+/// Leerzeichen gelten, höchstens 255 Zeichen lang.
+fn mount_path(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let path = &rest[rest.find('/')?..];
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    let valid = path.len() > 1 && path.len() <= 255 && path.chars().all(|c| c.is_ascii_graphic());
+    valid.then(|| path.to_owned())
+}
+
 /// Quelle der Hörerzahl.
 pub trait ListenerSource: Send + 'static {
     fn listeners(&mut self) -> impl Future<Output = u32> + Send;
+
+    /// Hörer je Mount aus der letzten Abfrage; leer, wenn die Quelle keine Mounts kennt.
+    fn mounts(&self) -> Vec<(String, u32)> {
+        Vec::new()
+    }
 }
 
 /// Fragt die Statusseite des lokalen Icecast ab. Antwortet Icecast nicht, zählen 0 Hörer; die Ursache steht einmal
@@ -27,6 +64,9 @@ pub struct IcecastStatus {
     client: reqwest::Client,
     url: String,
     failing: bool,
+    max_mounts: usize,
+    /// Hörer je Mount aus der letzten Abfrage.
+    mounts: Vec<(String, u32)>,
     /// So oft stand ein Ausfall im Log.
     pub failures_logged: u64,
 }
@@ -37,11 +77,19 @@ impl IcecastStatus {
             client: reqwest::Client::builder().timeout(timeout).build()?,
             url: url.into(),
             failing: false,
+            max_mounts: DEFAULT_MAX_MOUNTS,
+            mounts: Vec::new(),
             failures_logged: 0,
         })
     }
 
-    async fn fetch(&self) -> Result<u32, String> {
+    /// So viele Mounts nennt der Dienst einzeln (NSS_MAX_MOUNTS); die Summe zählt immer alle.
+    pub fn with_max_mounts(mut self, max_mounts: usize) -> Self {
+        self.max_mounts = max_mounts;
+        self
+    }
+
+    async fn fetch(&self) -> Result<(u32, Vec<(String, u32)>), String> {
         let response = self
             .client
             .get(&self.url)
@@ -52,18 +100,22 @@ impl IcecastStatus {
             return Err(format!("Status {}", response.status().as_u16()));
         }
         let status: Value = response.json().await.map_err(|e| e.to_string())?;
-        Ok(sum_listeners(&status))
+        Ok((
+            sum_listeners(&status),
+            mount_listeners(&status, self.max_mounts),
+        ))
     }
 }
 
 impl ListenerSource for IcecastStatus {
     async fn listeners(&mut self) -> u32 {
         match self.fetch().await {
-            Ok(listeners) => {
+            Ok((listeners, mounts)) => {
                 if self.failing {
                     info!("Icecast antwortet wieder unter {}.", self.url);
                 }
                 self.failing = false;
+                self.mounts = mounts;
                 listeners
             }
             Err(cause) => {
@@ -75,8 +127,13 @@ impl ListenerSource for IcecastStatus {
                     );
                 }
                 self.failing = true;
+                self.mounts.clear();
                 0
             }
         }
+    }
+
+    fn mounts(&self) -> Vec<(String, u32)> {
+        self.mounts.clone()
     }
 }

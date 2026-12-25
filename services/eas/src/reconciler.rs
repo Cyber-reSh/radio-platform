@@ -878,6 +878,7 @@ impl Reconciler {
                     tx_bps: sample.map(|s| s.tx_bps),
                     rx_bps: sample.map(|s| s.rx_bps),
                     listeners: sample.map(|s| s.listeners),
+                    mounts: sample.and_then(|_| self.deps.stats.mounts(&node.record.hostname)),
                     message: node.message.clone(),
                 }
             })

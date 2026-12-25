@@ -208,6 +208,28 @@ grep -q 'NSS_TOKEN' <<< "$out" && ! grep -q 'tx_bps' <<< "$out"
 report $? "nss lehnt ein falsches kennwort mit erklärung ab" "$out"
 wait "$listener_pid"
 
+# Live-Zahlen: Zwei Hörer am Edge-Server. Der Test spielt eas und meldet control, was nss je Mount nennt. Am Origin
+# zählt Icecast den Abruf des Edge-Servers als Hörer; in der Live-Zahl stehen die zwei Hörer und dieser Abruf nicht.
+api PATCH /api/settings/live.poll_interval_seconds '{"value":2}' > /dev/null
+report $? "abfrage der live-daten auf 2 sekunden gestellt"
+listen 30 'EdgeTest-Live-A/1.0' > /dev/null & live_a=$!
+listen 30 'EdgeTest-Live-B/1.0' > /dev/null & live_b=$!
+two_listeners() { out="$(nss_query)"; [ "$(jq -r '.mounts["/e2e/mp3"]' <<< "$out" 2> /dev/null)" = 2 ]; }
+wait_for 15 two_listeners
+report $? "nss nennt die hörer je mount" "$out"
+now="$(date +%s)"
+code="$(curl -sS -o "$WORK/report" -w '%{http_code}' "${EAS[@]}" -H 'Content-Type: application/json' -X POST "$CONTROL/api/internal/edges/events" --data "$(jq -cn \
+  --arg host "$HOSTNAME_EDGE" --argjson mounts "$(jq -c '.mounts' <<< "$out")" --argjson now "$now" \
+  '{sent_at: $now, nodes: [{hostname: $host, group: "test", state: "active", since: $now, addresses: [], tx_bps: 256000, rx_bps: 1000, listeners: ([$mounts[]] | add), mounts: $mounts, message: null}], groups: [], problems: []}')")"
+[ "$code" = 204 ]
+report $? "control nimmt den bericht mit hörern je mount an" "$code $(cat "$WORK/report")"
+live_counts() { live="$(api GET /api/stations/e2e/live | jq -c '[.live.listeners_total, (.streams[] | select(.template == "mp3") | .listeners)]')"; [ "$live" = "[2,2]" ]; }
+wait_for 20 live_counts
+origin_count="$("${ORIGIN[@]}" exec -T control curl -fsS http://icecast:8000/status-json.xsl | jq -c '[.icestats.source] | flatten | map(select(.listenurl | endswith("/e2e/mp3")) | .listeners)')"
+[ "$live" = "[2,2]" ] && [ "$origin_count" = "[1]" ]
+report $? "die live-zahl nennt die zwei hörer am edge-server und zählt dessen abruf am origin nicht mit" "live: $live, icecast am origin: $origin_count"
+wait "$live_a" "$live_b"
+
 # Zugriffsprotokoll: Der Hörer von eben steht unter dem Namen des Edge-Servers in der Statistik; die Abrufe des Relays
 # stehen am Origin nicht im Protokoll.
 counted() { [ "$(sql "select count(*) from stats_connections where node = '$HOSTNAME_EDGE'" 2> /dev/null)" -ge 1 ]; }

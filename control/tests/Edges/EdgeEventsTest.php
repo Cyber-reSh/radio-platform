@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Edges;
 
+use App\Edges\Application\EdgeDeployment;
+use App\Edges\Application\EdgeListeners;
 use App\Settings\Application\SettingsRegistry;
 use App\Tests\Support\ApiTestCase;
 use App\Tests\Support\FakeConsulKv;
@@ -146,6 +148,57 @@ final class EdgeEventsTest extends ApiTestCase
         self::assertSame('stale', $this->json('GET', '/api/edges')['eas']['state']);
     }
 
+    /** Hörer je Mount jedes Edge-Servers gehen in die Live-Zahlen ein, solange eas sich meldet. */
+    public function testListenersPerMountAreKeptForTheLiveNumbers(): void
+    {
+        $edges = $this->service(EdgeListeners::class);
+        self::assertSame(['listeners' => [], 'relays' => []], $edges->perMount($this->clock->now()));
+
+        $this->report([
+            $this->node('edge-nord-a1', 'active', ['mounts' => ['/visador/mp3' => 40, '/wismar/mp3' => 0]]),
+            $this->node('edge-nord-b2', 'draining', ['mounts' => ['/visador/mp3' => 5]]),
+            // Ohne Messung nennt eas keine Mounts.
+            $this->node('edge-nord-c3', 'ready', ['listeners' => null]),
+        ]);
+        $this->assertStatus(204);
+        // Jeder Server hält je Mount eine Verbindung zum Origin; die zählt dort als Hörer.
+        self::assertSame(
+            ['listeners' => ['/visador/mp3' => 45, '/wismar/mp3' => 0], 'relays' => ['/visador/mp3' => 2, '/wismar/mp3' => 1]],
+            $edges->perMount($this->clock->now()),
+        );
+
+        // Meldet sich eas länger nicht als edges.report_stale_seconds, gelten die Zahlen als unbekannt.
+        $this->clock->modify('+91 seconds');
+        self::assertSame(['listeners' => [], 'relays' => []], $edges->perMount($this->clock->now()));
+        $this->service(SettingsRegistry::class)->set('edges.report_stale_seconds', 300, null);
+        $this->clock->modify('+100 seconds');
+        self::assertSame(['/visador/mp3' => 45, '/wismar/mp3' => 0], $edges->perMount($this->clock->now())['listeners']);
+
+        // Ein neuer Bericht ersetzt die Zahlen; ein Server ohne Messung hat keine mehr.
+        $this->report([
+            $this->node('edge-nord-a1', 'active', ['mounts' => ['/visador/mp3' => 12]]),
+            $this->node('edge-nord-b2', 'draining', ['listeners' => null]),
+        ]);
+        self::assertSame(['listeners' => ['/visador/mp3' => 12], 'relays' => ['/visador/mp3' => 1]], $edges->perMount($this->clock->now()));
+        // Die Oberfläche bekommt die Zahlen je Mount nicht mit jedem Server geliefert.
+        self::assertArrayNotHasKey('mounts', $this->json('GET', '/api/edges')['nodes'][0]);
+    }
+
+    /** Mit RELAY_ON_DEMAND=1 hält ein Server die Verbindung zum Origin nur, solange dort jemand hört. */
+    public function testOnDemandRelaysCountAtTheOriginOnlyWithListeners(): void
+    {
+        $this->report([$this->node('edge-nord-a1', 'active', ['mounts' => ['/visador/mp3' => 40, '/wismar/mp3' => 0]])]);
+        $onDemand = new EdgeListeners(
+            $this->em(),
+            $this->service(SettingsRegistry::class),
+            new EdgeDeployment('https://app.radio.example', 'https://origin.radio.example', 'ghcr.io/beispiel', '', '', 'ICECAST_MAX_CLIENTS=5000,RELAY_ON_DEMAND=1', '/nirgends/edge.pem', '/nirgends/bundle.tar.gz', \dirname(__DIR__, 2)),
+        );
+        self::assertSame(
+            ['listeners' => ['/visador/mp3' => 40, '/wismar/mp3' => 0], 'relays' => ['/visador/mp3' => 1]],
+            $onDemand->perMount($this->clock->now()),
+        );
+    }
+
     public function testAnOlderReportDoesNotReplaceANewerOne(): void
     {
         $this->report([$this->node('edge-nord-a1', 'active')]);
@@ -164,6 +217,10 @@ final class EdgeEventsTest extends ApiTestCase
             [['nodes' => [$this->node('Edge Nord', 'active')]], 'hostname'],
             [['nodes' => [$this->node('edge-nord-a1', 'active', ['addresses' => ['keine-adresse']])]], 'addresses'],
             [['nodes' => [$this->node('edge-nord-a1', 'active', ['listeners' => -1])]], 'listeners'],
+            [['nodes' => [$this->node('edge-nord-a1', 'active', ['mounts' => 'alle'])]], 'mounts'],
+            [['nodes' => [$this->node('edge-nord-a1', 'active', ['mounts' => ['visador/mp3' => 3]])]], 'mounts'],
+            [['nodes' => [$this->node('edge-nord-a1', 'active', ['mounts' => ['/visador/mp3' => -3]])]], 'mounts'],
+            [['nodes' => [$this->node('edge-nord-a1', 'active', ['mounts' => ['/mit leerzeichen' => 3]])]], 'mounts'],
             [['groups' => [['name' => 'nord']]], 'groups'],
             [['problems' => [['x' => 1]]], 'problems'],
         ];

@@ -47,6 +47,10 @@ class EdgeNode
     #[ORM\Column(nullable: true)]
     private ?int $listeners = null;
 
+    /** @var array<string, int>|null Hörer je Mount; null ohne aktuelle Messung */
+    #[ORM\Column(type: Types::JSON, nullable: true, options: ['jsonb' => true])]
+    private ?array $mountListeners = null;
+
     #[ORM\Column(length: self::MESSAGE_MAX_LENGTH, nullable: true)]
     private ?string $message = null;
 
@@ -114,9 +118,10 @@ class EdgeNode
     }
 
     /**
-     * @param list<string> $addresses
+     * @param list<string>            $addresses
+     * @param array<string, int>|null $mountListeners
      */
-    public function report(string $group, string $state, ?\DateTimeImmutable $since, array $addresses, ?int $txBps, ?int $rxBps, ?int $listeners, ?string $message, \DateTimeImmutable $now): void
+    public function report(string $group, string $state, ?\DateTimeImmutable $since, array $addresses, ?int $txBps, ?int $rxBps, ?int $listeners, ?array $mountListeners, ?string $message, \DateTimeImmutable $now): void
     {
         $this->nodeGroup = $group;
         $this->state = $state;
@@ -125,6 +130,7 @@ class EdgeNode
         $this->txBps = $txBps;
         $this->rxBps = $rxBps;
         $this->listeners = $listeners;
+        $this->mountListeners = $mountListeners;
         $this->message = $message;
         $this->lastReportedAt = $now;
     }

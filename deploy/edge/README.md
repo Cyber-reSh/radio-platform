@@ -73,6 +73,18 @@ schickt alle Hörer zum Origin. Vorhandene Server löschst du vorher, indem du i
 Die Abbilder von Icecast und `nss` nimmt ein Server in der Version, die der Origin bei seinem Start hatte. Er behält sie,
 bis `eas` ihn abbaut. Nach einem Ausrollen des Origin laufen neue Server mit der neuen Version, bestehende mit der alten.
 
+## Hörerzahlen in der Live-Ansicht
+
+Jeder Edge-Server meldet neben Bandbreite und Gesamtzahl die Hörer je Stream. `eas` gibt die Zahlen alle
+`EAS_REPORT_SECONDS` an control weiter. Die Live-Ansicht zeigt je Stream die Hörer am Origin plus die Hörer an allen
+Edge-Servern. Am Origin zählt Icecast jeden Edge-Server, der einen Stream abholt, als einen Hörer; diese Abrufe zieht
+control ab. Mit `RELAY_ON_DEMAND=1` holt ein Server einen Stream erst mit dem ersten Hörer ab, dann zählt der Abruf
+auch erst ab diesem Moment.
+
+Meldet `eas` länger als „Stille von eas bis zur Warnung“ (Einstellungen, Vorgabe 90 Sekunden) nichts, zeigt die
+Live-Ansicht die Zahl des Origin allein, bis wieder ein Bericht kommt. Die Statistik ist davon unabhängig: Sie
+entsteht aus den Zugriffsprotokollen, die jeder Edge-Server selbst an control schickt.
+
 ## Wohin der Verteiler Hörer schickt
 
 Der Verteiler fragt Consul alle `BALANCER_EDGE_REFRESH_SECONDS` (Vorgabe 5) nach den Edge-Servern. Einen Hörer schickt
@@ -103,6 +115,7 @@ Server, die danach starten.
 | `EDGE_HSTS_SECONDS` | 31536000 | Dauer, für die Browser den Server nur über HTTPS ansprechen |
 | `LOG_RETENTION_DAYS` | 2 | Tage, die das Zugriffsprotokoll auf dem Server bleibt |
 | `NSS_INTERVAL_MS` | 1000 | Abstand zwischen zwei Messungen |
+| `NSS_MAX_MOUNTS` | 500 | Zahl der Streams, deren Hörer der Server einzeln meldet (1 bis 5000); die Gesamtzahl zählt immer alle |
 | `ICECAST_BURST_SIZE`, `ICECAST_QUEUE_SIZE` | 131072, 524288 | Puffer je Hörer in Bytes |
 
 Alle Namen mit Vorgabe stehen in `compose.yaml` in diesem Ordner. Namen, die die Plattform je Server selbst vergibt

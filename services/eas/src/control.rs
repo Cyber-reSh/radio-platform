@@ -19,6 +19,9 @@ pub struct NodeReport {
     pub tx_bps: Option<u64>,
     pub rx_bps: Option<u64>,
     pub listeners: Option<u32>,
+    /// Hörer je Mount; fehlt ohne aktuelle Messung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mounts: Option<BTreeMap<String, u32>>,
     pub message: Option<String>,
 }
 

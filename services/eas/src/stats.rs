@@ -9,6 +9,11 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+/// Längster Name eines Mounts und größte Zahl von Mounts, die eas von einem Edge annimmt; beides sind Grenzen des
+/// Formats der Meldung an control, das dieselben Werte prüft.
+const MOUNT_MAX_LENGTH: usize = 255;
+const MOUNTS_MAX: usize = 5_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
     pub tx_bps: u64,
@@ -22,12 +27,17 @@ pub trait StatsSource: Send + Sync {
     /// Genau diese Knoten werden ab jetzt gemessen.
     fn follow(&self, hostnames: &[String]);
     fn latest(&self, hostname: &str) -> Option<Sample>;
+    /// Hörer je Mount aus der letzten Messung des Knotens; `None`, wenn der Knoten keine nennt.
+    fn mounts(&self, _hostname: &str) -> Option<BTreeMap<String, u32>> {
+        None
+    }
 }
 
 /// Messwerte von Hand, für Tests: Ein gesetzter Wert gilt als gerade eben gemessen.
 pub struct MemoryStats {
     clock: Arc<dyn Clock>,
     values: Mutex<BTreeMap<String, (u64, u64, u32)>>,
+    mounts: Mutex<BTreeMap<String, BTreeMap<String, u32>>>,
     followed: Mutex<Vec<String>>,
 }
 
@@ -36,6 +46,7 @@ impl MemoryStats {
         Self {
             clock,
             values: Mutex::new(BTreeMap::new()),
+            mounts: Mutex::new(BTreeMap::new()),
             followed: Mutex::new(Vec::new()),
         }
     }
@@ -47,9 +58,21 @@ impl MemoryStats {
             .insert(hostname.to_owned(), (tx_bps, rx_bps, listeners));
     }
 
+    /// Der Knoten nennt diese Hörer je Mount.
+    pub fn set_mounts(&self, hostname: &str, mounts: BTreeMap<String, u32>) {
+        self.mounts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(hostname.to_owned(), mounts);
+    }
+
     /// Der Knoten meldet nichts mehr.
     pub fn silence(&self, hostname: &str) {
         self.values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(hostname);
+        self.mounts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(hostname);
@@ -79,6 +102,14 @@ impl StatsSource for MemoryStats {
                 at: self.clock.now(),
             })
     }
+
+    fn mounts(&self, hostname: &str) -> Option<BTreeMap<String, u32>> {
+        self.mounts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(hostname)
+            .cloned()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -98,6 +129,8 @@ pub struct NssConfig {
 struct Inner {
     tasks: BTreeMap<String, JoinHandle<()>>,
     samples: BTreeMap<String, Sample>,
+    /// Hörer je Mount aus der letzten Messung jedes Knotens.
+    mounts: BTreeMap<String, BTreeMap<String, u32>>,
 }
 
 /// Hält je Knoten eine Verbindung zum Messdienst und merkt sich den letzten Wert.
@@ -140,6 +173,7 @@ impl StatsSource for NssStats {
                 task.abort();
             }
             inner.samples.remove(&hostname);
+            inner.mounts.remove(&hostname);
         }
         for hostname in hostnames {
             if !inner.tasks.contains_key(hostname) {
@@ -162,6 +196,15 @@ impl StatsSource for NssStats {
             .get(hostname)
             .copied()
     }
+
+    fn mounts(&self, hostname: &str) -> Option<BTreeMap<String, u32>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mounts
+            .get(hostname)
+            .cloned()
+    }
 }
 
 async fn measure(
@@ -176,7 +219,7 @@ async fn measure(
     let mut silent = false;
     loop {
         let mut received = false;
-        let outcome = read_stream(&url, &config, |tx_bps, rx_bps, listeners| {
+        let outcome = read_stream(&url, &config, |tx_bps, rx_bps, listeners, mounts| {
             received = true;
             let sample = Sample {
                 tx_bps,
@@ -184,11 +227,9 @@ async fn measure(
                 listeners,
                 at: clock.now(),
             };
-            inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .samples
-                .insert(hostname.clone(), sample);
+            let mut inner = inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.samples.insert(hostname.clone(), sample);
+            inner.mounts.insert(hostname.clone(), mounts);
         })
         .await;
         if received && silent {
@@ -208,7 +249,7 @@ async fn measure(
 async fn read_stream(
     url: &str,
     config: &NssConfig,
-    mut on_sample: impl FnMut(u64, u64, u32),
+    mut on_sample: impl FnMut(u64, u64, u32, BTreeMap<String, u32>),
 ) -> Result<(), String> {
     let mut endpoint = tonic::transport::Endpoint::from_shared(url.to_owned())
         .map_err(|e| format!("die Adresse ist ungültig: {e}"))?
@@ -243,7 +284,19 @@ async fn read_stream(
         .map_err(|status| status.message().to_owned())?
     {
         let bandwidth = stats.used_bandwidth.unwrap_or_default();
-        on_sample(bandwidth.tx_bps, bandwidth.rx_bps, stats.listeners);
+        // Die Namen kommen von außen: nur Pfade aus sichtbaren Zeichen, begrenzt in Länge und Zahl.
+        let mounts = stats
+            .mounts
+            .into_iter()
+            .filter(|m| {
+                m.mount.starts_with('/')
+                    && m.mount.len() <= MOUNT_MAX_LENGTH
+                    && m.mount.chars().all(|c| c.is_ascii_graphic())
+            })
+            .take(MOUNTS_MAX)
+            .map(|m| (m.mount, m.listeners))
+            .collect();
+        on_sample(bandwidth.tx_bps, bandwidth.rx_bps, stats.listeners, mounts);
     }
     Ok(())
 }

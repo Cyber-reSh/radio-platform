@@ -44,7 +44,9 @@ fn main() -> ExitCode {
 }
 
 async fn run(config: Config) -> ExitCode {
-    let icecast = match IcecastStatus::new(config.icecast_status_url.clone(), config.http_timeout) {
+    let icecast = match IcecastStatus::new(config.icecast_status_url.clone(), config.http_timeout)
+        .map(|status| status.with_max_mounts(config.max_mounts))
+    {
         Ok(icecast) => icecast,
         Err(e) => {
             error!("Abfrage von Icecast lässt sich nicht einrichten: {e}");
@@ -195,7 +197,7 @@ fn query(url: Option<String>) -> ExitCode {
     };
     match runtime.block_on(nss::query::query(&url, token.as_deref(), timeout)) {
         Ok(sample) => {
-            println!("{}", nss::query::line(sample));
+            println!("{}", nss::query::line(&sample));
             ExitCode::SUCCESS
         }
         Err(e) => {

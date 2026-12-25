@@ -914,6 +914,40 @@ async fn a_server_that_never_reports_is_removed_after_the_provision_timeout() {
 }
 
 #[tokio::test]
+async fn control_learns_the_listeners_per_mount_of_each_server() {
+    let world = World::new(plan(vec![group("nord")]));
+    let mut eas = world.eas();
+    let names = world.grow(&mut eas, 1, 20).await;
+    let mounts = BTreeMap::from([
+        ("/visador/mp3".to_owned(), 40_u32),
+        ("/wismar/mp3".to_owned(), 2),
+    ]);
+    world.stats.set_mounts(&names[0], mounts.clone());
+    world.advance(60);
+    eas.tick().await;
+
+    let report = |world: &World| {
+        world
+            .control
+            .snapshots()
+            .pop()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.hostname == names[0])
+            .unwrap()
+    };
+    assert_eq!(report(&world).mounts, Some(mounts));
+
+    // Meldet der Server nichts mehr, nennt eas auch keine Hörer je Mount: Alte Zahlen wären falsch.
+    world.stats.silence(&names[0]);
+    world.advance(60);
+    eas.tick().await;
+    let silent = report(&world);
+    assert_eq!((silent.listeners, silent.mounts), (None, None));
+}
+
+#[tokio::test]
 async fn a_deleted_group_drains_its_servers_and_an_invalid_one_keeps_them() {
     let world = World::new(plan(vec![group("nord")]));
     let mut eas = world.eas();

@@ -22,6 +22,8 @@ pub struct Config {
     pub interval: Duration,
     /// So lange wartet der Dienst höchstens auf Icecast (NSS_HTTP_TIMEOUT_MS).
     pub http_timeout: Duration,
+    /// So viele Mounts nennt der Dienst einzeln mit ihrer Hörerzahl (NSS_MAX_MOUNTS).
+    pub max_mounts: usize,
     /// Kennwort, das Abfragen mitschicken müssen; leer heißt ohne Prüfung (NSS_TOKEN).
     pub token: Option<String>,
     /// Fehlt die Netzwerkkarte so lange am Stück, endet der Dienst und startet neu; `None` schaltet das ab
@@ -89,6 +91,19 @@ impl Config {
             icecast_status_url,
             interval: millis(&get, "NSS_INTERVAL_MS", 1_000, 100, 60_000)?,
             http_timeout: millis(&get, "NSS_HTTP_TIMEOUT_MS", 2_000, 100, 30_000)?,
+            max_mounts: match get("NSS_MAX_MOUNTS") {
+                None => crate::listeners::DEFAULT_MAX_MOUNTS,
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=5_000).contains(n))
+                    .ok_or_else(|| {
+                        ConfigError(format!(
+                            "NSS_MAX_MOUNTS muss eine Zahl zwischen 1 und 5000 sein, etwa {}, ist aber „{raw}“.",
+                            crate::listeners::DEFAULT_MAX_MOUNTS
+                        ))
+                    })?,
+            },
             token: get("NSS_TOKEN"),
             interface_gone_exit: match get("NSS_INTERFACE_GONE_EXIT_SECONDS") {
                 None => Some(Duration::from_secs(30)),
@@ -148,6 +163,21 @@ mod tests {
         assert_eq!(config.interval, Duration::from_millis(1_000));
         assert_eq!(config.token, None);
         assert_eq!(config.interface_gone_exit, Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn mounts_reported_one_by_one_are_limited_by_a_setting() {
+        assert_eq!(config(&[]).unwrap().max_mounts, 500);
+        assert_eq!(config(&[("NSS_MAX_MOUNTS", "40")]).unwrap().max_mounts, 40);
+        for bad in ["0", "5001", "viele"] {
+            let message = config(&[("NSS_MAX_MOUNTS", bad)]).unwrap_err().to_string();
+            assert!(
+                message.contains("NSS_MAX_MOUNTS")
+                    && message.contains("zwischen 1 und 5000")
+                    && message.contains(bad),
+                "{message}"
+            );
+        }
     }
 
     #[test]

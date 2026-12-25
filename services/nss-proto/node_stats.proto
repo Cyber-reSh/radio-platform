@@ -6,6 +6,14 @@ message NodeStats {
     Bandwidth used_bandwidth = 1;
     // Hörer aller Mounts des lokalen Icecast.
     uint32 listeners = 2;
+    // Hörer je Mount, nach Namen geordnet. control rechnet daraus die Hörer je Stream über alle Server.
+    repeated MountListeners mounts = 3;
+}
+
+message MountListeners {
+    // Pfad des Mounts, etwa /visador/mp3.
+    string mount = 1;
+    uint32 listeners = 2;
 }
 
 message Bandwidth {

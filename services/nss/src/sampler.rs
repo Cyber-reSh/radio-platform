@@ -7,11 +7,13 @@ use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 /// Ein Messwert des Knotens.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
     pub tx_bps: u64,
     pub rx_bps: u64,
     pub listeners: u32,
+    /// Hörer je Mount, nach Namen geordnet.
+    pub mounts: Vec<(String, u32)>,
 }
 
 /// Warum die Messung endete.
@@ -64,11 +66,12 @@ pub async fn run<C: CounterSource, L: ListenerSource>(
             _ => (0, 0),
         };
         previous = current.map(|counters| (counters, now));
-        let listeners = listeners.listeners().await;
+        let total = listeners.listeners().await;
         samples.send_replace(Sample {
             tx_bps,
             rx_bps,
-            listeners,
+            listeners: total,
+            mounts: listeners.mounts(),
         });
     }
 }
@@ -163,7 +166,7 @@ mod tests {
         let task = tokio::spawn(run(counters, Fixed, TICK, None, sender));
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(!task.is_finished());
-        let sample = *receiver.borrow_and_update();
+        let sample = receiver.borrow_and_update().clone();
         assert_eq!((sample.tx_bps, sample.rx_bps, sample.listeners), (0, 0, 3));
         task.abort();
     }

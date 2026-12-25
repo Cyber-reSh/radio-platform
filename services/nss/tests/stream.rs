@@ -1,7 +1,7 @@
 //! Messdienst von außen: Raten aus Zählern, Hörer aus Icecast, Strom über gRPC.
 
 use nss::counters::{parse_net_dev, rate_bps, CounterSource, Counters};
-use nss::listeners::{sum_listeners, IcecastStatus, ListenerSource};
+use nss::listeners::{mount_listeners, sum_listeners, IcecastStatus, ListenerSource};
 use nss::sampler::{self, Sample};
 use nss::service::{serve, StatsService};
 use nss_proto::node_stats_service_client::NodeStatsServiceClient;
@@ -89,6 +89,47 @@ impl ListenerSource for Fixed {
     async fn listeners(&mut self) -> u32 {
         self.0
     }
+
+    fn mounts(&self) -> Vec<(String, u32)> {
+        vec![("/visador/mp3".to_owned(), self.0)]
+    }
+}
+
+#[test]
+fn listeners_per_mount_come_from_the_listen_address() {
+    let many = json!({"icestats": {"source": [
+        {"listeners": 3, "listenurl": "http://edge:8000/visador/mp3"},
+        {"listeners": 0, "listenurl": "http://edge:8000/visador/aac-high"},
+        // Ohne Adresse zählt der Mount in der Summe, hat aber keinen Namen.
+        {"listeners": 4},
+        {"listeners": 2, "listenurl": "ohne-schema"},
+        {"listeners": 5, "listenurl": "http://edge:8000/mit leerzeichen"},
+        {"listenurl": "http://edge:8000/wismar/mp3?x=1"}
+    ]}});
+    assert_eq!(
+        mount_listeners(&many, 10),
+        vec![
+            ("/visador/aac-high".to_owned(), 0),
+            ("/visador/mp3".to_owned(), 3),
+            ("/wismar/mp3".to_owned(), 0),
+        ]
+    );
+    // Die Grenze hält die Meldung klein; es bleiben die ersten Mounts nach Namen.
+    assert_eq!(
+        mount_listeners(&many, 2),
+        vec![
+            ("/visador/aac-high".to_owned(), 0),
+            ("/visador/mp3".to_owned(), 3),
+        ]
+    );
+    let one =
+        json!({"icestats": {"source": {"listeners": 12, "listenurl": "http://edge:8000/e2e/mp3"}}});
+    assert_eq!(mount_listeners(&one, 10), vec![("/e2e/mp3".to_owned(), 12)]);
+    assert_eq!(
+        mount_listeners(&json!({"icestats": {"host": "edge"}}), 10),
+        vec![]
+    );
+    assert_eq!(mount_listeners(&json!("kaputt"), 10), vec![]);
 }
 
 /// Startet Messung und gRPC-Dienst mit Attrappen als Quellen.
@@ -152,6 +193,14 @@ async fn stream_reports_every_interval() {
 
     let stats = last.unwrap();
     assert_eq!(stats.listeners, 7);
+    assert_eq!(
+        stats
+            .mounts
+            .iter()
+            .map(|m| (m.mount.as_str(), m.listeners))
+            .collect::<Vec<_>>(),
+        vec![("/visador/mp3", 7)]
+    );
     let bandwidth = stats.used_bandwidth.unwrap();
     // 25.000 Byte je 200 ms sind 1 Mbit/s; der Abstand schwankt unter Last.
     assert!(
@@ -246,15 +295,41 @@ async fn icecast_unreachable_reports_zero_and_logs_once() {
         "ein Ausfall steht genau einmal im Log"
     );
 
-    let running =
-        icecast_stub(r#"{"icestats":{"source":[{"listeners":3},{"listeners":4}]}}"#).await;
+    assert_eq!(
+        icecast.mounts(),
+        vec![],
+        "ohne Antwort gibt es keine Mounts"
+    );
+
+    let running = icecast_stub(
+        r#"{"icestats":{"source":[{"listeners":3,"listenurl":"http://edge:8000/visador/mp3"},{"listeners":4,"listenurl":"http://edge:8000/visador/aac"},{"listeners":1,"listenurl":"http://edge:8000/wismar/mp3"}]}}"#,
+    )
+    .await;
     let mut icecast = IcecastStatus::new(
         format!("http://{running}/status-json.xsl"),
         Duration::from_millis(2_000),
     )
     .unwrap();
-    assert_eq!(icecast.listeners().await, 7);
+    assert_eq!(icecast.mounts(), vec![], "vor der ersten Abfrage");
+    assert_eq!(icecast.listeners().await, 8);
     assert_eq!(icecast.failures_logged, 0);
+    assert_eq!(
+        icecast.mounts(),
+        vec![
+            ("/visador/aac".to_owned(), 4),
+            ("/visador/mp3".to_owned(), 3),
+            ("/wismar/mp3".to_owned(), 1),
+        ]
+    );
+    // Mit einer anderen Grenze (NSS_MAX_MOUNTS) nennt der Dienst weniger Mounts; die Summe bleibt vollständig.
+    let mut limited = IcecastStatus::new(
+        format!("http://{running}/status-json.xsl"),
+        Duration::from_millis(2_000),
+    )
+    .unwrap()
+    .with_max_mounts(1);
+    assert_eq!(limited.listeners().await, 8);
+    assert_eq!(limited.mounts(), vec![("/visador/aac".to_owned(), 4)]);
 }
 
 #[tokio::test]
@@ -268,10 +343,11 @@ async fn query_returns_the_next_sample() {
     .await
     .unwrap();
     assert_eq!(sample.listeners, 7);
+    assert_eq!(sample.mounts, vec![("/visador/mp3".to_owned(), 7)]);
     assert_eq!(
-        nss::query::line(sample),
+        nss::query::line(&sample),
         format!(
-            "{{\"tx_bps\":{},\"rx_bps\":{},\"listeners\":7}}",
+            "{{\"tx_bps\":{},\"rx_bps\":{},\"listeners\":7,\"mounts\":{{\"/visador/mp3\":7}}}}",
             sample.tx_bps, sample.rx_bps
         )
     );

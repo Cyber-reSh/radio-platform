@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Tests\Live;
 
+use App\Edges\Application\EdgeReports;
 use App\Encoder\Domain\SourceEvent;
 use App\Live\Application\StationHealth;
 use App\Recordings\Application\RecorderReport;
 use App\Recordings\Application\RecorderStatus;
 use App\Recordings\Application\StationRecordingReport;
 use App\Settings\Application\SettingsRegistry;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\NativeClock;
 
 final class LivePollerTest extends LiveTestCase
 {
@@ -38,6 +41,49 @@ final class LivePollerTest extends LiveTestCase
         self::assertSame(11, $wismar?->listenersTotal);
         self::assertSame('stopped', $wismar->encoderState, 'Ein Sender, den der Agent nicht kennt, gilt als gestoppt.');
         self::assertFalse($wismar->sourceConnected);
+    }
+
+    /**
+     * Hörer an Edge-Servern zählen zu ihrem Stream. Am Origin zählt Icecast jeden Edge-Server, der einen Stream
+     * abholt, als Hörer; diese Abrufe gehören nicht in die Zahl.
+     */
+    public function testListenersAtEdgeServersCountForTheirStream(): void
+    {
+        $this->createStation('visador');
+        Clock::set($this->clock);
+        try {
+            $report = fn (array $nodes) => $this->service(EdgeReports::class)->store([
+                'sent_at' => $this->clock->now()->getTimestamp(),
+                'nodes' => array_map(static fn (string $hostname, ?array $mounts): array => [
+                    'hostname' => $hostname, 'group' => 'nord', 'state' => 'active', 'since' => null, 'addresses' => [],
+                    'tx_bps' => 1_000_000, 'rx_bps' => 1_000, 'listeners' => array_sum($mounts ?? []), 'message' => null,
+                ] + ($mounts === null ? [] : ['mounts' => $mounts]), array_keys($nodes), $nodes),
+                'groups' => [],
+                'problems' => [],
+            ]);
+            // Am Origin laut Icecast: mp3 7, aac-high 3, aac-low 0. Zwei Edge-Server holen mp3 ab, einer aac-high.
+            $report(['edge-nord-a1' => ['/visador/mp3' => 40, '/visador/aac-high' => 6], 'edge-nord-b2' => ['/visador/mp3' => 5]]);
+            $this->poller([$this->icecastFixture()])->poll();
+            $live = $this->poller([])->snapshot('visador');
+            self::assertNotNull($live);
+            self::assertEquals(['mp3' => 7 - 2 + 45, 'aac-high' => 3 - 1 + 6, 'aac-low' => 0], array_intersect_key($live->listeners, ['mp3' => 1, 'aac-high' => 1, 'aac-low' => 1]));
+            self::assertSame(58, $live->listenersTotal);
+            self::assertSame(58, $live->peakToday);
+
+            // Mehr Abrufe als Hörer am Origin gibt es nicht; unter null geht es nicht.
+            $report(['edge-nord-a1' => ['/visador/aac-low' => 4], 'edge-nord-b2' => ['/visador/aac-low' => 0]]);
+            $this->poller([$this->icecastFixture()])->poll();
+            self::assertSame(4, $this->poller([])->snapshot('visador')?->listeners['aac-low']);
+
+            // Meldet eas länger nichts, zählt wieder allein der Origin.
+            $this->clock->sleep(91);
+            $this->poller([$this->icecastFixture()])->poll();
+            $live = $this->poller([])->snapshot('visador');
+            self::assertEquals(['mp3' => 7, 'aac-high' => 3], array_intersect_key($live->listeners, ['mp3' => 1, 'aac-high' => 1]));
+            self::assertSame(58, $live->peakToday, 'Der Höchstwert des Tages bleibt.');
+        } finally {
+            Clock::set(new NativeClock());
+        }
     }
 
     /** Der Mitschnitt holt den Stream wie ein Hörer ab; in den Hörerzahlen hat er nichts zu suchen. */

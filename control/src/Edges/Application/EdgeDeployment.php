@@ -62,6 +62,12 @@ final readonly class EdgeDeployment
         $this->extra = $extra;
     }
 
+    /** Ob die Edge-Server einen Stream erst mit dem ersten Hörer abholen (RELAY_ON_DEMAND=1 in EDGE_ENV). */
+    public function relayOnDemand(): bool
+    {
+        return \in_array('RELAY_ON_DEMAND=1', $this->extra, true);
+    }
+
     private static function url(string $name, string $value, string $hint): string
     {
         $value = rtrim(trim($value), '/');

@@ -42,6 +42,11 @@ pub async fn query(url: &str, token: Option<&str>, timeout: Duration) -> Result<
                     tx_bps: bandwidth.tx_bps,
                     rx_bps: bandwidth.rx_bps,
                     listeners: stats.listeners,
+                    mounts: stats
+                        .mounts
+                        .into_iter()
+                        .map(|m| (m.mount, m.listeners))
+                        .collect(),
                 })
             }
             Ok(None) => Err(format!(
@@ -68,9 +73,17 @@ fn refused(url: &str, status: &tonic::Status) -> String {
 }
 
 /// Eine Zeile JSON mit dem Messwert, für Skripte.
-pub fn line(sample: Sample) -> String {
+pub fn line(sample: &Sample) -> String {
+    let mounts: serde_json::Map<String, serde_json::Value> = sample
+        .mounts
+        .iter()
+        .map(|(mount, listeners)| (mount.clone(), (*listeners).into()))
+        .collect();
     format!(
-        "{{\"tx_bps\":{},\"rx_bps\":{},\"listeners\":{}}}",
-        sample.tx_bps, sample.rx_bps, sample.listeners
+        "{{\"tx_bps\":{},\"rx_bps\":{},\"listeners\":{},\"mounts\":{}}}",
+        sample.tx_bps,
+        sample.rx_bps,
+        sample.listeners,
+        serde_json::Value::Object(mounts)
     )
 }

@@ -9,6 +9,7 @@ use nss::listeners::ListenerSource;
 use nss::sampler::{self, Sample};
 use nss::service::{serve, StatsService};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -33,6 +34,13 @@ struct Fixed(u32);
 impl ListenerSource for Fixed {
     async fn listeners(&mut self) -> u32 {
         self.0
+    }
+
+    fn mounts(&self) -> Vec<(String, u32)> {
+        vec![
+            ("/visador/mp3".to_owned(), self.0 - 2),
+            ("/wismar/mp3".to_owned(), 2),
+        ]
     }
 }
 
@@ -101,6 +109,14 @@ async fn stats_come_from_the_measuring_service_of_an_edge() {
         .await
         .expect("der Messdienst liefert Werte");
     assert_eq!(sample.listeners, 7);
+    assert_eq!(
+        stats.mounts("edge-nord-a1"),
+        Some(BTreeMap::from([
+            ("/visador/mp3".to_owned(), 5),
+            ("/wismar/mp3".to_owned(), 2)
+        ])),
+        "die Hörer je Mount kommen mit den Messwerten"
+    );
     assert!(sample.tx_bps > sample.rx_bps, "{sample:?}");
     assert!(sample.at > 1_700_000_000, "{sample:?}");
 
@@ -139,6 +155,10 @@ fn snapshot() -> Snapshot {
             tx_bps: Some(120_000_000),
             rx_bps: Some(1_000_000),
             listeners: Some(950),
+            mounts: Some(BTreeMap::from([
+                ("/visador/mp3".to_owned(), 900),
+                ("/wismar/mp3".to_owned(), 50),
+            ])),
             message: Some("Die Gruppe braucht weniger Server.".into()),
         }],
         groups: vec![GroupReport {
@@ -166,6 +186,7 @@ async fn control_gets_the_state_of_the_edges_with_the_token() {
                 "hostname": "edge-nord-a1", "group": "nord", "state": "draining",
                 "since": 1_799_999_000u64, "addresses": ["203.0.113.7"],
                 "tx_bps": 120_000_000u64, "rx_bps": 1_000_000u64, "listeners": 950,
+                "mounts": {"/visador/mp3": 900, "/wismar/mp3": 50},
                 "message": "Die Gruppe braucht weniger Server."
             }],
             "groups": [{

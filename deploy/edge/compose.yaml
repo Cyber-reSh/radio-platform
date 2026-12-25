@@ -107,6 +107,8 @@ services:
       NSS_ICECAST_STATUS_URL: http://127.0.0.1:8000/status-json.xsl
       NSS_INTERVAL_MS: ${NSS_INTERVAL_MS:-1000}
       NSS_HTTP_TIMEOUT_MS: ${NSS_HTTP_TIMEOUT_MS:-2000}
+      # So viele Mounts nennt nss einzeln mit ihrer Hörerzahl; daraus rechnet control die Hörer je Stream.
+      NSS_MAX_MOUNTS: ${NSS_MAX_MOUNTS:-500}
       NSS_INTERFACE_GONE_EXIT_SECONDS: ${NSS_INTERFACE_GONE_EXIT_SECONDS:-30}
       NSS_TOKEN: ${NSS_TOKEN:?NSS_TOKEN fehlt in .env}
     depends_on:

@@ -20,6 +20,8 @@ final readonly class EdgeReports
     private const MAX_GROUPS = 500;
     private const MAX_PROBLEMS = 50;
     private const MAX_ADDRESSES = 8;
+    private const MAX_MOUNTS = 5000;
+    private const MOUNT_PATTERN = '~^/[\x21-\x7E]{1,254}$~';
     private const COUNTS = ['provisioning', 'ready', 'active', 'draining'];
 
     public function __construct(
@@ -62,7 +64,7 @@ final readonly class EdgeReports
                 $node = new EdgeNode($hostname, $values['group'], $now);
                 $this->em->persist($node);
             }
-            $node->report($values['group'], $values['state'], $values['since'], $values['addresses'], $values['tx_bps'], $values['rx_bps'], $values['listeners'], $values['message'], $now);
+            $node->report($values['group'], $values['state'], $values['since'], $values['addresses'], $values['tx_bps'], $values['rx_bps'], $values['listeners'], $values['mounts'], $values['message'], $now);
             unset($known[$hostname]);
         }
         // Was eas nicht mehr nennt und keine Zugangsdaten mehr hat, ist abgebaut und vergessen.
@@ -75,7 +77,7 @@ final readonly class EdgeReports
         $this->em->flush();
     }
 
-    /** @return array<string, array{group: string, state: string, since: ?\DateTimeImmutable, addresses: list<string>, tx_bps: ?int, rx_bps: ?int, listeners: ?int, message: ?string}> */
+    /** @return array<string, array{group: string, state: string, since: ?\DateTimeImmutable, addresses: list<string>, tx_bps: ?int, rx_bps: ?int, listeners: ?int, mounts: ?array<string, int>, message: ?string}> */
     private function nodes(mixed $list): array
     {
         if (!\is_array($list) || !array_is_list($list) || \count($list) > self::MAX_NODES) {
@@ -120,6 +122,18 @@ final readonly class EdgeReports
                 }
                 $numbers[$key] = $value;
             }
+            $mounts = $node['mounts'] ?? null;
+            if ($mounts !== null) {
+                if (!\is_array($mounts) || \count($mounts) > self::MAX_MOUNTS) {
+                    throw $this->invalid(\sprintf('%s (%s): „mounts“ muss ein Objekt aus Mount und Hörerzahl sein, mit höchstens %d Einträgen.', $where, $hostname, self::MAX_MOUNTS));
+                }
+                foreach ($mounts as $mount => $count) {
+                    if (!\is_string($mount) || preg_match(self::MOUNT_PATTERN, $mount) !== 1 || !\is_int($count) || $count < 0) {
+                        throw $this->invalid("$where ($hostname): „mounts“ erwartet je Eintrag einen Pfad wie /sender/mp3 und eine Hörerzahl ab 0.");
+                    }
+                    $mounts[$mount] = min($count, 2_000_000_000);
+                }
+            }
             $nodes[$hostname] = [
                 'group' => $group,
                 'state' => $state,
@@ -128,6 +142,7 @@ final readonly class EdgeReports
                 'tx_bps' => $numbers['tx_bps'],
                 'rx_bps' => $numbers['rx_bps'],
                 'listeners' => $numbers['listeners'] === null ? null : min($numbers['listeners'], 2_000_000_000),
+                'mounts' => $mounts,
                 'message' => $this->text($node['message'] ?? null, "$where ($hostname): „message“"),
             ];
         }
