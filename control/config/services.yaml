@@ -85,6 +85,18 @@ services:
                 encoder: '%env(INTERNAL_TOKEN_ENCODER)%'
                 balancer: '%env(INTERNAL_TOKEN_BALANCER)%'
                 traefik: '%env(INTERNAL_TOKEN_TRAEFIK)%'
+                eas: '%env(INTERNAL_TOKEN_EAS)%'
+
+    App\Edges\Application\ConsulKv: '@App\Edges\Infrastructure\ConsulKvWriter'
+
+    App\Edges\Infrastructure\ConsulKvWriter:
+        arguments:
+            $address: '%env(CONSUL_HTTP_ADDR)%'
+            $token: '%env(CONSUL_HTTP_TOKEN)%'
+
+    App\Edges\Application\NodeGroupSync:
+        arguments:
+            $key: '%env(EAS_NODE_GROUPS_KEY)%'
 
     App\Encoder\Application\FallbackFileProcessor:
         arguments:
@@ -144,5 +156,7 @@ when@test:
             class: App\Tests\Support\FakeDnsResolver
         App\Sound\Application\SoundAgent:
             class: App\Tests\Support\FakeSoundAgent
+        App\Edges\Application\ConsulKv:
+            class: App\Tests\Support\FakeConsulKv
         app.alert_http_client:
             class: App\Tests\Support\FakeAlertHttpClient

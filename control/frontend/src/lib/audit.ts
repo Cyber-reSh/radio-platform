@@ -36,6 +36,11 @@ export const ACTIONS: Record<string, string> = {
   'station.stream_updated': 'Stream geändert',
   'station.fallback_uploaded': 'Ersatzprogramm hochgeladen',
   'station.fallback_removed': 'Ersatzprogramm entfernt',
+  'edge.group_created': 'Knotengruppe angelegt',
+  'edge.group_updated': 'Knotengruppe geändert',
+  'edge.group_deleted': 'Knotengruppe gelöscht',
+  'edge.credentials_issued': 'Zugangsdaten für Edge-Server ausgestellt',
+  'edge.credentials_revoked': 'Zugangsdaten eines Edge-Servers gelöscht',
   'station.relay_created': 'Senden an fremden Server eingerichtet',
   'station.relay_updated': 'Senden an fremden Server geändert',
   'station.relay_deleted': 'Senden an fremden Server entfernt',
@@ -100,6 +105,8 @@ export const SUBJECTS: Record<string, string> = {
   show: 'Sendung',
   stream_template: 'Stream-Format',
   ingest: 'Hörerdaten',
+  node_group: 'Knotengruppe',
+  edge: 'Edge-Server',
 }
 
 export function subjectLabel(entry: AuditEntry): string {

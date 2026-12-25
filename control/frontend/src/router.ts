@@ -43,6 +43,7 @@ export const routes: RouteRecordRaw[] = [
       { path: 'reports/:slug/:period(\\d{4}-\\d{2})', component: () => import('./views/ReportView.vue'), meta: { title: 'Mediadaten' } },
       { path: 'account', component: () => import('./views/AccountView.vue'), meta: { title: 'Mein Konto' } },
       { path: 'templates', component: () => import('./views/TemplatesView.vue'), meta: { title: 'Stream-Formate', operator: true } },
+      { path: 'edges', component: () => import('./views/EdgesView.vue'), meta: { title: 'Edge-Server', operator: true } },
       { path: 'accounts', component: () => import('./views/AccountsView.vue'), meta: { title: 'Konten', operator: true } },
       { path: 'settings', component: () => import('./views/SettingsView.vue'), meta: { title: 'Einstellungen', operator: true } },
       { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Protokoll', operator: true } },
