@@ -216,6 +216,8 @@ Fehler nennt der Befehl die Ursache, etwa einen Messdienst, der nicht läuft.
   für viele gleichzeitige Hörer, abgelaufene und gefälschte Links, dieselben Prüfwerte wie im Test des Verteilers.
 - `deploy/edge/tests/scale.sh`: Lasttest mit drei Edge-Servern, echtem Consul und einer Attrappe der Hetzner-API;
   Ablauf und der Lauf in der Hetzner Cloud stehen in `deploy/edge/tests/scale.md`.
+- `deploy/edge/tests/video.sh`: Video über zwei Edge-Server mit Testbild und Zuschauern aus dem Lastgenerator;
+  Ablauf in `deploy/edge/tests/scale.md`.
 - `deploy/origin/tests/traefik.test.sh`: die Wege für Edge-Server am Origin (Abruf mit Passwort, Liste der Streams,
   Rückfall für Namen abgebauter Server).
 - `deploy/origin/tests/deploy.test.sh` und `compose.test.sh`: Einstellungen, Start und Härtung der Dienste am Origin.

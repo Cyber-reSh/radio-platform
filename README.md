@@ -234,6 +234,7 @@ liegen, steht in [deploy/origin/README.md](deploy/origin/README.md) unter „Mit
 | Gesamtlauf: control, Worker, Agent, Liquidsoap, Icecast, balancer, Hörer über einen Neustart des Encoders | `bash tests/e2e/streams.sh` | Wurzel |
 | Edge-Server als Container gegen den Gesamtlauf: Start über control, Relay, Messwerte, Trennen der Hörer, Ausfall des Origin | `bash deploy/edge/tests/edge.sh` | Wurzel |
 | Lasttest der Edge-Server mit Consul, `eas` und einer Attrappe der Hetzner-API (Lauf von Hand, [Ablauf](deploy/edge/tests/scale.md)) | `bash deploy/edge/tests/scale.sh` | Wurzel |
+| Video über zwei Edge-Server: Testbild per RTMP, Zuschauer über HLS, eine Sitzung je Zuschauer (Lauf von Hand, [Ablauf](deploy/edge/tests/scale.md#lokaler-lauf-mit-bild-videosh)) | `bash deploy/edge/tests/video.sh` | Wurzel |
 
 Die Läufe mit Encoder, der Gesamtlauf und `backup/tests/integration.sh` bauen ihre Abbilder selbst; `BUILD=0` nimmt vorhandene,
 `KEEP=1` lässt Container und Netz zum Nachsehen stehen. `remote-backup.test.sh` nimmt das Abbild aus `BACKUP_IMAGE`.

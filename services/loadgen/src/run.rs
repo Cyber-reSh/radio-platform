@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
+mod hls;
+
 /// Takt, in dem der Lauf die gewünschte Hörerzahl nachführt.
 const TICK: Duration = Duration::from_millis(100);
 const TICKS_PER_SECOND: u32 = 10;
@@ -139,6 +141,19 @@ impl Hearing {
         }
     }
 
+    /// Ein Block Ton oder Bild ist angekommen: Eine Stille endet, und ihre Länge zählt als Pause.
+    fn received(&mut self, counters: &Counters) {
+        if let Some(since) = self.silent_since.take() {
+            if self.heard {
+                let gap = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+                counters.max_gap_ms.fetch_max(gap, Ordering::SeqCst);
+            }
+            self.counted_lost = false;
+        }
+        self.heard = true;
+        self.last_audio = Some(Instant::now());
+    }
+
     /// Zählt den Hörer einmal als verloren, wenn die Stille die Frist überschreitet.
     fn check_lost(&mut self, config: &Config, counters: &Counters) {
         if let Some(since) = self.silent_since {
@@ -258,7 +273,7 @@ async fn listener(
         let mut hearing = Hearing::start();
         loop {
             let outcome = tokio::select! {
-                outcome = attempt(&client, &config, &counters, &agent, &mut hearing) => Some(outcome),
+                outcome = attempt(index, &client, &config, &counters, &agent, &mut hearing) => Some(outcome),
                 _ = unwanted(&mut wanted, index) => None,
             };
             let Some(outcome) = outcome else { break };
@@ -278,23 +293,29 @@ async fn listener(
     }
 }
 
-/// Ein Verbindungsversuch: verbinden, Ton lesen, bis die Verbindung endet oder verstummt.
+/// Ein Verbindungsversuch: verbinden, Ton lesen, bis die Verbindung endet oder verstummt. Zeigt die Adresse auf eine
+/// Liste (….m3u8), läuft stattdessen eine Sitzung über HLS.
 async fn attempt(
+    index: u32,
     client: &reqwest::Client,
     config: &Config,
     counters: &Counters,
     agent: &str,
     hearing: &mut Hearing,
 ) -> Outcome {
+    if config.hls {
+        return hls::watch(index, client, config, counters, agent, hearing).await;
+    }
     let again = hearing.tried;
     hearing.tried = true;
-    let (mut response, host) = match connect(client, config, counters, agent).await {
-        Ok(connected) => connected,
-        Err(reason) => {
-            counters.failed(reason);
-            return Outcome::Failed;
-        }
-    };
+    let (mut response, host) =
+        match connect(client, config, counters, agent, config.url.clone()).await {
+            Ok((response, url)) => (response, host_of(&url)),
+            Err(reason) => {
+                counters.failed(reason);
+                return Outcome::Failed;
+            }
+        };
     counters.connections.fetch_add(1, Ordering::SeqCst);
     *counters
         .hosts
@@ -321,15 +342,7 @@ async fn attempt(
                 counters
                     .bytes
                     .fetch_add(block.len() as u64, Ordering::SeqCst);
-                if let Some(since) = hearing.silent_since.take() {
-                    if hearing.heard {
-                        let gap = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
-                        counters.max_gap_ms.fetch_max(gap, Ordering::SeqCst);
-                    }
-                    hearing.counted_lost = false;
-                }
-                hearing.heard = true;
-                hearing.last_audio = Some(Instant::now());
+                hearing.received(counters);
             }
             Ok(Ok(Some(_))) => {}
             _ => break,
@@ -342,14 +355,15 @@ async fn attempt(
     Outcome::Interrupted
 }
 
-/// Ruft den Stream ab und folgt Weiterleitungen. Liefert die Antwort und den Server, der sie gab.
+/// Ruft eine Adresse ab und folgt Weiterleitungen. Liefert die Antwort und die Adresse, unter der sie kam.
 async fn connect(
     client: &reqwest::Client,
     config: &Config,
     counters: &Counters,
     agent: &str,
-) -> Result<(reqwest::Response, String), String> {
-    let mut url = config.url.clone();
+    start: reqwest::Url,
+) -> Result<(reqwest::Response, reqwest::Url), String> {
+    let mut url = start;
     for _ in 0..=config.max_redirects {
         let request = client.get(url.clone()).header(USER_AGENT, agent).send();
         let response = timeout(config.connect_timeout, request)
@@ -364,7 +378,7 @@ async fn connect(
             .map_err(|e| format!("{} ist nicht erreichbar ({}).", host_of(&url), brief(&e)))?;
         let status = response.status();
         if status.is_success() {
-            return Ok((response, host_of(&url)));
+            return Ok((response, url));
         }
         if !status.is_redirection() {
             return Err(format!(

@@ -1,0 +1,15 @@
+# Zusatz für video.sh: deploy/test/compose.yaml (Origin) mit deploy/origin/compose.edges.yaml, scale.test.yaml (Consul,
+# eas, Attrappe der Cloud) und deploy/origin/compose.video.yaml (Annahme von Video). Die Annahme läuft mit ihrer
+# Konfiguration aus deploy/origin/video; hier stehen nur die Wege dorthin und das Token dieses Laufs.
+services:
+  control: &video
+    environment:
+      VIDEO_ENABLED: '1'
+      INTERNAL_TOKEN_VIDEO: ${INTERNAL_TOKEN_VIDEO:?INTERNAL_TOKEN_VIDEO setzt video.sh}
+  worker: *video
+
+  video-ingest:
+    # compose.video.yaml nennt die Dateien neben sich; in diesem Lauf zählen Wege ab deploy/test.
+    volumes:
+      - ../origin/video/mediamtx.yml:/mediamtx.yml:ro
+      - ../origin/video/ingest.sh:/opt/video/ingest.sh:ro

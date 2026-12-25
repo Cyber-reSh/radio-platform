@@ -28,6 +28,13 @@ pub struct Config {
     pub report_interval: Duration,
     /// Mit mehr verlorenen Hörern endet das Programm mit Fehler (LOADGEN_MAX_LOST).
     pub max_lost: u64,
+    /// Zeigt LOADGEN_URL auf eine Liste (Endung .m3u8), ruft jeder Hörer oder Zuschauer sie über HLS ab: Hauptliste,
+    /// Medienliste und Segmente, statt eine Verbindung offen zu halten.
+    pub hls: bool,
+    /// Abstand, in dem ein Zuschauer über HLS seine Medienliste neu liest (LOADGEN_HLS_POLL_MS).
+    pub hls_poll: Duration,
+    /// So viele Segmente vom Ende der Liste lädt ein neuer Zuschauer zuerst (LOADGEN_HLS_START_SEGMENTS).
+    pub hls_start_segments: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +87,7 @@ impl Config {
         let ms = |name: &str, default: u64, min: u64, max: u64| {
             number(&get, name, default, min, max, "Millisekunden").map(Duration::from_millis)
         };
+        let hls = url.path().to_ascii_lowercase().ends_with(".m3u8");
         Ok(Self {
             url,
             stages,
@@ -107,6 +115,10 @@ impl Config {
                 "Sekunden",
             )?),
             max_lost: number(&get, "LOADGEN_MAX_LOST", 0, 0, 1_000_000, "Hörer")?,
+            hls,
+            hls_poll: ms("LOADGEN_HLS_POLL_MS", 2_000, 50, 60_000)?,
+            hls_start_segments: number(&get, "LOADGEN_HLS_START_SEGMENTS", 3, 1, 20, "Segmente")?
+                as usize,
         })
     }
 }

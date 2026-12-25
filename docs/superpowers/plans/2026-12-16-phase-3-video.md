@@ -263,8 +263,14 @@ Content-Security-Policy kein Skript von der Hörer-Adresse); die Seite selbst nu
 
 ### Aufgabe 10: Abnahme
 
-- [ ] Schritt 1: Lokaler Lauf: Testbild per RTMP, zwei Edges als Container, 200 Zuschauer aus `services/loadgen`,
+- [x] Schritt 1: Lokaler Lauf: Testbild per RTMP, zwei Edges als Container, 200 Zuschauer aus `services/loadgen`,
   kein Abbruch, Statistik zählt je Zuschauer eine Sitzung.
+  Umsetzung: `deploy/edge/tests/video.sh` (Ablauf in `deploy/edge/tests/scale.md`), 40 Prüfungen. Der Lastgenerator
+  spielt Zuschauer über HLS, sobald `LOADGEN_URL` auf eine Liste zeigt. Ergebnis auf dem Testserver mit zwei Kernen:
+  200 Zuschauer über 60 Sekunden, 1,1 GB über zwei Edge-Server, keine Unterbrechung, 200 Sitzungen. Als Player im
+  Lauf dient ffmpeg; das Abspielen im Browser folgt nach dem Ausrollen. Mit dem kleinen Gewicht des Betriebs
+  (`VIDEO_CPU_SHARES=256`) fiel die Kodierung auf diesem Rechner zurück, sobald die Zuschauer kamen; der Lauf gibt
+  ihr deshalb Vorrang, und das Verhalten steht in `deploy/origin/README.md`, Abschnitt „Rechenlast“.
 - [ ] Schritt 2: Braucht dich: Kosten eines Laufs in der Hetzner Cloud nennen und Zustimmung abwarten.
 - [ ] Schritt 3: Ein Sender streamt Video über die Edges. Pull Request „Video“ (`--label minor`), mergen bei grüner
   CI, ausrollen, Serverprotokoll.

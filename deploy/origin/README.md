@@ -624,8 +624,10 @@ Daraus folgt für die Planung:
 - Die Vorgabe mit 1080p, 720p und 480p braucht bei einer Zuspielung in 1080p mehr als die zwei Kerne des Messservers.
   Als Schätzung aus der Messung gelten zwei freie Kerne je Sender; miss es auf dem eigenen Server nach.
 - Gerät das Bild ins Stocken, steht im Protokoll der Annahme (`docker logs radio-platform-video-ingest-1`), dass ffmpeg
-  Bilder verwirft. Abhilfe in dieser Reihenfolge: weniger oder kleinere Qualitäten, `video.preset` auf `superfast`,
-  `video.max_fps` senken, ein Server mit mehr Kernen.
+  Bilder verwirft. Fällt die Kodierung hinter die Echtzeit zurück, meldet die Annahme
+  `reader is too slow, discarding … frames`; hält das an, trennt sie die Kodierung und startet sie neu, und die
+  Zuschauer bekommen rund 30 Sekunden keine neuen Segmente. Abhilfe in dieser Reihenfolge: weniger oder kleinere
+  Qualitäten, `video.preset` auf `superfast`, `video.max_fps` senken, ein Server mit mehr Kernen.
 - Die Last hängt am Bild: viel Bewegung und hohe Bildraten kosten mehr. Die Zahl der Zuschauer ändert sie nicht, denn
   kodiert wird einmal je Sender.
 

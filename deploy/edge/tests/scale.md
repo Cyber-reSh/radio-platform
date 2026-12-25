@@ -55,6 +55,68 @@ Verteiler schickt Hörer so lange zum Origin (Issue 262).
 Der Lauf gehört nicht zur CI: Er startet bis zu 30 Container und braucht einen Rechner, auf dem Docker Netze und
 Container frei anlegen darf.
 
+## Lokaler Lauf mit Bild: `video.sh`
+
+```sh
+sudo bash deploy/edge/tests/video.sh
+```
+
+Der Lauf startet denselben Origin wie `scale.sh`, dazu die Annahme von Video aus `deploy/origin/compose.video.yaml`.
+`eas` bestellt bei der Attrappe zwei Server, das Skript startet beide als Edge-Server. Eine Quelle sendet ein
+Testbild mit Ton per RTMP, die Annahme kodiert die Qualitäten des Senders, und der Lastgenerator spielt die
+Zuschauer: Jeder holt die Hauptliste beim Verteiler, liest die Liste seiner Qualität alle zwei Sekunden neu und lädt
+jedes neue Segment einmal vom Edge-Server, wie ein Player.
+
+Geprüft wird in dieser Reihenfolge:
+
+1. Zwei Edge-Server sind aktiv, der Sender hat Video eingeschaltet, control kennt die laufende Übertragung.
+2. Der Verteiler nennt jede Qualität. Die signierten Segmentlinks zeigen auf beide Edge-Server, ein veränderter Link
+   wird dort abgelehnt. Ein Player (ffmpeg) bekommt Bild in jeder Qualität und Ton. Die Seite für Zuschauer und ihr
+   Skript werden ausgeliefert.
+3. Alle Zuschauer sehen zugleich zu. Der Lastgenerator meldet keinen Abbruch, keinen gescheiterten Abruf und
+   Segmente von beiden Edge-Servern.
+4. Die Statistik führt je Zuschauer genau eine Sitzung in der Tabelle der Zuschauer und keine bei den Hörern. Die
+   Sitzungen decken die Zeit, in der alle zusahen, nennen die gesehenen Qualitäten, und die Zahlen der Oberfläche
+   stimmen mit der Tabelle überein. Damit ein kurzer Lauf zählt, stellt das Skript die Mindestdauer einer Sitzung
+   (`stats.min_session_duration`) auf 10 Sekunden.
+5. Die Quelle hört auf. Der Verteiler antwortet mit 404 und sagt, dass der Sender gerade kein Bild überträgt.
+
+Einstellungen des Laufs:
+
+| Variable | Vorgabe | Wirkung |
+|---|---|---|
+| `VIDEO_E2E_VIEWERS` | `200` | Zuschauer (1 bis 2000) |
+| `VIDEO_E2E_HOLD_SECONDS` | `60` | so lange sehen alle zugleich zu (20 bis 3600) |
+| `VIDEO_E2E_RAMP_PER_SECOND` | `10` | neue Zuschauer je Sekunde (1 bis 1000) |
+| `VIDEO_E2E_LADDER` | `360:500,240:250` | Qualitäten des Senders als Bildhöhe:kbit/s |
+| `VIDEO_E2E_SOURCE_SIZE`, `VIDEO_E2E_SOURCE_FPS`, `VIDEO_E2E_SOURCE_KBPS` | `640x360`, `15`, `800` | Testbild der Quelle |
+| `VIDEO_E2E_CPU_SHARES` | `4096` | Gewicht von Quelle und Kodierung bei knapper Rechenzeit (2 bis 262144) |
+| `VIDEO_E2E_WAIT_SECONDS` | `240` | so lange wartet der Lauf auf jeden Schritt (60 bis 1800) |
+| `BUILD=0` | | nutzt vorhandene Abbilder wie bei `scale.sh`, dazu `VIDEO_INGEST_IMAGE` |
+| `KEEP=1` | | lässt Container und Arbeitsordner zum Nachsehen stehen |
+
+Bild und Leiter sind klein gewählt: Kodierung, zwei Edge-Server und alle Zuschauer teilen sich in diesem Lauf einen
+Rechner. Mit den Vorgaben fließen bei 200 Zuschauern rund 100 Mbit/s durch die Edge-Server. Die Rechenlast der
+Kodierung in den Größen des Betriebs steht in `deploy/origin/README.md`, Abschnitt „Rechenlast“.
+
+Im Betrieb weicht die Kodierung bei knapper Rechenzeit den übrigen Diensten des Origin (`VIDEO_CPU_SHARES=256`).
+In diesem Lauf bekommt sie Vorrang (`VIDEO_E2E_CPU_SHARES`): Mit dem kleinen Gewicht fiel sie auf einem Rechner mit
+zwei Kernen hinter die Echtzeit zurück, sobald 200 Zuschauer kamen. Die Annahme meldet dann
+„reader is too slow“, trennt die Kodierung, und bis zum Neustart kommen rund 30 Sekunden keine neuen Segmente.
+
+### Lastgenerator über HLS
+
+Zeigt `LOADGEN_URL` auf eine Liste (Endung `.m3u8`), spielt der Lastgenerator Zuschauer oder Hörer über HLS. Ein
+Zuschauer zählt als verbunden, solange Liste und Segmente kommen. Bleibt die Liste `LOADGEN_STALL_TIMEOUT_MS` ohne
+neues Segment oder scheitert ein Abruf, zählt das als Unterbrechung, und der Zuschauer holt die Hauptliste neu (eine
+neue Sitzung). `hosts` nennt die Server, die Segmente geliefert haben; wechselt der Server innerhalb einer Sitzung,
+zählt das als Umzug.
+
+| Variable | Vorgabe | Wirkung |
+|---|---|---|
+| `LOADGEN_HLS_POLL_MS` | `2000` | Abstand, in dem ein Zuschauer seine Liste neu liest (50 bis 60000) |
+| `LOADGEN_HLS_START_SEGMENTS` | `3` | so viele Segmente vom Ende der Liste lädt ein neuer Zuschauer zuerst (1 bis 20) |
+
 ## Lauf in der Hetzner Cloud
 
 Dieser Lauf prüft, was Container nicht zeigen: cloud-init auf einem frischen Debian, die Firewall des Servers
