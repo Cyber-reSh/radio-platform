@@ -65,6 +65,18 @@ pub struct Config {
     pub control_token: String,
     /// Port, auf dem ein Edge den Messdienst und die Prüfadresse anbietet (EAS_EDGE_PORT).
     pub edge_port: u16,
+    /// https im Betrieb, http für den lokalen Lauf mit Edges als Container (EAS_EDGE_SCHEME).
+    pub edge_scheme: String,
+    /// Kennwort für den Messdienst jedes Edge; es steht in dessen Startdaten (EAS_NSS_TOKEN).
+    pub nss_token: String,
+    /// Pause vor einer neuen Verbindung zum Messdienst (EAS_NSS_RECONNECT_SECONDS).
+    pub nss_reconnect: Duration,
+    /// Wartezeit einer Gruppe nach einer Änderung ihrer aktiven Server (EAS_SCALE_COOLDOWN_SECONDS).
+    pub scale_cooldown: Duration,
+    /// Spätestens in diesem Abstand geht der Stand an control (EAS_REPORT_SECONDS).
+    pub report_interval: Duration,
+    /// Abstand des Abgleichs mit den Servern beim Anbieter (EAS_CLOUD_SYNC_SECONDS).
+    pub cloud_sync_interval: Duration,
     /// Pfad, den Consul am Edge prüft (EAS_EDGE_CHECK_PATH).
     pub edge_check_path: String,
     pub edge_check_interval: Duration,
@@ -192,6 +204,23 @@ impl Config {
             )));
         }
 
+        let edge_scheme = get("EAS_EDGE_SCHEME").unwrap_or_else(|| "https".into());
+        if edge_scheme != "https" && edge_scheme != "http" {
+            return Err(ConfigError(format!(
+                "EAS_EDGE_SCHEME kennt https (Betrieb) und http (lokaler Lauf), ist aber „{edge_scheme}“."
+            )));
+        }
+        let nss_token = get("EAS_NSS_TOKEN").ok_or_else(|| {
+            ConfigError(
+                "EAS_NSS_TOKEN fehlt. deploy.sh erzeugt es; jeder Edge bekommt es in seinen Startdaten für den Messdienst.".into(),
+            )
+        })?;
+        if nss_token.len() < 16 || !nss_token.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(ConfigError(
+                "EAS_NSS_TOKEN muss mindestens 16 druckbare ASCII-Zeichen ohne Leerzeichen haben. Erzeuge es neu, etwa mit „openssl rand -hex 24“.".into(),
+            ));
+        }
+
         Ok(Self {
             tick: seconds(&get, "EAS_TICK_SECONDS", 5, 1, 300)?,
             retry_backoff: seconds(&get, "EAS_RETRY_BACKOFF_SECONDS", 60, 1, 3_600)?,
@@ -215,6 +244,12 @@ impl Config {
                 )
             })?,
             edge_port: u16::try_from(number(&get, "EAS_EDGE_PORT", 443, 1, 65_535)?).unwrap_or(443),
+            edge_scheme,
+            nss_token,
+            nss_reconnect: seconds(&get, "EAS_NSS_RECONNECT_SECONDS", 5, 1, 300)?,
+            scale_cooldown: seconds(&get, "EAS_SCALE_COOLDOWN_SECONDS", 120, 5, 3_600)?,
+            report_interval: seconds(&get, "EAS_REPORT_SECONDS", 15, 5, 300)?,
+            cloud_sync_interval: seconds(&get, "EAS_CLOUD_SYNC_SECONDS", 60, 10, 3_600)?,
             edge_check_path,
             edge_check_interval: seconds(&get, "EAS_EDGE_CHECK_INTERVAL_SECONDS", 10, 1, 300)?,
             edge_check_timeout: seconds(&get, "EAS_EDGE_CHECK_TIMEOUT_SECONDS", 3, 1, 60)?,
@@ -330,7 +365,8 @@ mod tests {
         Config::from_lookup(|name| map.get(name).cloned())
     }
 
-    const MINIMUM: [(&str, &str); 5] = [
+    const MINIMUM: [(&str, &str); 6] = [
+        ("EAS_NSS_TOKEN", "test-nss-token-0123456789"),
         ("PLATFORM_DOMAIN", "radio.example"),
         ("HCLOUD_TOKEN", "test-hcloud"),
         ("CLOUDFLARE_API_TOKEN", "test-cloudflare"),
@@ -365,6 +401,10 @@ mod tests {
         assert_eq!(config.consul_address, "http://consul:8500");
         assert_eq!(config.provision_timeout, Duration::from_secs(900));
         assert_eq!(config.node_lost_after, Duration::from_secs(600));
+        assert_eq!(config.edge_scheme, "https");
+        assert_eq!(config.scale_cooldown, Duration::from_secs(120));
+        assert_eq!(config.report_interval, Duration::from_secs(15));
+        assert_eq!(config.cloud_sync_interval, Duration::from_secs(60));
         assert_eq!(
             config.cloud,
             CloudChoice::Hetzner {
@@ -401,6 +441,10 @@ mod tests {
             ("EAS_NODE_LOST_SECONDS", "45"),
             ("EAS_EDGE_CHECK_PATH", "/ping"),
             ("EAS_EDGE_PORT", "8443"),
+            ("EAS_EDGE_SCHEME", "http"),
+            ("EAS_SCALE_COOLDOWN_SECONDS", "30"),
+            ("EAS_REPORT_SECONDS", "60"),
+            ("EAS_CLOUD_SYNC_SECONDS", "300"),
         ]))
         .unwrap();
         assert_eq!(config.tick, Duration::from_secs(2));
@@ -419,6 +463,10 @@ mod tests {
         assert_eq!(config.node_lost_after, Duration::from_secs(45));
         assert_eq!(config.edge_check_path, "/ping");
         assert_eq!(config.edge_port, 8443);
+        assert_eq!(config.edge_scheme, "http");
+        assert_eq!(config.scale_cooldown, Duration::from_secs(30));
+        assert_eq!(config.report_interval, Duration::from_secs(60));
+        assert_eq!(config.cloud_sync_interval, Duration::from_secs(300));
     }
 
     #[test]
@@ -426,6 +474,7 @@ mod tests {
         let config = config(&[
             ("PLATFORM_DOMAIN", "radio.example"),
             ("EAS_CONTROL_TOKEN", "test-control"),
+            ("EAS_NSS_TOKEN", "test-nss-token-0123456789"),
             ("EAS_CLOUD_PROVIDER", "mock"),
             ("EAS_DNS_PROVIDER", "mock"),
         ])
@@ -435,7 +484,17 @@ mod tests {
 
     #[test]
     fn invalid_values_name_variable_and_form() {
-        let cases: [(&str, &str, &str); 9] = [
+        let cases: [(&str, &str, &str); 11] = [
+            (
+                "EAS_EDGE_SCHEME",
+                "ftp",
+                "EAS_EDGE_SCHEME kennt https (Betrieb) und http",
+            ),
+            (
+                "EAS_SCALE_COOLDOWN_SECONDS",
+                "1",
+                "EAS_SCALE_COOLDOWN_SECONDS muss eine ganze Zahl von 5 bis 3600 sein",
+            ),
             (
                 "EAS_TICK_SECONDS",
                 "0",
@@ -490,6 +549,12 @@ mod tests {
                 "{name} nennt den Wert nicht: {error}"
             );
         }
+        let short = config(&with(&[("EAS_NSS_TOKEN", "kurz")])).unwrap_err();
+        assert!(short.0.contains("mindestens 16"), "{short}");
+        assert!(
+            !short.0.contains("kurz"),
+            "Das Kennwort steht in der Meldung: {short}"
+        );
     }
 
     #[test]
@@ -500,6 +565,7 @@ mod tests {
             ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN fehlt"),
             ("CLOUDFLARE_ZONE_ID", "CLOUDFLARE_ZONE_ID fehlt"),
             ("EAS_CONTROL_TOKEN", "EAS_CONTROL_TOKEN fehlt"),
+            ("EAS_NSS_TOKEN", "EAS_NSS_TOKEN fehlt"),
         ] {
             let pairs: Vec<_> = MINIMUM
                 .iter()

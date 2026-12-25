@@ -25,6 +25,8 @@ pub struct RegistryConfig {
     pub prefix: String,
     /// Domain der Edges; der Name eines Edge ist `<hostname>.<domain>`.
     pub domain: String,
+    /// https im Betrieb, http für den lokalen Lauf (EAS_EDGE_SCHEME).
+    pub scheme: String,
     pub port: u16,
     pub check_path: String,
     pub check_interval: Duration,
@@ -51,7 +53,12 @@ impl ConsulRegistry {
 
     fn registration(&self, record: &NodeRecord, values: &Publication) -> ServiceRegistration {
         let address = format!("{}.{}", record.hostname, self.config.domain);
-        let authority = if self.config.port == 443 {
+        let standard_port = if self.config.scheme == "http" {
+            80
+        } else {
+            443
+        };
+        let authority = if self.config.port == standard_port {
             address.clone()
         } else {
             format!("{address}:{}", self.config.port)
@@ -77,7 +84,10 @@ impl ConsulRegistry {
             tags: vec![format!("state={}", record.state.as_str())],
             meta,
             check: Some(check_of(
-                format!("https://{authority}{}", self.config.check_path),
+                format!(
+                    "{}://{authority}{}",
+                    self.config.scheme, self.config.check_path
+                ),
                 self.config.check_interval,
                 self.config.check_timeout,
             )),

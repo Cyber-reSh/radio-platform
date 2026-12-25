@@ -2,6 +2,7 @@
 //! ein Dokument nach Consul (`eas_node_groups`), eas liest nur dort.
 
 pub mod discovery;
+pub mod scaler;
 
 use serde::Deserialize;
 use std::time::Duration;
@@ -69,6 +70,8 @@ pub struct Plan {
     pub problems: Vec<String>,
     /// Namen ungültiger Gruppen; ihre Server bleiben, wie sie sind.
     pub invalid: Vec<String>,
+    /// Das Dokument lag vor. Fehlt es, weiß eas nichts über die Gruppen und lässt alle Server, wie sie sind.
+    pub present: bool,
 }
 
 /// Liest das Dokument aus Consul oder der Datei. Eine ungültige Gruppe fällt mit Begründung heraus,
@@ -103,6 +106,7 @@ pub fn parse(document: &[u8]) -> Result<Plan, String> {
 
     let mut plan = Plan {
         settings,
+        present: true,
         ..Plan::default()
     };
     for (index, value) in document.groups.into_iter().enumerate() {
@@ -193,6 +197,7 @@ fn validate(group: &NodeGroup) -> Result<(), String> {
         ));
     }
     range("max_nodes", u64::from(group.max_nodes), 1, 100)?;
+    range("min_active", u64::from(group.min_active), 1, 100)?;
     if group.min_active > group.max_nodes {
         return Err(format!(
             "min_active ({}) darf höchstens max_nodes ({}) sein.",

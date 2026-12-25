@@ -539,6 +539,10 @@ async fn without_an_entry_there_are_no_groups_and_the_defaults_apply() {
         .unwrap();
 
     assert!(plan.groups.is_empty());
+    assert!(
+        !plan.present,
+        "ohne Eintrag weiß eas nichts über die Gruppen"
+    );
     assert_eq!(plan.settings, EdgeSettings::default());
     assert_eq!(plan.settings.drain_listener_threshold, 3);
     assert_eq!(
@@ -622,6 +626,7 @@ fn registry(address: &str) -> ConsulRegistry {
         RegistryConfig {
             prefix: "edge".into(),
             domain: "edge.radio.example".into(),
+            scheme: "https".into(),
             port: 443,
             check_path: "/healthz".into(),
             check_interval: Duration::from_secs(10),

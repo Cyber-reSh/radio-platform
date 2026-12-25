@@ -5,6 +5,7 @@
 //! auflisten, beides zusammenführen).
 
 pub mod discovery;
+pub mod state_machine;
 
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;

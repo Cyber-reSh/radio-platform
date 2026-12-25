@@ -1,0 +1,249 @@
+//! Messwerte der Edges. Jeder Edge liefert sie über seinen Messdienst (nss) als gRPC-Strom.
+
+use crate::clock::Clock;
+use nss_proto::node_stats_service_client::NodeStatsServiceClient;
+use nss_proto::LiveNodeStatsRequest;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+use tracing::{info, warn};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sample {
+    pub tx_bps: u64,
+    pub rx_bps: u64,
+    pub listeners: u32,
+    /// Wann der Wert ankam (Unixzeit in Sekunden).
+    pub at: u64,
+}
+
+pub trait StatsSource: Send + Sync {
+    /// Genau diese Knoten werden ab jetzt gemessen.
+    fn follow(&self, hostnames: &[String]);
+    fn latest(&self, hostname: &str) -> Option<Sample>;
+}
+
+/// Messwerte von Hand, für Tests: Ein gesetzter Wert gilt als gerade eben gemessen.
+pub struct MemoryStats {
+    clock: Arc<dyn Clock>,
+    values: Mutex<BTreeMap<String, (u64, u64, u32)>>,
+    followed: Mutex<Vec<String>>,
+}
+
+impl MemoryStats {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            values: Mutex::new(BTreeMap::new()),
+            followed: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn set(&self, hostname: &str, tx_bps: u64, rx_bps: u64, listeners: u32) {
+        self.values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(hostname.to_owned(), (tx_bps, rx_bps, listeners));
+    }
+
+    /// Der Knoten meldet nichts mehr.
+    pub fn silence(&self, hostname: &str) {
+        self.values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(hostname);
+    }
+
+    pub fn followed(&self) -> Vec<String> {
+        self.followed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+impl StatsSource for MemoryStats {
+    fn follow(&self, hostnames: &[String]) {
+        *self.followed.lock().unwrap_or_else(|e| e.into_inner()) = hostnames.to_vec();
+    }
+
+    fn latest(&self, hostname: &str) -> Option<Sample> {
+        let values = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        values
+            .get(hostname)
+            .map(|&(tx_bps, rx_bps, listeners)| Sample {
+                tx_bps,
+                rx_bps,
+                listeners,
+                at: self.clock.now(),
+            })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NssConfig {
+    /// Adresse des Messdienstes; `{fqdn}` steht für den Namen des Edge, etwa `https://{fqdn}:443`.
+    pub url_template: String,
+    /// Domain der Edges.
+    pub domain: String,
+    /// Kennwort, das jeder Edge für seinen Messdienst bekommt (EAS_NSS_TOKEN).
+    pub token: String,
+    pub connect_timeout: Duration,
+    /// Pause vor einer neuen Verbindung nach einem Abbruch (EAS_NSS_RECONNECT_SECONDS).
+    pub reconnect_delay: Duration,
+}
+
+#[derive(Default)]
+struct Inner {
+    tasks: BTreeMap<String, JoinHandle<()>>,
+    samples: BTreeMap<String, Sample>,
+}
+
+/// Hält je Knoten eine Verbindung zum Messdienst und merkt sich den letzten Wert.
+pub struct NssStats {
+    config: Arc<NssConfig>,
+    clock: Arc<dyn Clock>,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl NssStats {
+    pub fn new(config: NssConfig, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            config: Arc::new(config),
+            clock,
+            inner: Arc::new(Mutex::new(Inner::default())),
+        }
+    }
+}
+
+impl Drop for NssStats {
+    fn drop(&mut self) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for task in inner.tasks.values() {
+            task.abort();
+        }
+    }
+}
+
+impl StatsSource for NssStats {
+    fn follow(&self, hostnames: &[String]) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let gone: Vec<String> = inner
+            .tasks
+            .keys()
+            .filter(|known| !hostnames.contains(known))
+            .cloned()
+            .collect();
+        for hostname in gone {
+            if let Some(task) = inner.tasks.remove(&hostname) {
+                task.abort();
+            }
+            inner.samples.remove(&hostname);
+        }
+        for hostname in hostnames {
+            if !inner.tasks.contains_key(hostname) {
+                let task = tokio::spawn(measure(
+                    hostname.clone(),
+                    Arc::clone(&self.config),
+                    Arc::clone(&self.clock),
+                    Arc::clone(&self.inner),
+                ));
+                inner.tasks.insert(hostname.clone(), task);
+            }
+        }
+    }
+
+    fn latest(&self, hostname: &str) -> Option<Sample> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .samples
+            .get(hostname)
+            .copied()
+    }
+}
+
+async fn measure(
+    hostname: String,
+    config: Arc<NssConfig>,
+    clock: Arc<dyn Clock>,
+    inner: Arc<Mutex<Inner>>,
+) {
+    let url = config
+        .url_template
+        .replace("{fqdn}", &format!("{hostname}.{}", config.domain));
+    let mut silent = false;
+    loop {
+        let mut received = false;
+        let outcome = read_stream(&url, &config, |tx_bps, rx_bps, listeners| {
+            received = true;
+            let sample = Sample {
+                tx_bps,
+                rx_bps,
+                listeners,
+                at: clock.now(),
+            };
+            inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .samples
+                .insert(hostname.clone(), sample);
+        })
+        .await;
+        if received && silent {
+            info!("{hostname}: Der Messdienst meldet wieder Werte.");
+            silent = false;
+        }
+        if let Err(reason) = outcome {
+            if !silent && !received {
+                warn!("{hostname}: Der Messdienst unter {url} liefert keine Werte ({reason}). eas versucht es weiter.");
+                silent = true;
+            }
+        }
+        tokio::time::sleep(config.reconnect_delay).await;
+    }
+}
+
+async fn read_stream(
+    url: &str,
+    config: &NssConfig,
+    mut on_sample: impl FnMut(u64, u64, u32),
+) -> Result<(), String> {
+    let mut endpoint = tonic::transport::Endpoint::from_shared(url.to_owned())
+        .map_err(|e| format!("die Adresse ist ungültig: {e}"))?
+        .connect_timeout(config.connect_timeout)
+        .http2_keep_alive_interval(Duration::from_secs(10))
+        .keep_alive_timeout(Duration::from_secs(10))
+        .keep_alive_while_idle(true);
+    if url.starts_with("https://") {
+        endpoint = endpoint
+            .tls_config(tonic::transport::ClientTlsConfig::new().with_webpki_roots())
+            .map_err(|e| format!("TLS lässt sich nicht einrichten: {e}"))?;
+    }
+    let channel = endpoint
+        .connect()
+        .await
+        .map_err(|e| format!("keine Verbindung: {e}"))?;
+    let mut request = tonic::Request::new(LiveNodeStatsRequest {});
+    let authorization = format!("Bearer {}", config.token)
+        .parse()
+        .map_err(|_| "EAS_NSS_TOKEN enthält Zeichen, die eine Kopfzeile nicht trägt".to_owned())?;
+    request
+        .metadata_mut()
+        .insert("authorization", authorization);
+    let mut stream = NodeStatsServiceClient::new(channel)
+        .get_live_stats(request)
+        .await
+        .map_err(|status| status.message().to_owned())?
+        .into_inner();
+    while let Some(stats) = stream
+        .message()
+        .await
+        .map_err(|status| status.message().to_owned())?
+    {
+        let bandwidth = stats.used_bandwidth.unwrap_or_default();
+        on_sample(bandwidth.tx_bps, bandwidth.rx_bps, stats.listeners);
+    }
+    Ok(())
+}

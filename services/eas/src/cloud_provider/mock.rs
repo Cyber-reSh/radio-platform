@@ -12,7 +12,9 @@ struct State {
     created: Vec<NodeSpec>,
     deleted: Vec<String>,
     next_id: u32,
+    create_attempts: u32,
     failure: Option<ProviderError>,
+    create_failure: Option<ProviderError>,
 }
 
 #[derive(Default)]
@@ -34,8 +36,20 @@ impl MockCloud {
         self.state().failure = Some(error);
     }
 
+    /// Nur Bestellungen scheitern mit diesem Fehler, etwa weil das Limit des Projekts erreicht ist.
+    pub fn fail_creates_with(&self, error: ProviderError) {
+        self.state().create_failure = Some(error);
+    }
+
     pub fn heal(&self) {
-        self.state().failure = None;
+        let mut state = self.state();
+        state.failure = None;
+        state.create_failure = None;
+    }
+
+    /// Wie oft eas einen Server bestellen wollte, auch vergeblich.
+    pub fn create_attempts(&self) -> u32 {
+        self.state().create_attempts
     }
 
     /// Stellt einen Server hin, den es beim Anbieter schon gibt (Neustart von eas).
@@ -60,7 +74,8 @@ impl MockCloud {
 impl CloudProvider for MockCloud {
     async fn create_node(&self, spec: &NodeSpec) -> Result<CloudNode, ProviderError> {
         let mut state = self.state();
-        if let Some(error) = &state.failure {
+        state.create_attempts += 1;
+        if let Some(error) = state.failure.as_ref().or(state.create_failure.as_ref()) {
             return Err(error.clone());
         }
         state.next_id += 1;
