@@ -24,6 +24,8 @@ export interface PlayerOptions {
   fallback_stream: string | null
   button_text: string
   host: string | null
+  /** Laufende Sendung aus dem Sendeplan zeigen. */
+  show: boolean
 }
 
 export interface StreamInfo {
@@ -51,9 +53,18 @@ export interface Track {
   started_at: string
 }
 
+/** Sendung aus dem Sendeplan mit Beginn und Ende. */
+export interface Show {
+  name: string
+  start: string
+  end: string
+}
+
 export interface NowPlayingData {
   station: { name: string; color: string | null; logo_url: string | null }
   live: boolean
+  show?: Show | null
+  next_show?: Show | null
   track: Track | null
   history: Track[]
   listeners: number | null

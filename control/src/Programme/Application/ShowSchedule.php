@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Programme\Application;
 
 use App\Programme\Domain\Show;
-use App\Stations\Domain\Station;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -22,10 +21,55 @@ final readonly class ShowSchedule
     /** @return list<Show> */
     public function shows(string $stationId): array
     {
-        /** @var list<Show> $shows */
-        $shows = $this->em->getRepository(Show::class)->findBy(['station' => $this->em->getReference(Station::class, Uuid::fromString($stationId))], ['name' => 'ASC']);
+        // Sendezeiten und Ausnahmen kommen gleich mit: Der Player fragt den Plan im Takt seiner Titelabfrage.
+        $shows = $this->withRelated($stationId, 'slots');
+        $this->withRelated($stationId, 'exceptions');
 
         return $shows;
+    }
+
+    /** @return list<Show> */
+    private function withRelated(string $stationId, string $relation): array
+    {
+        /** @var list<Show> */
+        return $this->em->createQueryBuilder()
+            ->select('s', 'r')->from(Show::class, 's')->leftJoin('s.'.$relation, 'r')
+            ->where('s.station = :station')->setParameter('station', Uuid::fromString($stationId), 'uuid')
+            ->orderBy('s.name', \SortDirection::Ascending)
+            ->getQuery()->getResult();
+    }
+
+    /**
+     * Laufende und nächste Sendung. Laufen zwei gleichzeitig, etwa eine Sondersendung in einer regelmäßigen, gilt die
+     * später begonnene.
+     *
+     * @return array{now: ShowOccurrence|null, next: ShowOccurrence|null}
+     */
+    public function nowAndNext(string $stationId, \DateTimeImmutable $now, int $lookaheadHours): array
+    {
+        $occurrences = $this->occurrences($stationId, $now, $now->modify(\sprintf('+%d hours', $lookaheadHours)));
+        $next = null;
+        foreach ($occurrences as $occurrence) {
+            if ($occurrence->start > $now) {
+                $next = $occurrence;
+                break;
+            }
+        }
+
+        return ['now' => self::runningAt($occurrences, $now), 'next' => $next];
+    }
+
+    /** @param list<ShowOccurrence> $occurrences nach Beginn sortiert */
+    public static function runningAt(array $occurrences, \DateTimeImmutable $now): ?ShowOccurrence
+    {
+        $running = null;
+        foreach ($occurrences as $occurrence) {
+            if ($occurrence->start <= $now && $occurrence->end > $now) {
+                $running = $occurrence;
+            }
+        }
+
+        return $running;
     }
 
     /**
@@ -44,7 +88,7 @@ final readonly class ShowSchedule
                     $cancelled[$exception->cancelledDate()->format('Y-m-d')] = true;
                 }
                 if ($exception->startsAt() !== null && $exception->endsAt() !== null && $exception->startsAt() < $to && $exception->endsAt() > $from) {
-                    $result[] = new ShowOccurrence($show->id()->toRfc4122(), $show->name(), $exception->startsAt()->setTimezone($zone), $exception->endsAt()->setTimezone($zone));
+                    $result[] = new ShowOccurrence($show->id()->toRfc4122(), $show->name(), $exception->startsAt()->setTimezone($zone), $exception->endsAt()->setTimezone($zone), $show->description());
                 }
             }
             // Ab dem Vortag, damit eine Sendung über Mitternacht in den Zeitraum hinein mitzählt.
@@ -56,8 +100,9 @@ final readonly class ShowSchedule
                             continue;
                         }
                         [$start, $end] = $slot->onDay($day);
-                        if ($start < $to && $end > $from) {
-                            $result[] = new ShowOccurrence($show->id()->toRfc4122(), $show->name(), $start, $end);
+                        // In der Stunde, die bei der Umstellung auf Sommerzeit wegfällt, bleibt keine Sendezeit übrig.
+                        if ($start < $end && $start < $to && $end > $from) {
+                            $result[] = new ShowOccurrence($show->id()->toRfc4122(), $show->name(), $start, $end, $show->description());
                         }
                     }
                 }

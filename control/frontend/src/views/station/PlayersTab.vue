@@ -133,6 +133,7 @@ function updatePreview(): void {
 const sample = computed<NowPlayingData>(() => ({
   station: { name: props.station.name, color: null, logo_url: null },
   live: true,
+  show: { name: 'Beispielsendung', start: new Date(Date.now() - 30 * 60_000).toISOString(), end: new Date(Date.now() + 90 * 60_000).toISOString() },
   track: { artist: 'Beispiel', title: 'So sieht ein Titel aus', cover_url: null, started_at: new Date().toISOString() },
   history: [{ artist: 'Beispiel', title: 'Der Titel davor', cover_url: null, started_at: new Date(Date.now() - 4 * 60_000).toISOString() }],
   listeners: 128,
@@ -273,6 +274,11 @@ function streamLabel(s: StationStream): string {
                   <option v-for="s in streams" :key="s.template" :value="s.template">{{ streamLabel(s) }}</option>
                 </select>
                 <FieldError for-id="player-fallback" :message="fieldError('fallback_stream')" />
+              </div>
+              <span id="player-show-label" class="bc-formgrid__label">Laufende Sendung zeigen</span>
+              <div>
+                <SwitchField v-model="draft.options.show" label="Laufende Sendung zeigen" aria-labelledby="player-show-label" data-testid="player-show" />
+                <p class="rp-hint">Kommt aus dem Reiter „Sendeplan“ und wechselt von selbst. Läuft nach Plan keine Sendung, steht dort nur der Sender.</p>
               </div>
               <span id="player-history-label" class="bc-formgrid__label">Zuletzt gespielt</span>
               <div class="rp-inline-action">

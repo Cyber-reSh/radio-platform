@@ -101,6 +101,10 @@ class Station
     #[ORM\Column(nullable: true)]
     private ?int $recordingDays = null;
 
+    /** Sendeplan für Hörer: als Seite zum Einbetten und als JSON auf der Hörer-Adresse. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $schedulePublic = false;
+
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
     private \DateTimeImmutable $createdAt;
 
@@ -336,6 +340,16 @@ class Station
         $this->recordingEnabled = $enabled;
         $this->recordingStream = $stream;
         $this->recordingDays = $days;
+    }
+
+    public function isSchedulePublic(): bool
+    {
+        return $this->schedulePublic;
+    }
+
+    public function publishSchedule(bool $public): void
+    {
+        $this->schedulePublic = $public;
     }
 
     public function touch(\DateTimeImmutable $now): void

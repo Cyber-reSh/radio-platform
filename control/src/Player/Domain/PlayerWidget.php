@@ -19,6 +19,9 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\UniqueConstraint(name: 'player_widgets_station_src_key', columns: ['station_id', 'src'])]
 class PlayerWidget
 {
+    /** Später dazugekommene Optionen mit ihrer Vorgabe; sie gilt auch für Player, die ohne sie gespeichert sind. */
+    public const ADDED_OPTIONS = ['show' => true];
+
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]
     private Uuid $id;
@@ -71,7 +74,7 @@ class PlayerWidget
     /** @return array<string, mixed> */
     public function options(): array
     {
-        return $this->options;
+        return $this->options + self::ADDED_OPTIONS;
     }
 
     public function isEnabled(): bool
@@ -97,7 +100,7 @@ class PlayerWidget
             'name' => $this->name,
             'src' => $this->src,
             'enabled' => $this->enabled,
-            'options' => $this->options,
+            'options' => $this->options(),
             'created_at' => $this->createdAt->format(\DATE_ATOM),
             'updated_at' => $this->updatedAt->format(\DATE_ATOM),
         ];

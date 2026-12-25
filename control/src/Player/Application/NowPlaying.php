@@ -6,6 +6,8 @@ namespace App\Player\Application;
 
 use App\Encoder\Domain\TrackPlay;
 use App\Live\Application\LivePoller;
+use App\Programme\Application\ShowOccurrence;
+use App\Programme\Application\ShowSchedule;
 use App\Reports\Domain\StationBranding;
 use App\Settings\Application\SettingsRegistry;
 use App\Sound\Application\SoundAgent;
@@ -15,7 +17,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Clock\ClockInterface;
 
-/** Was gerade läuft, was davor lief, und die Pegel für den Player. */
+/** Was gerade läuft, was davor lief, welche Sendung dran ist, und die Pegel für den Player. */
 final readonly class NowPlaying
 {
     public function __construct(
@@ -27,6 +29,7 @@ final readonly class NowPlaying
         private CacheItemPoolInterface $cache,
         private ClockInterface $clock,
         private TitleFilter $titles,
+        private ShowSchedule $schedule,
     ) {
     }
 
@@ -58,6 +61,8 @@ final readonly class NowPlaying
             }
         }
 
+        $shows = $this->schedule->nowAndNext($station->id()->toRfc4122(), $this->clock->now(), $this->settings->int('player.next_show_hours'));
+
         return [
             'station' => [
                 'name' => $station->name(),
@@ -65,6 +70,8 @@ final readonly class NowPlaying
                 'color' => $branding instanceof StationBranding ? $branding->brandColor() : null,
             ],
             'live' => $snapshot->sourceConnected ?? false,
+            'show' => self::show($shows['now']),
+            'next_show' => self::show($shows['next']),
             'track' => $track,
             'history' => $history,
             'listeners' => $withListeners ? ($snapshot->listenersTotal ?? 0) : null,
@@ -128,6 +135,12 @@ final readonly class NowPlaying
             'cover_url' => $this->covers->cached($artist, $play->title()),
             'started_at' => $play->startedAt()->format(\DATE_ATOM),
         ];
+    }
+
+    /** @return array{name: string, start: string, end: string}|null */
+    private static function show(?ShowOccurrence $show): ?array
+    {
+        return $show === null ? null : ['name' => $show->name, 'start' => $show->start->format(\DATE_ATOM), 'end' => $show->end->format(\DATE_ATOM)];
     }
 
     private static function number(mixed $value): ?float

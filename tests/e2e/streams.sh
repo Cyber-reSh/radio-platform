@@ -313,6 +313,20 @@ report $? "control darf in /geoip schreiben"
 player="$(api POST /api/stations/e2e/players '{"name":"Gesamtlauf","src":"e2e-player","options":{"stream":"aac-high","fallback_stream":"mp3"}}')"
 report $? "player über die api angelegt" "$player"
 player_id="$(printf '%s' "$player" | json 'd["id"]')"
+# Sendeplan: Eine Sendung läuft gerade. Der Player nennt sie; öffentlich wird der Plan erst mit der Freigabe.
+show_id="$(api POST /api/stations/e2e/shows '{"name":"Prüfstunde","slots":[]}' | json 'd["id"]')"
+out="$(api POST "/api/stations/e2e/shows/$show_id/exceptions" "{\"start\":\"$(date -d '-1 hour' +%FT%T%:z)\",\"end\":\"$(date -d '+1 hour' +%FT%T%:z)\"}")"
+report $? "sendung im sendeplan angelegt" "$out"
+out="$(tools curl -s -w ' %{http_code}' -H 'Host: e2e.out.radio.test' http://traefik/player/schedule.json)"
+grep -q '"schedule_not_public"' <<< "$out" && grep -q ' 404$' <<< "$out"
+report $? "sendeplan ohne freigabe: 404 mit erklärung" "$out"
+api PATCH /api/stations/e2e/programme/publication '{"public":true}' >/dev/null
+out="$(tools curl -s -H 'Host: e2e.out.radio.test' http://traefik/player/schedule.json)"
+printf '%s' "$out" | json '[s["name"] for s in d["shows"]] == ["Prüfstunde"]' | grep -qx True
+report $? "freigegebener sendeplan als json auf der hörer-adresse" "$out"
+out="$(tools curl -s -D - -H 'Host: e2e.out.radio.test' 'http://traefik/player/schedule?theme=dark' | tr -d '\r')"
+grep -q 'data-state="now"' <<< "$out" && grep -qi '^content-security-policy: .*frame-ancestors \*' <<< "$out" && ! grep -qi '^x-frame-options:' <<< "$out"
+report $? "sendeplan als seite zum einbetten mit laufender sendung" "$(printf '%s' "$out" | head -n 20)"
 out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' -H 'Origin: https://www.sender.example' http://traefik/player.js | tr -d '\r')"
 grep -q '^HTTP/1.1 200' <<< "$out" && grep -qi '^access-control-allow-origin: \*$' <<< "$out"
 report $? "player.js auf der hörer-adresse mit cors" "$(printf '%s' "$out" | head -n 1)"
@@ -320,8 +334,8 @@ out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/player/$playe
 printf '%s' "$out" | json 'd["id"] and d["options"]["stream"] == "aac-high" and d["streams"]["aac-high"]["url"].endswith("/aac-high?src=e2e-player")' | grep -qx True
 report $? "einstellungen des players als json" "$out"
 out="$(tools curl -s -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id")"
-printf '%s' "$out" | json 'd["station"]["name"] != "" and "history" in d' | grep -qx True
-report $? "now-playing mit sendername" "$out"
+printf '%s' "$out" | json 'd["station"]["name"] != "" and "history" in d and d["show"]["name"] == "Prüfstunde"' | grep -qx True
+report $? "now-playing mit sendername und laufender sendung" "$out"
 # Titel und Pegel beantwortet der Verteiler aus dem Kurzzeitspeicher: Die Frist aus control (X-Edge-Cache) geht nicht
 # an den Hörer, direkt bei control steht sie in der Antwort.
 out="$(tools curl -s -D - -o /dev/null -H 'Host: e2e.out.radio.test' "http://traefik/now-playing.json?player=$player_id" | tr -d '\r')"
@@ -343,8 +357,8 @@ out="$(tools curl -s -D - -o /dev/null -H "Host: $STREAM_HOST" -H 'Origin: https
 grep -q '^HTTP/1.1 302' <<< "$out" && grep -qi '^access-control-allow-origin: \*$' <<< "$out"
 report $? "weiterleitung des streams trägt cors" "$(printf '%s' "$out" | head -n 1)"
 # Oberfläche im Browser (Issue 63): Jede Seite lädt angemeldet unter der Content-Security-Policy, die
-# deploy/origin/compose.yaml ausliefert; das Popup des Players lädt auf der Hörer-Adresse unter der Richtlinie, die es
-# selbst mitbringt. Vorher die Gegenprobe: Unter einer strengen Richtlinie muss der Prüfer Verstöße melden, sonst wäre
+# deploy/origin/compose.yaml ausliefert; Popup des Players und Sendeplan laden auf der Hörer-Adresse unter der
+# Richtlinie, die sie selbst mitbringen. Vorher die Gegenprobe: Unter einer strengen Richtlinie muss der Prüfer Verstöße melden, sonst wäre
 # sein „ohne Verstoß“ nichts wert. Der Browser läuft auf diesem Rechner und erreicht die Container über ihre Adressen
 # im Netz des Prüfstands.
 container_ip() { docker inspect "$PROJECT-$1-1" --format "{{(index .NetworkSettings.Networks \"${PROJECT}_default\").IPAddress}}"; }
@@ -358,8 +372,8 @@ if [ $rc -eq 3 ] && [ "${CSP_CHECK:-auto}" != required ]; then
   echo "ÜBERSPRUNGEN oberfläche im browser gegen die content-security-policy: $(printf '%s' "$out" | tail -n 1) Mit CSP_CHECK=required zählt das als Fehler."
 else
   report $rc "gegenprobe: der browser-prüfer meldet verstöße gegen eine strenge richtlinie" "$out"
-  out="$(csp_check --own-policy-pages "http://e2e.out.radio.test/player/$player_id")"
-  report $? "oberfläche und popup des players laden ohne verstoß gegen ihre content-security-policy" "$out"
+  out="$(csp_check --own-policy-pages "http://e2e.out.radio.test/player/$player_id,http://e2e.out.radio.test/player/schedule")"
+  report $? "oberfläche, popup des players und sendeplan laden ohne verstoß gegen ihre content-security-policy" "$out"
   # Anmeldung ohne Passwort im selben Browser: einmaliger Link vom Server, danach ein Passkey.
   link="$("${COMPOSE[@]}" exec -T control php bin/console app:login-link betrieb@example.org | tr -d '\r' | grep -m1 '^https://')"
   passkey_origin="$(sed -n 's/^  PASSKEY_ORIGIN: //p' "$ROOT/deploy/test/compose.yaml")"

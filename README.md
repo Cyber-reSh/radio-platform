@@ -53,6 +53,7 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | Bisherige Stream-Adressen | Adressen vom alten Server, die die Plattform weiter beantwortet |
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
 | Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
+| Sendeplan für Hörer | Die Sendungen der nächsten Tage als Seite zum Einbetten und als JSON; der Sender schaltet ihn im Reiter „Sendeplan“ frei |
 | Sendemeldung | Alle gespielten Titel eines Zeitraums mit Uhrzeit, Spieldauer und Angaben zum Tonträger, für GEMA und GVL (Reiter „Sendemeldung“) |
 | Mitschnitt | Aufzeichnung des gesendeten Programms zum Nachhören, mit eingestellter Frist (Reiter „Mitschnitt“) |
 | Einbettungscode | Die Zeile HTML, die den Player auf einer Website einbindet; drei Fassungen, siehe „Player einbetten“ |
@@ -76,8 +77,8 @@ fürs Handy dazu: ntfy, Telegram oder ein Webhook, mit Testalarm und sichtbarem 
 
 Im Reiter „Player“ einer Senderseite legt der Sender Player für seine Websites an. Jeder Player hat drei Stile
 (Glas und Cover, Konsole, Senderfarbe), vier Formen (Kapsel in der Ecke, Leiste über die ganze Breite, Karte in der
-Seite, Knopf) und eine Popup-Seite. Farben, Logo, Cover, Pegelanzeige, Verlauf, Hörerzahl, Stream und Ersatz-Stream
-stellt der Sender ein; die Vorschau zeigt jede Änderung sofort.
+Seite, Knopf) und eine Popup-Seite. Farben, Logo, Cover, Pegelanzeige, laufende Sendung, Verlauf, Hörerzahl, Stream
+und Ersatz-Stream stellt der Sender ein; die Vorschau zeigt jede Änderung sofort.
 
 Der Einbettungscode kommt in drei Fassungen:
 
@@ -91,10 +92,18 @@ Jeder Stream des Players trägt `?src=<kennung>`. Die Statistik zeigt die Hörer
 welche Seite gehört wird. Statt der Hörer-Adresse kann der Player eine eigene Domain des Senders nutzen, sobald DNS und
 Zertifikat dort geprüft sind.
 
+Der Player nennt die laufende Sendung aus dem Reiter „Sendeplan“ und wechselt sie von selbst. `/now-playing.json` liefert
+dazu `show` und `next_show` mit Name, Beginn und Ende. Läuft nach Plan keine Sendung, steht dort nur der Sender; laufen
+zwei gleichzeitig, gilt die später begonnene.
+
+Den ganzen Plan gibt der Sender im Reiter „Sendeplan“ für Hörer frei. Er liegt dann auf der Hörer-Adresse unter
+`/player/schedule` (Seite für ein `iframe`, `?theme=light`, `dark` oder `auto`) und `/player/schedule.json`, mit den
+Sendungen ab heute für die eingestellte Zahl von Tagen (Einstellung `player.schedule_days`).
+
 Die Aufteilung „Webseiten“ im Reiter „Statistik“ zählt Sitzungen und Hördauer je Webseite, auf der ein Player eingebaut
 ist. Der Player nennt ihren Namen beim Start, auch aus seinem eigenen Fenster. Gespeichert wird nur der Name, etwa
-`beispiel.de`; `www.` und `m.` fallen weg (Einstellung `stats.site_prefixes`). Apps, Radiogeräte und direkte Links
-stehen als „direkt oder unbekannt“.
+`beispiel.de`; `www.` und `m.` fallen weg (Einstellung `stats.site_prefixes`). Apps, Radiogeräte, direkte Links
+und das ohne Webseite geöffnete Fenster des Players stehen als „direkt oder unbekannt“.
 
 Unter „Hörgewohnheiten“ steht im Reiter „Statistik“, zu welcher Uhrzeit, wie lange und worüber gehört wird: nach Gerät,
 Player, Verbreitungsweg oder Stream, für alle Tage, Montag bis Freitag oder das Wochenende, auch als CSV.

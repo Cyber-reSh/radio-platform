@@ -7,6 +7,9 @@ namespace App\Tests\Player;
 use App\Encoder\Domain\TrackPlay;
 use App\Player\Application\NowPlaying;
 use App\Player\Application\TitleFilter;
+use App\Programme\Application\ShowSchedule;
+use App\Programme\Domain\Show;
+use App\Programme\Domain\ShowSlot;
 use App\Settings\Application\SettingsRegistry;
 use App\Stations\Domain\Station;
 use App\Tests\Support\ApiTestCase;
@@ -39,7 +42,7 @@ final class NowPlayingTest extends ApiTestCase
         /** @var CacheItemPoolInterface $cache */
         $cache = $this->service(CacheItemPoolInterface::class);
 
-        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger(), $cache), $sound, $cache, $clock, new TitleFilter($settings));
+        return new NowPlaying($this->em(), $poller, $settings, new CoverLookup($this->em(), new MockHttpClient(), $settings, $clock, new NullLogger(), $cache), $sound, $cache, $clock, new TitleFilter($settings), new ShowSchedule($this->em()));
     }
 
     /** @param list<array{string, string}> $titles */
@@ -68,6 +71,37 @@ final class NowPlayingTest extends ApiTestCase
         self::assertSame(['artist' => 'Fleetwood Mac', 'title' => 'Dreams'], array_intersect_key($data['track'], ['artist' => 1, 'title' => 1]));
         self::assertSame(['Blinding Lights', 'Major Tom'], array_column($data['history'], 'title'));
         self::assertNull($data['listeners']);
+    }
+
+    /** Issue 180: Zur vollen Stunde wechselt die Sendung mit der nächsten Abfrage. */
+    public function testShowChangesOnTheHour(): void
+    {
+        $station = $this->createStation();
+        // Samstag, 19.12.2026.
+        foreach (['Bundesliga' => ['18:00', '21:00'], 'Tanzabend' => ['21:00', '01:00']] as $name => [$start, $end]) {
+            $show = new Show($station, $name, 'Nur für den öffentlichen Plan', new \DateTimeImmutable());
+            $show->replaceSlots([new ShowSlot($show, 6, $start, $end)]);
+            $this->em()->persist($show);
+        }
+        $this->em()->flush();
+        $clock = new MockClock('2026-12-19 20:59:59', 'Europe/Berlin');
+        $data = $this->nowPlaying($clock)->for($station, 1, false);
+        self::assertSame(['name' => 'Bundesliga', 'start' => '2026-12-19T18:00:00+01:00', 'end' => '2026-12-19T21:00:00+01:00'], $data['show']);
+        self::assertSame(['name' => 'Tanzabend', 'start' => '2026-12-19T21:00:00+01:00', 'end' => '2026-12-20T01:00:00+01:00'], $data['next_show']);
+
+        $clock->sleep(1);
+        $data = $this->nowPlaying($clock)->for($station, 1, false);
+        self::assertSame('Tanzabend', $data['show']['name']);
+        self::assertNull($data['next_show'], 'In den nächsten 24 Stunden kommt keine weitere');
+
+        $this->service(SettingsRegistry::class)->set('player.next_show_hours', 168, null);
+        self::assertSame('Bundesliga', $this->nowPlaying($clock)->for($station, 1, false)['next_show']['name'], 'Vorschau über eine Woche');
+    }
+
+    public function testStationWithoutScheduleHasNoShow(): void
+    {
+        $data = $this->nowPlaying()->for($this->createStation(), 1, false);
+        self::assertSame([null, null], [$data['show'], $data['next_show']]);
     }
 
     public function testNoTitleGivesStationOnly(): void

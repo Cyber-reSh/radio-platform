@@ -5,7 +5,7 @@ import { icons } from './icons'
 import { Meter } from './meter'
 import { t } from './strings'
 import { css } from './styles'
-import type { NowPlayingData, PlaybackState, PlayerConfig, PlayerForm, StreamInfo, Track } from './types'
+import type { NowPlayingData, PlaybackState, PlayerConfig, PlayerForm, Show, StreamInfo, Track } from './types'
 
 const TEMPLATE = `
 <div class="rp" part="player">
@@ -15,6 +15,7 @@ const TEMPLATE = `
     <div class="art" aria-hidden="true"><img class="cover" alt="" hidden><img class="logo" alt="" hidden><span class="mono"></span></div>
     <div class="meta">
       <span class="eyebrow"><span class="dot"></span><span class="ey"></span></span>
+      <span class="show"></span>
       <span class="title" aria-live="polite"></span>
       <span class="artist"></span>
       <span class="status" role="status"></span>
@@ -351,7 +352,11 @@ export class RadioPlayer extends HTMLElement {
     const o = this.cfg.options
     const track = this.data?.track ?? null
     const name = this.stationName()
-    this.el<HTMLElement>('.ey').textContent = `${t.live} · ${name}`
+    // Karte und Fenster haben Platz für eine eigene Zeile; in Kapsel und Leiste steht die Sendung neben „Live“.
+    const show = this.runningShow()
+    const ownLine = !!show && ['card', 'popup'].includes(this.form())
+    this.el<HTMLElement>('.ey').textContent = `${t.live} · ${show && !ownLine ? show.name : name}`
+    this.el<HTMLElement>('.show').textContent = show && ownLine ? t.show(show.name, clock(show.end)) : ''
     this.el<HTMLElement>('.title').textContent = track?.title || name
     this.el<HTMLElement>('.artist').textContent = track ? (track.artist ?? '') : (this.form() === 'popup' ? '' : t.nowPlaying(name))
     this.el<HTMLElement>('.sname').textContent = name
@@ -364,6 +369,11 @@ export class RadioPlayer extends HTMLElement {
     this.renderArt(false)
     this.renderHistory()
     this.updateMediaSession(track)
+  }
+
+  private runningShow(): Show | null {
+    const show = this.data?.show
+    return this.cfg?.options.show !== false && typeof show?.name === 'string' && typeof show.end === 'string' ? show : null
   }
 
   private renderArt(coverFailed: boolean): void {
@@ -418,7 +428,7 @@ export class RadioPlayer extends HTMLElement {
     meta.className = 'ha'
     const time = document.createElement('time')
     time.dateTime = item.started_at
-    time.textContent = new Date(item.started_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+    time.textContent = clock(item.started_at)
     meta.append(time, document.createTextNode(item.artist ? ` · ${item.artist}` : ''))
     text.append(title, document.createElement('br'), meta)
     li.append(art, text)
@@ -444,6 +454,11 @@ export class RadioPlayer extends HTMLElement {
     link.rel = 'noopener'
     ;(this.shadow.querySelector('.hint') as HTMLElement).textContent = t.missingHint
   }
+}
+
+/** Uhrzeit in der Zeitzone des Hörers. */
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
 }
 
 function initials(name: string): string {

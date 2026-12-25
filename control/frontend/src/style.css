@@ -487,6 +487,8 @@ nav:has(> .rp-station-tabs) { container: station-tabs / inline-size; }
 .rp-guestpage[data-form="bar"] .rp-guestpage__slot { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; overflow: hidden; }
 .rp-guestpage[data-form="bar"][data-corner^="top"] .rp-guestpage__slot { bottom: auto; top: 0; }
 .rp-embed { display: grid; gap: 16px; }
+.rp-embed__variant { display: grid; gap: 8px; min-width: 0; }
 .rp-embed__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rp-embed__head .bc-button { flex-shrink: 0; }
 .rp-embed__title { margin: 0; font-size: 14px; }
 .rp-embed__code { width: 100%; font-size: 12px; resize: vertical; word-break: break-all; }

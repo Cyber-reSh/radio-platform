@@ -14,6 +14,7 @@ export const t = {
   expand: 'Player ausklappen',
   popup: 'Im eigenen Fenster öffnen',
   history: 'Zuletzt gespielt',
+  show: (name: string, until: string) => `${name}, bis ${until} Uhr`,
   listeners: (n: number) => (n === 1 ? '1 hört gerade' : `${n.toLocaleString('de-DE')} hören gerade`),
   missing: 'Radio hören',
   missingHint: 'Dieser Player ist nicht mehr eingerichtet.',

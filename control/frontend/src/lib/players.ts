@@ -47,6 +47,11 @@ export function embedCodes(player: PlayerWidget, embed: PlayersResponse['embed']
   }
 }
 
+/** Der Sendeplan als iframe; die Höhe passt die Website selbst an. */
+export function scheduleEmbedCode(url: string, stationName: string, theme: PlayerOptions['theme']): string {
+  return `<iframe src="${url}?theme=${theme}" title="Sendeplan von ${escapeHtml(stationName)}" style="width:100%;height:600px;border:0" loading="lazy"></iframe>`
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 }

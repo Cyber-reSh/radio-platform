@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="{{ theme }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sendeplan von {{ station }}</title>
+<style>
+:root { --bg: #ffffff; --text: #161618; --muted: #5c5c63; --line: #e2e2e6; --now: #f3f3f5; --accent: {{ accent ?? '#ff375f' }}; color-scheme: light; }
+[data-theme="dark"] { --bg: #161618; --text: #f4f4f6; --muted: #a6a6ae; --line: #323236; --now: #232326; color-scheme: dark; }
+@media (prefers-color-scheme: dark) { [data-theme="auto"] { --bg: #161618; --text: #f4f4f6; --muted: #a6a6ae; --line: #323236; --now: #232326; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 16px/1.4 ui-sans-serif, -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+h1 { margin: 0 0 20px; padding: 0 12px; font-size: 20px; line-height: 1.25; }
+h2 { margin: 0; padding: 0 12px 6px; font-size: 16px; border-bottom: 1px solid var(--line); }
+p { margin: 0; }
+.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 24px 28px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+li[data-state="past"], .empty { color: var(--muted); }
+li[data-state="now"] { background: var(--now); }
+.time { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.now { display: none; margin-left: 6px; color: var(--text); font-weight: 700; }
+.now::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+li[data-state="now"] .now { display: inline; }
+.name { font-weight: 600; }
+.description { font-size: 14px; color: var(--muted); white-space: pre-line; }
+.empty { padding: 9px 12px; }
+</style>
+</head>
+<body{% if schedule %} data-now="{{ schedule.now }}" data-until="{{ schedule.until }}"{% endif %}>
+<main>
+<h1>Sendeplan von {{ station }}</h1>
+{% if message %}
+<p class="empty">{{ message }}</p>
+{% else %}
+<div class="days">
+{% for day in schedule.days %}
+<section>
+<h2>{{ day.title }}</h2>
+{% if day.shows %}
+<ul>
+{% for show in day.shows %}
+<li data-start="{{ show.start|date('U') }}" data-end="{{ show.end|date('U') }}" data-state="{{ show.state }}">
+<p class="time">{{ show.start|date('H:i') }}–{{ show.end|date('H:i') }} <span class="now">läuft gerade</span></p>
+<p class="name">{{ show.name }}</p>
+{% if show.description %}<p class="description">{{ show.description }}</p>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="empty">Keine Sendung im Plan</p>
+{% endif %}
+</section>
+{% endfor %}
+</div>
+{% endif %}
+</main>
+<script>{{ script|raw }}</script>
+</body>
+</html>

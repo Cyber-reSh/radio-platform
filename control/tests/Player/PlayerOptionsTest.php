@@ -6,6 +6,7 @@ namespace App\Tests\Player;
 
 use App\Delivery\Domain\CustomHost;
 use App\Player\Application\PlayerOptions;
+use App\Player\Domain\PlayerWidget;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
 use App\Tests\Support\ApiTestCase;
@@ -20,8 +21,24 @@ final class PlayerOptionsTest extends ApiTestCase
             'style' => 'glass', 'form' => 'capsule', 'corner' => 'bottom-right', 'offset' => 16, 'theme' => 'auto',
             'accent' => '#ff375f', 'background' => null, 'logo' => true, 'cover' => true, 'meter' => 'level',
             'history' => true, 'history_length' => 5, 'listeners' => false, 'volume' => 80, 'stream' => 'mp3',
-            'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null,
+            'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null, 'show' => true,
         ], $options);
+    }
+
+    /** Issue 180: Player von früher kennen die Option nicht. Sie zeigen die Sendung, bis der Sender sie abschaltet. */
+    public function testPlayerFromBeforeShowsTheProgramme(): void
+    {
+        $station = $this->createStation();
+        $player = new PlayerWidget($station, 'Alt', 'alt', ['stream' => 'mp3', 'style' => 'console'], new \DateTimeImmutable());
+        self::assertTrue($player->options()['show']);
+        self::assertTrue($player->toArray()['options']['show']);
+        $off = $this->service(PlayerOptions::class)->normalize($station, ['show' => false], $player->options());
+        self::assertFalse($off['show']);
+        $player->update('Alt', 'alt', $off, true, new \DateTimeImmutable());
+        self::assertFalse($player->options()['show']);
+
+        $this->expectExceptionMessage('„Sendung anzeigen“ muss an oder aus sein (true oder false).');
+        $this->service(PlayerOptions::class)->normalize($station, ['stream' => 'mp3', 'show' => 'ja']);
     }
 
     public function testHostMustBeAReadyDomainOfTheStation(): void

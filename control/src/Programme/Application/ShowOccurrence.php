@@ -12,6 +12,7 @@ final readonly class ShowOccurrence
         public string $name,
         public \DateTimeImmutable $start,
         public \DateTimeImmutable $end,
+        public ?string $description = null,
     ) {
     }
 }

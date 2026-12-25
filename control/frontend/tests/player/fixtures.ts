@@ -12,7 +12,7 @@ export function config(options: Partial<PlayerOptions> = {}): PlayerConfig {
     options: {
       style: 'glass', form: 'card', corner: 'bottom-right', offset: 16, theme: 'dark', accent: '#ff375f', background: null,
       logo: true, cover: true, meter: 'level', history: true, history_length: 5, listeners: false, volume: 80,
-      stream: 'aac-high', fallback_stream: 'mp3', button_text: 'Live hören', host: null, ...options,
+      stream: 'aac-high', fallback_stream: 'mp3', button_text: 'Live hören', host: null, show: true, ...options,
     },
     streams: {
       'aac-high': { url: 'https://visador.out.radio.test/aac-high?src=hlsports', type: 'audio/aac' },
