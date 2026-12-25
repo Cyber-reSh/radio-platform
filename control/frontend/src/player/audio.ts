@@ -124,8 +124,9 @@ export class StreamPlayer {
       }
       if (!this.wanted || !this.usesHls()) return
       if (!library.isSupported()) return this.leaveHls()
-      // Ohne Worker: Er bräuchte auf fremden Seiten eine eigene Freigabe in deren Content-Security-Policy.
-      const engine = new library({ enableWorker: false })
+      // Ohne Worker und ohne Metadaten-Spur: Beide bräuchten auf fremden Seiten eine eigene Freigabe in deren
+      // Content-Security-Policy (worker-src, media-src data:). Den Titel liefert now-playing.json.
+      const engine = new library({ enableWorker: false, enableID3MetadataCues: false, enableEmsgMetadataCues: false, enableDateRangeMetadataCues: false })
       this.engine = engine
       engine.on(HLS_ERROR, (_event, data) => this.hlsError(engine, data))
       engine.on(HLS_FRAG_LOADED, () => { if (this.engine === engine) this.hlsErrors = 0 })

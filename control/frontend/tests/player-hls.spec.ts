@@ -93,6 +93,8 @@ describe('HLS im Player', () => {
     expect(engine.source).toBe(HLS.url)
     expect(engine.media).toBe(audio)
     expect(engine.config.enableWorker).toBe(false)
+    // Ohne Metadaten-Spur: hls.js lädt für sie eine data:-Adresse, die strenge Seiten sperren. Der Titel kommt aus now-playing.json.
+    expect(engine.config).toMatchObject({ enableID3MetadataCues: false, enableEmsgMetadataCues: false, enableDateRangeMetadataCues: false })
     expect(audio.getAttribute('src')).toBeNull()
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
 
