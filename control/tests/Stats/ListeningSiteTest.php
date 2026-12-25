@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Stats;
 
 use App\Settings\Application\SettingsRegistry;
+use App\Shared\Application\PlatformConfig;
 use App\Stats\Application\ListeningSite;
 use App\Stats\Application\ParsedAccess;
 use App\Tests\Support\ApiTestCase;
@@ -51,10 +52,28 @@ final class ListeningSiteTest extends ApiTestCase
         self::assertSame('player.test', $sites->of($this->access(null, 'https://player.test/')));
     }
 
-    private function access(?string $site, ?string $referer): ParsedAccess
+    /** Ohne Webseite davor nennt der Referer die Hörer-Adresse, auf der das Fenster des Players liegt. */
+    public function testPlayerWindowIsNoWebsite(): void
+    {
+        $sites = $this->service(ListeningSite::class);
+        $window = $this->service(PlatformConfig::class)->outHostFor('radio8');
+        self::assertNull($sites->of($this->access(null, 'https://'.$window.'/')));
+        self::assertNull($sites->of($this->access($window, null)));
+        self::assertSame('zeitung.test', $sites->of($this->access('www.zeitung.test', 'https://'.$window.'/')));
+    }
+
+    /** Auf der eigenen Domain eines Senders liegt das Fenster des Players auf derselben Adresse wie der Ton. */
+    public function testPlayerWindowOnTheStationsOwnDomain(): void
+    {
+        $sites = $this->service(ListeningSite::class);
+        self::assertNull($sites->of($this->access(null, 'https://hoeren.visador.test/', 'hoeren.visador.test')));
+        self::assertSame('visador.test', $sites->of($this->access(null, 'https://www.visador.test/', 'hoeren.visador.test')));
+    }
+
+    private function access(?string $site, ?string $referer, string $host = 'visador.out.radio.test'): ParsedAccess
     {
         $at = new \DateTimeImmutable('2026-12-16 20:00:00+00:00');
 
-        return new ParsedAccess('203.0.113.10', $at, $at->modify('+5 minutes'), 'visador.out.radio.test', null, '/mp3', $site === null ? [] : ['site' => $site], 200, 1000, 'Mozilla/5.0', $referer);
+        return new ParsedAccess('203.0.113.10', $at, $at->modify('+5 minutes'), $host, null, '/mp3', $site === null ? [] : ['site' => $site], 200, 1000, 'Mozilla/5.0', $referer);
     }
 }
