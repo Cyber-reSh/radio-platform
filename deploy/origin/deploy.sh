@@ -94,6 +94,12 @@ VIDEO_ENABLED_VALUE="$(setting VIDEO_ENABLED 0)"
 VIDEO_RTMP_PORT_DEFAULT=1935
 VIDEO_SRT_PORT_DEFAULT=8890
 INTERNAL_TOKEN_VIDEO_MIN=16
+# Vorgaben für Speicher, Rechenanteil und Aufräumen der Kodierung wie in compose.video.yaml.
+VIDEO_VOLUME_MB_DEFAULT=512
+VIDEO_CPU_SHARES_DEFAULT=256
+VIDEO_OFFLINE_KEEP_SECONDS_DEFAULT=300
+VIDEO_CONTROL_TIMEOUT_SECONDS_DEFAULT=5
+VIDEO_FFMPEG_LOG_LEVEL_DEFAULT=warning
 video_active() { [ "$VIDEO_ENABLED_VALUE" = 1 ]; }
 ! video_active || BASE_SERVICES+=(video-ingest)
 
@@ -312,6 +318,19 @@ check_video_settings() {
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
       || fail "$name muss ein Port von 1 bis 65535 sein, ist aber „$port“."
   done
+  local entry min max meaning value
+  while IFS='|' read -r name min max meaning; do
+    entry="${name}_DEFAULT"; value="$(setting "$name" "${!entry}")"
+    [[ "$value" =~ ^[0-9]{1,6}$ ]] && [ "$value" -ge "$min" ] && [ "$value" -le "$max" ] \
+      || fail "$name muss eine ganze Zahl von $min bis $max sein ($meaning), ist aber „$value“."
+  done <<'EOF'
+VIDEO_VOLUME_MB|64|65536|MB für Listen und Segmente im Arbeitsspeicher
+VIDEO_CPU_SHARES|2|4096|Gewicht der Rechenzeit, andere Dienste zählen 1024
+VIDEO_OFFLINE_KEEP_SECONDS|30|86400|Sekunden, nach denen ein Sender ohne Bild seinen Speicher freigibt
+VIDEO_CONTROL_TIMEOUT_SECONDS|1|60|Sekunden, die die Annahme auf control wartet
+EOF
+  value="$(setting VIDEO_FFMPEG_LOG_LEVEL "$VIDEO_FFMPEG_LOG_LEVEL_DEFAULT")"
+  case "$value" in error|warning|info) ;; *) fail "VIDEO_FFMPEG_LOG_LEVEL muss error, warning oder info sein, ist aber „$value“." ;; esac
   # RTMP läuft über TCP wie Traefik, Verteiler und die Sendeprogramme; SRT nutzt UDP und stößt mit ihnen nicht zusammen.
   port="$(setting VIDEO_RTMP_PORT "$VIDEO_RTMP_PORT_DEFAULT")"
   case "$port" in 80|443|8080) fail "Port $port aus VIDEO_RTMP_PORT ist schon belegt (Traefik oder Verteiler). Wähle einen anderen, etwa $VIDEO_RTMP_PORT_DEFAULT." ;; esac

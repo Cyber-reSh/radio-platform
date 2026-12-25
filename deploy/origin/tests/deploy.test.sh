@@ -883,6 +883,14 @@ video_refused "Port 443 aus VIDEO_RTMP_PORT ist schon belegt (Traefik oder Verte
 video_refused "Port 8150 aus VIDEO_RTMP_PORT liegt im Bereich der Sendeprogramme (8100-8299)" VIDEO_ENABLED=1 VIDEO_RTMP_PORT=8150
 video_refused "INTERNAL_TOKEN_VIDEO muss mindestens 16 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben" VIDEO_ENABLED=1 INTERNAL_TOKEN_VIDEO=kurz
 video_refused "INTERNAL_TOKEN_VIDEO muss mindestens 16 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben" VIDEO_ENABLED=1 'INTERNAL_TOKEN_VIDEO=mit@klammeraffe-0123456789'
+video_env VIDEO_ENABLED=1 VIDEO_VOLUME_MB=2048 VIDEO_CPU_SHARES=1024 VIDEO_OFFLINE_KEEP_SECONDS=60 VIDEO_CONTROL_TIMEOUT_SECONDS=10 VIDEO_FFMPEG_LOG_LEVEL=info; out="$(run render 2>&1)"
+report $? "video: andere werte für speicher, rechenanteil, aufräumfrist und protokoll in den grenzen gelten" "$out"
+video_refused "VIDEO_VOLUME_MB muss eine ganze Zahl von 64 bis 65536 sein (MB für Listen und Segmente im Arbeitsspeicher), ist aber „32“" VIDEO_ENABLED=1 VIDEO_VOLUME_MB=32
+video_refused "VIDEO_VOLUME_MB muss eine ganze Zahl von 64 bis 65536 sein (MB für Listen und Segmente im Arbeitsspeicher), ist aber „1g“" VIDEO_ENABLED=1 VIDEO_VOLUME_MB=1g
+video_refused "VIDEO_CPU_SHARES muss eine ganze Zahl von 2 bis 4096 sein (Gewicht der Rechenzeit, andere Dienste zählen 1024), ist aber „0“" VIDEO_ENABLED=1 VIDEO_CPU_SHARES=0
+video_refused "VIDEO_OFFLINE_KEEP_SECONDS muss eine ganze Zahl von 30 bis 86400 sein (Sekunden, nach denen ein Sender ohne Bild seinen Speicher freigibt), ist aber „5“" VIDEO_ENABLED=1 VIDEO_OFFLINE_KEEP_SECONDS=5
+video_refused "VIDEO_CONTROL_TIMEOUT_SECONDS muss eine ganze Zahl von 1 bis 60 sein (Sekunden, die die Annahme auf control wartet), ist aber „0“" VIDEO_ENABLED=1 VIDEO_CONTROL_TIMEOUT_SECONDS=0
+video_refused "VIDEO_FFMPEG_LOG_LEVEL muss error, warning oder info sein, ist aber „laut“" VIDEO_ENABLED=1 VIDEO_FFMPEG_LOG_LEVEL=laut
 # Ausgeschaltet prüft deploy.sh die Werte der Annahme nicht: Ein alter Eintrag hält das Ausrollen nicht auf.
 video_env VIDEO_ENABLED=0 VIDEO_RTMP_PORT=70000; out="$(run render 2>&1)"
 report $? "video: ausgeschaltet bleiben die werte der annahme ungeprüft" "$out"
@@ -895,8 +903,25 @@ done
 [ -z "$missing" ] && for name in INTERNAL_TOKEN_VIDEO VIDEO_ENABLED VIDEO_RTMP_PORT VIDEO_SRT_PORT; do grep -qE "^  $name: \\\$\{$name:-" "$HERE/../compose.yaml" || missing="$missing compose:$name"; done
 [ -z "$missing" ]
 report $? "einstellungen der annahme stehen in .env.example und erreichen control" "$missing"
-grep -qE '^    image: \$\{VIDEO_INGEST_IMAGE:-bluenviron/mediamtx:[0-9]+\.[0-9]+\.[0-9]+\}$' "$HERE/../compose.video.yaml" && [ -f "$HERE/../video/mediamtx.yml" ] && grep -qx 'authMethod: http' "$HERE/../video/mediamtx.yml"
-report $? "die annahme nutzt ein abbild mit fester version und fragt control (authMethod http)"
+grep -qE '^    image: \$\{VIDEO_INGEST_IMAGE:-bluenviron/mediamtx:[0-9]+\.[0-9]+\.[0-9]+-ffmpeg\}$' "$HERE/../compose.video.yaml" && [ -f "$HERE/../video/mediamtx.yml" ] && grep -qx 'authMethod: http' "$HERE/../video/mediamtx.yml"
+report $? "die annahme nutzt ein abbild mit fester version samt ffmpeg und fragt control (authMethod http)"
+# Jede Vorgabe der Annahme steht in compose.video.yaml, .env.example und deploy.sh mit demselben Wert.
+missing=""
+for pair in VIDEO_VOLUME_MB:512 VIDEO_CPU_SHARES:256 VIDEO_OFFLINE_KEEP_SECONDS:300 VIDEO_CONTROL_TIMEOUT_SECONDS:5 VIDEO_FFMPEG_LOG_LEVEL:warning; do
+  name="${pair%%:*}"; value="${pair#*:}"
+  grep -qF "\${$name:-$value}" "$HERE/../compose.video.yaml" || missing="$missing compose:$name"
+  grep -qE "^#? ?$name=$value\$" "$HERE/../.env.example" || missing="$missing env:$name"
+  grep -qE "^${name}_DEFAULT=$value\$" "$HERE/../deploy.sh" || missing="$missing deploy:$name"
+done
+[ -z "$missing" ]
+report $? "vorgaben der annahme stimmen in compose.video.yaml, .env.example und deploy.sh überein" "$missing"
+# ingest.sh kennt dieselben Vorgaben, falls ein Wert in der Umgebung fehlt.
+missing=""
+for pair in VIDEO_OFFLINE_KEEP_SECONDS:300 VIDEO_CONTROL_TIMEOUT_SECONDS:5 VIDEO_FFMPEG_LOG_LEVEL:warning; do
+  grep -qF "\${${pair%%:*}:-${pair#*:}}" "$HERE/../video/ingest.sh" || missing="$missing ${pair%%:*}"
+done
+[ -z "$missing" ] && grep -qx '    runOnOnline: sh /opt/video/ingest.sh online' "$HERE/../video/mediamtx.yml" && grep -qx 'rtspAddress: 127.0.0.1:8554' "$HERE/../video/mediamtx.yml"
+report $? "ingest.sh kennt die vorgaben, mediamtx.yml ruft es auf, und rtsp hört nur auf der eigenen adresse" "$missing"
 
 # Jede Zahl der Edge-Dienste steht mit derselben Vorgabe in deploy.sh und in compose.edges.yaml.
 differences=""

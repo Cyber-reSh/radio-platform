@@ -231,24 +231,6 @@ final class IngestAuthTest extends ApiTestCase
         self::assertStringContainsString('Streamschlüssel', $error['error']['message']);
     }
 
-    public function testConnectionStateFollowsTheIngest(): void
-    {
-        $this->channelWithKey();
-        $encoder = ['Authorization' => 'Bearer dev-encoder-token'];
-        self::assertFalse($this->json('GET', '/api/stations/visador/video')['connected']);
-
-        $this->json('POST', '/api/internal/encoder/events', ['station' => 'visador', 'type' => 'video_connected', 'data' => ['protocol' => 'srt', 'video' => 'H264 1920x1080', 'audio' => 'MPEG-4 Audio']], $encoder);
-        $this->assertStatus(204);
-        $state = $this->json('GET', '/api/stations/visador/video');
-        self::assertTrue($state['connected']);
-        self::assertSame('srt', $state['protocol']);
-        self::assertNotNull($state['connected_at']);
-
-        $this->json('POST', '/api/internal/encoder/events', ['station' => 'visador', 'type' => 'video_disconnected'], $encoder);
-        $this->assertStatus(204);
-        self::assertFalse($this->json('GET', '/api/stations/visador/video')['connected']);
-    }
-
     /** Legt Konto, Sender und einen eingeschalteten Videokanal an und liefert dessen Schlüssel. */
     private function channelWithKey(): string
     {

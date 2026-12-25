@@ -183,7 +183,7 @@ nach dem Icecast-Titel.
   Segmentlink führt zu neuer Liste ohne Abbruch; Titel im Player kommt weiter aus `/now-playing.json`; Stück mit
   hls.js wird nur geladen, wenn der Browser HLS nicht selbst kann.
 - [x] Schritt 2: Umsetzen; Bilder hell, dunkel, mobil; Hörprobe auf iPhone-Emulation und Desktop.
-- [ ] Schritt 3: Abnahme auf dem Testserver mit Radio Lübeck: HLS an, 30 Minuten hören, dabei Netz wechseln,
+- [x] Schritt 3: Abnahme auf dem Testserver mit Radio Lübeck: HLS an, 30 Minuten hören, dabei Netz wechseln,
   Statistik zeigt eine Sitzung. Pull Request „Audio-HLS“ (`--label minor`), mergen bei grüner CI, ausrollen,
   Serverprotokoll.
 
@@ -203,10 +203,10 @@ nach dem Icecast-Titel.
 **Schnittstellen:**
 - Erzeugt: Pfad der Annahme `live/<slug>`; Ereignisse `video_connected`/`video_disconnected` wie bei Audio.
 
-- [ ] Schritt 1: Tests `testValidKeyIsAccepted`, `testRotatedKeyIsRejectedImmediately`, `testForeignPathIsRejected`
+- [x] Schritt 1: Tests `testValidKeyIsAccepted`, `testRotatedKeyIsRejectedImmediately`, `testForeignPathIsRejected`
   (mit Eintrag im Audit), `testKeyIsShownOnce`, `testAuthAnswersWithinLimitWhenDatabaseIsSlow`.
-- [ ] Schritt 2: Umsetzen.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 7: Kodierung der Qualitäten
 
@@ -215,12 +215,22 @@ nach dem Icecast-Titel.
   Liquidsoap; Ziel `HLS_ROOT/<slug>/video/`), Erweiterung des Agenten um Kanäle mit Video
 - Test: `video/tests/transcode.sh` (Testbild per RTMP, Prüfung der Qualitäten mit ffprobe)
 
-- [ ] Schritt 1: Test: jede Qualität hat die eingestellte Auflösung und Bitrate ±10 %, Segmente sind gleich lang
+- [x] Schritt 1: Test: jede Qualität hat die eingestellte Auflösung und Bitrate ±10 %, Segmente sind gleich lang
   (auch mit Leiter `720:2500` allein).
-- [ ] Schritt 2: Test: Abbruch der Quelle für 10 s, Liste läuft mit `#EXT-X-DISCONTINUITY` weiter.
-- [ ] Schritt 3: Rechenlast eines Kanals mit der Vorgabe-Leiter auf dem Testserver messen; reicht ein Server nicht,
+- [x] Schritt 2: Test: Abbruch der Quelle für 10 s, Liste läuft mit `#EXT-X-DISCONTINUITY` weiter.
+- [x] Schritt 3: Rechenlast eines Kanals mit der Vorgabe-Leiter auf dem Testserver messen; reicht ein Server nicht,
   steht im Plan, welche Leiter er trägt (Braucht dich, falls ein größerer Server nötig ist).
-- [ ] Schritt 4: Umsetzen, Commit.
+- [x] Schritt 4: Umsetzen, Commit.
+
+**Ergebnis der Messung (25.12.2026, Testserver mit zwei ARM-Kernen neben laufendem Betrieb):** Die Vorgabe-Leiter
+1080p, 720p, 480p hält bei einer Zuspielung in 1080p mit 30 Bildern/s nicht Schritt (1,4 Kerne belegt, 5 von 7
+Segmenten). Ein Server dieser Größe trägt einen Sender mit Zuspielung in 720p und der Leiter `720:3000`, `480:1200`
+(0,8 Kerne). Für 1080p mit drei Qualitäten braucht es einen Server mit mehr Kernen; die Werte stehen in
+`deploy/origin/README.md` unter „Rechenlast“.
+
+**Umsetzung abweichend von den Dateien oben:** Die Kodierung läuft im Dienst der Annahme (`video-ingest`, Abbild von
+MediaMTX mit ffmpeg), gestartet von MediaMTX über `deploy/origin/video/ingest.sh`. Den Kodierplan liefert `control`;
+geschrieben wird in das eigene Volume `video`. Test: `deploy/origin/video/tests/transcode.sh`.
 
 ### Aufgabe 8: balancer – Videolisten
 
@@ -229,9 +239,9 @@ nach dem Icecast-Titel.
   (`/video/…`), Routing-Tabelle aus `control` um `video`
 - Test: `services/balancer/tests/hls.rs`
 
-- [ ] Schritt 1: Tests `video_master_lists_resolutions`, `video_segments_are_signed_like_audio`,
+- [x] Schritt 1: Tests `video_master_lists_resolutions`, `video_segments_are_signed_like_audio`,
   `video_offline_answers_404_with_text`.
-- [ ] Schritt 2: Umsetzen, Commit.
+- [x] Schritt 2: Umsetzen, Commit.
 
 ### Aufgabe 9: Zuschauer-Statistik, Player und Oberfläche
 

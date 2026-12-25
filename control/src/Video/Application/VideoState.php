@@ -9,7 +9,7 @@ use App\Stations\Domain\Station;
 use App\Video\Domain\VideoChannel;
 use Doctrine\ORM\EntityManagerInterface;
 
-/** Hält am Videokanal fest, ob gerade Bild ankommt. Die Meldungen schickt der Encoder, der die Annahme beobachtet. */
+/** Hält am Videokanal fest, ob gerade Bild ankommt. Die Meldungen schickt die Annahme (VideoEvents). */
 final readonly class VideoState
 {
     /** Wege der Zuspielung, die die Annahme kennt. */

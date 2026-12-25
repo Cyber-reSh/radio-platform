@@ -14,8 +14,13 @@ rtmpAddress: :1935
 srt: true
 srtAddress: :8890
 
+# RTSP hört nur auf der eigenen Adresse des Containers: Darüber liest die Kodierung (ingest.sh) das ankommende Bild.
+# control lässt Lesen nur von dort zu.
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+
 # Wege, die diese Plattform nicht nutzt, bleiben zu. Zuschauer bekommen das Bild über den Verteiler.
-rtsp: false
 hls: false
 webrtc: false
 moq: false
@@ -27,3 +32,8 @@ playback: false
 paths:
   # Nur Pfade der Form live/<kürzel>. Alles andere lehnt MediaMTX ab, ohne control zu fragen.
   "~^live/[a-z0-9][a-z0-9-]*$":
+    # Solange Bild ankommt, kodiert ffmpeg es in die Qualitäten des Senders. MediaMTX beendet den Befehl, sobald das
+    # Bild wegbleibt, und startet ihn neu, falls er vorher endet.
+    runOnOnline: sh /opt/video/ingest.sh online
+    runOnOnlineRestart: true
+    runOnOffline: sh /opt/video/ingest.sh offline

@@ -293,4 +293,7 @@ jobs:
       # Der Zwischenspeicher für HLS aus derselben Compose-Datei gegen einen nachgestellten Origin.
       - name: HLS-Zwischenspeicher des Edge-Servers
         run: bash deploy/edge/tests/cache.sh
+      # Annahme von Video mit echtem Testbild: Qualitäten, Bitraten, Unterbrechung der Quelle, Aufräumen.
+      - name: Kodierung von Video
+        run: bash deploy/origin/video/tests/transcode.sh
       - *remove-images

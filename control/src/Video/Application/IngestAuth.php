@@ -12,6 +12,7 @@ use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * Entscheidet, ob ein Sendeprogramm auf einen Pfad der Annahme senden darf: Der Pfad nennt den Sender, der Schlüssel
@@ -19,6 +20,10 @@ use Psr\Clock\ClockInterface;
  */
 final readonly class IngestAuth
 {
+    /** Weg und Adressen, über die die Kodierung das ankommende Bild liest: RTSP von der Annahme selbst (Loopback). */
+    private const TRANSCODER_PROTOCOL = 'rtsp';
+    private const TRANSCODER_ADDRESSES = ['127.0.0.0/8', '::1'];
+
     public const KEY_MISSING = 'video_key_missing';
     public const KEY_INVALID = 'video_key_invalid';
     public const OFF = 'video_off';
@@ -38,6 +43,10 @@ final readonly class IngestAuth
     public function decide(array $payload): IngestDecision
     {
         $action = self::text($payload, 'action');
+        if ($action === 'read' && self::text($payload, 'protocol') === self::TRANSCODER_PROTOCOL && IpUtils::checkIp(self::text($payload, 'ip'), self::TRANSCODER_ADDRESSES)) {
+            // Die Kodierung liest das Bild in der Annahme selbst; RTSP hört dort nur auf der eigenen Adresse.
+            return IngestDecision::accepted();
+        }
         if ($action !== 'publish') {
             return IngestDecision::denied(403, 'video_action_denied', sprintf('Über die Annahme lässt sich nur senden (publish), angefragt war „%s“. Zuschauer bekommen das Bild über die Adresse des Senders.', $action));
         }

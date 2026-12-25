@@ -546,9 +546,9 @@ HLS ausgeschaltet oder der Schlüssel fehlt. „503“ mit Text heißt: Der Enco
 
 ## Video
 
-Mit `VIDEO_ENABLED=1` in der `.env` nimmt die Plattform Bild und Ton der Sender per RTMP und SRT an. `deploy.sh`
-startet dafür den Dienst `video-ingest` (MediaMTX aus `compose.video.yaml`) und erzeugt `INTERNAL_TOKEN_VIDEO`, wenn
-es fehlt. Mit `VIDEO_ENABLED=0` (Vorgabe) läuft die Annahme nicht, und die Oberfläche sperrt den Schalter „Video“
+Mit `VIDEO_ENABLED=1` in der `.env` nimmt die Plattform Bild und Ton der Sender per RTMP und SRT an und kodiert das
+Bild in die Qualitäten des Senders. `deploy.sh` startet dafür den Dienst `video-ingest` (MediaMTX mit ffmpeg aus
+`compose.video.yaml`) und erzeugt `INTERNAL_TOKEN_VIDEO`, wenn es fehlt. Mit `VIDEO_ENABLED=0` (Vorgabe) läuft die Annahme nicht, und die Oberfläche sperrt den Schalter „Video“
 mit dem Grund.
 
 - **Ports:** `VIDEO_RTMP_PORT` (Vorgabe 1935, TCP) und `VIDEO_SRT_PORT` (Vorgabe 8890, UDP) müssen in der Firewall
@@ -565,8 +565,56 @@ mit dem Grund.
   Annahme ab, und das Sendeprogramm versucht es erneut.
 - **Abgelehnte Anmeldungen:** Sendeprogramme melden nur „Verbindung fehlgeschlagen“. Den Grund der letzten Ablehnung
   zeigt die Oberfläche des Senders; `docker logs radio-platform-video-ingest-1` nennt Zeit, Weg und Adresse des Versuchs.
-- **Einstellungen:** Qualitäten (`video.ladder`) und Bitrate des Tons (`video.audio_kbps`) stehen unter
-  Einstellungen; ein Sender kann für seinen Kanal eine eigene Leiter eintragen.
+- **Kodierung:** Sobald Bild ankommt, holt die Annahme bei control den Kodierplan des Senders
+  (`/api/internal/video/transcode/<kürzel>`) und startet ffmpeg (`video/ingest.sh`). ffmpeg liest das Bild in der
+  Annahme über RTSP, das nur auf der eigenen Adresse des Containers hört, und schreibt HLS in das Volume `video`:
+  je Sender die Hauptliste `master.m3u8` und je Qualität einen Ordner mit `index.m3u8` und den Segmenten. Qualitäten
+  über der Bildhöhe der Zuspielung entfallen. Bricht die Zuspielung ab, bleibt die Liste `VIDEO_OFFLINE_KEEP_SECONDS`
+  lang liegen und läuft bei der nächsten Verbindung mit `#EXT-X-DISCONTINUITY` weiter; danach gibt der Sender seinen
+  Speicher frei.
+- **Auslieferung:** Zuschauer rufen `https://<kürzel>.OUT_DOMAIN/video/live.m3u8` ab. Der Verteiler liest das Volume
+  `video` (nur lesend, `VIDEO_ROOT`) und liefert die Hauptliste der Annahme mit Auflösung, Bandbreite und Codecs je
+  Qualität, die Medienlisten unter `/video/<qualität>.m3u8` und die Segmente unter
+  `/video/<kürzel>/<qualität>/<nummer>.ts`. Sitzungsschlüssel, Frist und Signatur der Segmentlinks sind dieselben wie
+  beim Hörfunk (`HLS_SIGNING_KEY`, Einstellungen → „HLS“); eine Signatur gilt nur für die Art, für die sie vergeben
+  wurde. Edge-Server holen ein Segment einmal über `/_edge/video/…` und halten es im selben Zwischenspeicher wie die
+  Segmente des Hörfunks. Schickt der Sender seit einer Listenlänge (`hls.segment_seconds` × `hls.playlist_segments`)
+  kein Bild, antwortet die Hauptliste mit 404 und dem Text „Der Sender überträgt gerade kein Bild. …“.
+- **Speicher und Rechenzeit:** Listen und Segmente liegen im Arbeitsspeicher (`VIDEO_VOLUME_MB`, Vorgabe 512 MB,
+  getrennt vom Volume `hls` des Hörfunks). Ein Sender belegt bei den Vorgaben etwa 70 MB. Das Kodieren läuft mit
+  kleinem Gewicht (`VIDEO_CPU_SHARES`, Vorgabe 256 gegenüber 1024 der übrigen Dienste): Wird die Rechenzeit knapp,
+  bekommt der Hörfunk den Vorrang, und das Bild gerät ins Stocken. Was ein Server trägt, steht unter „Rechenlast“.
+- **Einstellungen:** Qualitäten (`video.ladder`), Bitrate des Tons (`video.audio_kbps`), Gründlichkeit
+  (`video.preset`), höchste Bildrate (`video.max_fps`), Spitzenbitrate und Ausgleichspuffer stehen unter
+  Einstellungen → „Video“; ein Sender kann für seinen Kanal eine eigene Leiter eintragen. Länge und Zahl der Segmente
+  gelten wie beim Hörfunk (`hls.segment_seconds`, `hls.playlist_segments`, `hls.spare_segments`). Änderungen gelten
+  ab der nächsten Verbindung eines Sendeprogramms.
+
+### Rechenlast
+
+Das Kodieren von Bild braucht weit mehr Rechenzeit als der Hörfunk. Gemessen auf einem Server mit zwei ARM-Kernen, auf
+dem daneben eine Plattform im Betrieb lief (ffmpeg 8.1, Testbild mit Bewegung, Segmente von 4 s):
+
+| Zuspielung | Qualitäten | Gründlichkeit | Belegte Kerne | Hält Schritt |
+|---|---|---|---|---|
+| 1080p, 30 Bilder/s | 1080p, 720p, 480p | `veryfast` | 1,4 | nein, 5 von 7 Segmenten |
+| 1080p, 30 Bilder/s | 1080p, 720p, 480p | `superfast` | 1,2 | nein, 6 von 7 Segmenten |
+| 1080p, 30 Bilder/s | 720p, 480p | `veryfast` | 1,1 | ja, mit einzelnen verworfenen Bildern |
+| 720p, 25 Bilder/s | 720p, 480p | `veryfast` | 0,8 | ja |
+| 720p, 25 Bilder/s | 720p | `veryfast` | 0,5 | ja |
+| 720p, 25 Bilder/s | 480p | `veryfast` | 0,4 | ja |
+
+Daraus folgt für die Planung:
+
+- Ein Server mit zwei Kernen trägt neben dem Hörfunk einen Sender, der in 720p zuspielt, mit den Qualitäten 720p und
+  480p. Trag dafür unter Einstellungen → „Qualitäten für Video“ `720:3000` und `480:1200` ein.
+- Die Vorgabe mit 1080p, 720p und 480p braucht bei einer Zuspielung in 1080p mehr als die zwei Kerne des Messservers.
+  Als Schätzung aus der Messung gelten zwei freie Kerne je Sender; miss es auf dem eigenen Server nach.
+- Gerät das Bild ins Stocken, steht im Protokoll der Annahme (`docker logs radio-platform-video-ingest-1`), dass ffmpeg
+  Bilder verwirft. Abhilfe in dieser Reihenfolge: weniger oder kleinere Qualitäten, `video.preset` auf `superfast`,
+  `video.max_fps` senken, ein Server mit mehr Kernen.
+- Die Last hängt am Bild: viel Bewegung und hohe Bildraten kosten mehr. Die Zahl der Zuschauer ändert sie nicht, denn
+  kodiert wird einmal je Sender.
 
 Prüfen nach dem Ausrollen:
 
@@ -574,10 +622,12 @@ Prüfen nach dem Ausrollen:
 docker ps --filter name=radio-platform-video-ingest
 docker logs --tail 20 radio-platform-video-ingest-1
 grep -c '^INTERNAL_TOKEN_VIDEO=.' .env
+docker exec radio-platform-video-ingest-1 ls /video
 ```
 
-Die erste Zeile zeigt den Container mit „Up“, die zweite die Zeilen „[RTMP] started“ und „[SRT] started“, die
-dritte muss 1 ausgeben. Steht im Protokoll „failed to authenticate: server replied with code 401“, passt der
+Die erste Zeile zeigt den Container mit „Up … (healthy)“, die zweite die Zeilen „[RTMP] started“ und „[SRT] started“,
+die dritte muss 1 ausgeben, die vierte zeigt einen Ordner je Sender, der gerade Bild schickt. Sendet ein Sender,
+steht im Protokoll „Kodierung startet (Bildhöhe …, Qualitäten: …)“. Steht im Protokoll „failed to authenticate: server replied with code 401“, passt der
 Schlüssel nicht; bei „code 503“ hat die Datenbank zu lange gebraucht.
 
 ## Wie lange Daten bleiben

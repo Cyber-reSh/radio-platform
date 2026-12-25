@@ -229,9 +229,21 @@ VIDEO_FILE_PATH="$HERE/../compose.video.yaml"
 video_config() { docker compose --env-file "$1" -f "$COMPOSE_FILE_PATH" -f "$VIDEO_FILE_PATH" config --format json 2>&1; }
 { cat "$WORK/.env"; echo 'INTERNAL_TOKEN_VIDEO=video-token-0123456789abcdef'; } > "$WORK/.env.video"
 video="$(video_config "$WORK/.env.video")"
-out="$(jq -r '.services["video-ingest"] | [(.networks | keys | join("+")), (.cap_drop | join("+")), (.security_opt | join("+")), (.read_only | tostring), .user, .restart] | join(" ")' <<< "$video" 2>&1)"
-[ "$out" = "encoding ALL no-new-privileges:true true 65534:65534 unless-stopped" ]
-report $? "die annahme liegt im netz encoding, gibt alle fähigkeiten ab und schreibt nichts" "$out"
+out="$(jq -r '.services["video-ingest"] | [(.networks | keys | join("+")), (.cap_drop | join("+")), (.security_opt | join("+")), (.read_only | tostring), .user, .restart, (.init | tostring)] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "encoding ALL no-new-privileges:true true 65534:65534 unless-stopped true" ]
+report $? "die annahme liegt im netz encoding, gibt alle fähigkeiten ab und läuft ohne root auf schreibgeschütztem dateisystem" "$out"
+out="$(jq -r '.services["video-ingest"] | [.image, (.entrypoint | join(" ")), (.cpu_shares | tostring), (.healthcheck.test | join(" "))] | join(" | ")' <<< "$video" 2>&1)"
+[ "$out" = "bluenviron/mediamtx:1.23.0-ffmpeg | sh /opt/video/ingest.sh start | 256 | CMD-SHELL nc -z 127.0.0.1 1935" ]
+report $? "die annahme startet über ingest.sh, kodiert mit kleinem gewicht und meldet ihre gesundheit" "$out"
+out="$(jq -r '[(.services["video-ingest"].volumes[] | select(.type == "volume") | "\(.source):\(.target):\(.read_only // false)"), (.services.balancer.volumes[] | select(.source == "video") | "\(.source):\(.target):\(.read_only // false)"), .services.balancer.environment.VIDEO_ROOT, .volumes.video.driver_opts.o] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "video:/video:false video:/video:true /video size=512m,mode=1777" ]
+report $? "die annahme schreibt ins volume video, der verteiler liest es, und es liegt mit 512 mb im arbeitsspeicher" "$out"
+out="$(jq -r '.services["video-ingest"].environment | [.CONTROL_URL, .INTERNAL_TOKEN_VIDEO, .VIDEO_ROOT, .VIDEO_OFFLINE_KEEP_SECONDS, .VIDEO_CONTROL_TIMEOUT_SECONDS, .VIDEO_FFMPEG_LOG_LEVEL] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "http://control:8080 video-token-0123456789abcdef /video 300 5 warning" ]
+report $? "ingest.sh bekommt adresse und token von control und die vorgaben fürs aufräumen" "$out"
+out="$(jq -r '[.services.balancer.volumes[] | select(.source == "hls") | .target] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "/hls" ]
+report $? "das volume hls des verteilers bleibt neben dem volume video erhalten" "$out"
 out="$(jq -r '[.services["video-ingest"].ports[] | "\(.published):\(.target)/\(.protocol)"] | join(" ")' <<< "$video" 2>&1)"
 [ "$out" = "1935:1935/tcp 8890:8890/udp" ]
 report $? "die annahme veröffentlicht rtmp über tcp und srt über udp" "$out"
@@ -241,10 +253,13 @@ report $? "die annahme fragt control mit ihrem namen und token" "$out"
 out="$(jq -r '[.services.control.environment.INTERNAL_TOKEN_VIDEO, .services.control.environment.VIDEO_ENABLED, .services.control.environment.VIDEO_RTMP_PORT, .services.control.environment.VIDEO_SRT_PORT] | join(" ")' <<< "$video" 2>&1)"
 [ "$out" = "video-token-0123456789abcdef 0 1935 8890" ]
 report $? "control kennt token, schalter und ports der annahme" "$out"
-{ cat "$WORK/.env.video"; printf '%s\n' VIDEO_RTMP_PORT=11935 VIDEO_SRT_PORT=18890 VIDEO_ENABLED=1 VIDEO_INGEST_USER=1234:1234 VIDEO_INGEST_LOG_LEVEL=debug; } > "$WORK/.env.video2"
+{ cat "$WORK/.env.video"; printf '%s\n' VIDEO_RTMP_PORT=11935 VIDEO_SRT_PORT=18890 VIDEO_ENABLED=1 VIDEO_INGEST_USER=1234:1234 VIDEO_INGEST_LOG_LEVEL=debug VIDEO_VOLUME_MB=2048 VIDEO_CPU_SHARES=512 VIDEO_OFFLINE_KEEP_SECONDS=60 VIDEO_CONTROL_TIMEOUT_SECONDS=9 VIDEO_FFMPEG_LOG_LEVEL=info VIDEO_INGEST_IMAGE=registry.test/mediamtx:9.9.9-ffmpeg; } > "$WORK/.env.video2"
 out="$(video_config "$WORK/.env.video2" | jq -r '[([.services["video-ingest"].ports[] | "\(.published):\(.target)/\(.protocol)"] | join(" ")), .services["video-ingest"].user, .services["video-ingest"].environment.MTX_LOGLEVEL, .services.control.environment.VIDEO_RTMP_PORT, .services.control.environment.VIDEO_SRT_PORT, .services.control.environment.VIDEO_ENABLED] | join(" ")' 2>&1)"
 [ "$out" = "11935:1935/tcp 18890:8890/udp 1234:1234 debug 11935 18890 1" ]
 report $? "andere ports, nutzer und protokollstufe der annahme gelten, und control nennt dieselben ports" "$out"
+out="$(video_config "$WORK/.env.video2" | jq -r '[.volumes.video.driver_opts.o, (.services["video-ingest"].cpu_shares | tostring), .services["video-ingest"].image, (.services["video-ingest"].environment | .VIDEO_OFFLINE_KEEP_SECONDS, .VIDEO_CONTROL_TIMEOUT_SECONDS, .VIDEO_FFMPEG_LOG_LEVEL)] | join(" ")' 2>&1)"
+[ "$out" = "size=2048m,mode=1777 512 registry.test/mediamtx:9.9.9-ffmpeg 60 9 info" ]
+report $? "andere werte für speicher, gewicht, abbild, aufräumfrist und protokoll von ffmpeg gelten" "$out"
 out="$(video_config "$WORK/.env")"; rc=$?
 [ "$rc" -ne 0 ] && grep -q "INTERNAL_TOKEN_VIDEO fehlt in .env" <<< "$out"
 report $? "ohne token startet die annahme nicht und nennt den grund" "${out##*$'\n'}"
