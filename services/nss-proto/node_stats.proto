@@ -1,0 +1,20 @@
+// Messwerte eines Edge-Servers. Vorlage: grosp-nss-proto von peaceman, ergänzt um die Zahl der Hörer.
+syntax = "proto3";
+package nodestats;
+
+message NodeStats {
+    Bandwidth used_bandwidth = 1;
+    // Hörer aller Mounts des lokalen Icecast.
+    uint32 listeners = 2;
+}
+
+message Bandwidth {
+    uint64 tx_bps = 1;
+    uint64 rx_bps = 2;
+}
+
+message LiveNodeStatsRequest {}
+
+service NodeStatsService {
+    rpc GetLiveStats(LiveNodeStatsRequest) returns (stream NodeStats);
+}

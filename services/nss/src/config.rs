@@ -1,0 +1,177 @@
+//! Einstellungen aus der Umgebung. Jede hat eine Vorgabe und Grenzen; ungültige Werte beenden den Start mit
+//! einer Meldung, die Variable und erlaubte Form nennt.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const DEFAULT_LISTEN: &str = "0.0.0.0:50051";
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Adresse und Port des gRPC-Dienstes (NSS_LISTEN).
+    pub listen: SocketAddr,
+    /// Netzwerkkarte, deren Zähler die Bandbreite ergeben (NSS_INTERFACE).
+    pub interface: String,
+    /// Datei mit den Zählern aller Netzwerkkarten (NSS_PROC_NET_DEV).
+    pub proc_net_dev: PathBuf,
+    /// Statusseite des lokalen Icecast (NSS_ICECAST_STATUS_URL).
+    pub icecast_status_url: String,
+    /// Abstand der Messungen (NSS_INTERVAL_MS).
+    pub interval: Duration,
+    /// So lange wartet der Dienst höchstens auf Icecast (NSS_HTTP_TIMEOUT_MS).
+    pub http_timeout: Duration,
+    /// Kennwort, das Abfragen mitschicken müssen; leer heißt ohne Prüfung (NSS_TOKEN).
+    pub token: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfigError(pub String);
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let get = |name: &str| {
+            lookup(name)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+
+        let raw_listen = get("NSS_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.into());
+        let listen = raw_listen.parse::<SocketAddr>().map_err(|_| {
+            ConfigError(format!(
+                "NSS_LISTEN muss Adresse und Port sein, etwa {DEFAULT_LISTEN}, ist aber „{raw_listen}“."
+            ))
+        })?;
+
+        let interface = get("NSS_INTERFACE").unwrap_or_else(|| "eth0".into());
+        let valid_name = interface.len() <= 15
+            && interface
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '@'));
+        if !valid_name {
+            return Err(ConfigError(format!(
+                "NSS_INTERFACE muss der Name einer Netzwerkkarte sein, etwa eth0 oder enp7s0 (höchstens 15 Zeichen), ist aber „{interface}“."
+            )));
+        }
+
+        let icecast_status_url = get("NSS_ICECAST_STATUS_URL")
+            .unwrap_or_else(|| "http://127.0.0.1:8000/status-json.xsl".into());
+        if !(icecast_status_url.starts_with("http://")
+            || icecast_status_url.starts_with("https://"))
+        {
+            return Err(ConfigError(format!(
+                "NSS_ICECAST_STATUS_URL muss mit http:// oder https:// beginnen, etwa http://127.0.0.1:8000/status-json.xsl, ist aber „{icecast_status_url}“."
+            )));
+        }
+
+        Ok(Self {
+            listen,
+            interface,
+            proc_net_dev: get("NSS_PROC_NET_DEV")
+                .unwrap_or_else(|| "/proc/net/dev".into())
+                .into(),
+            icecast_status_url,
+            interval: millis(&get, "NSS_INTERVAL_MS", 1_000, 100, 60_000)?,
+            http_timeout: millis(&get, "NSS_HTTP_TIMEOUT_MS", 2_000, 100, 30_000)?,
+            token: get("NSS_TOKEN"),
+        })
+    }
+}
+
+fn millis(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: u64,
+    min: u64,
+    max: u64,
+) -> Result<Duration, ConfigError> {
+    let Some(raw) = get(name) else {
+        return Ok(Duration::from_millis(default));
+    };
+    raw.parse::<u64>()
+        .ok()
+        .filter(|value| (min..=max).contains(value))
+        .map(Duration::from_millis)
+        .ok_or_else(|| {
+            ConfigError(format!(
+                "{name} muss eine Zahl von Millisekunden zwischen {min} und {max} sein, etwa {default}, ist aber „{raw}“."
+            ))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn config(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        Config::from_lookup(|name| map.get(name).cloned())
+    }
+
+    #[test]
+    fn defaults_apply_without_environment() {
+        let config = config(&[]).unwrap();
+        assert_eq!(config.listen, DEFAULT_LISTEN.parse().unwrap());
+        assert_eq!(config.interface, "eth0");
+        assert_eq!(config.interval, Duration::from_millis(1_000));
+        assert_eq!(config.token, None);
+    }
+
+    #[test]
+    fn other_values_are_taken() {
+        let config = config(&[
+            ("NSS_LISTEN", "10.0.0.5:6000"),
+            ("NSS_INTERFACE", "enp7s0"),
+            ("NSS_INTERVAL_MS", "250"),
+            ("NSS_TOKEN", " geheim "),
+        ])
+        .unwrap();
+        assert_eq!(config.listen, "10.0.0.5:6000".parse().unwrap());
+        assert_eq!(config.interface, "enp7s0");
+        assert_eq!(config.interval, Duration::from_millis(250));
+        assert_eq!(config.token.as_deref(), Some("geheim"));
+    }
+
+    #[test]
+    fn invalid_values_name_variable_and_form() {
+        let message = config(&[("NSS_INTERVAL_MS", "50")]).unwrap_err().0;
+        assert!(
+            message.contains("NSS_INTERVAL_MS") && message.contains("zwischen 100 und 60000"),
+            "{message}"
+        );
+        let message = config(&[("NSS_INTERFACE", "eth0; rm")]).unwrap_err().0;
+        assert!(
+            message.contains("NSS_INTERFACE") && message.contains("etwa eth0"),
+            "{message}"
+        );
+        let message = config(&[("NSS_LISTEN", "überall")]).unwrap_err().0;
+        assert!(
+            message.contains("NSS_LISTEN") && message.contains(DEFAULT_LISTEN),
+            "{message}"
+        );
+        let message = config(&[("NSS_ICECAST_STATUS_URL", "icecast:8000")])
+            .unwrap_err()
+            .0;
+        assert!(
+            message.contains("NSS_ICECAST_STATUS_URL") && message.contains("http://"),
+            "{message}"
+        );
+    }
+}
