@@ -17,13 +17,13 @@ use Doctrine\DBAL\Connection;
  * Läuft in der Transaktion der Verarbeitung. Je Hörer und Sender gilt eine Sperre (pg_advisory_xact_lock), damit zwei
  * Worker nicht zwei Sitzungen für denselben Hörer anlegen; die Sperren werden sortiert genommen, damit sich zwei
  * Lieferungen nicht gegenseitig blockieren. Je Hörer gibt es eine Abfrage für die bestehenden Sitzungen; das
- * Zusammenfügen geschieht im Speicher.
+ * Zusammenfügen geschieht im Speicher. Sitzungen über HLS baut HlsSessionBuilder; sie bleiben hier unberührt.
  */
 final readonly class SessionBuilder
 {
     private const FEATURES = ['country', 'region', 'city', 'asn', 'user_agent', 'site', 'channel', 'player', 'device', 'excluded_reason'];
 
-    public function __construct(private Connection $db, private SettingsRegistry $settings)
+    public function __construct(private Connection $db, private SettingsRegistry $settings, private DirtyHours $dirtyHours)
     {
     }
 
@@ -40,7 +40,8 @@ final readonly class SessionBuilder
             return;
         }
         $this->mergeRows($this->db->fetchAllAssociative(
-            'SELECT * FROM stats_connections WHERE id IN (?)',
+            // Segmentabrufe über HLS fasst HlsSessionBuilder zusammen.
+            'SELECT * FROM stats_connections WHERE id IN (?) AND hls_session IS NULL',
             [$connectionIds],
             [ArrayParameterType::INTEGER],
         ));
@@ -75,43 +76,9 @@ final readonly class SessionBuilder
             [$station, $key] = explode("\n", (string) $group, 2);
             $result = [...$result, ...$this->mergeGroup($station, $key, $connections, $gap, $minimum)];
         }
-        $this->markDirtyHours($result);
+        $this->dirtyHours->mark($result);
 
         return $result;
-    }
-
-    /**
-     * Trägt die Stunden der geänderten Sitzungen für die Verdichtung ein. Eine Sitzung wächst beim Zusammenfügen nur,
-     * deshalb deckt ihr neuer Zeitraum auch die Stunden der aufgegangenen Sitzungen ab. Alle Stunden kommen sortiert in
-     * einer Anweisung am Ende, damit zwei Worker beim Eintragen nicht übers Kreuz aufeinander warten.
-     *
-     * @param list<ListeningSession> $sessions
-     */
-    private function markDirtyHours(array $sessions): void
-    {
-        $hours = [];
-        foreach ($sessions as $session) {
-            $start = intdiv($session->startedAt->getTimestamp(), 3600) * 3600;
-            for ($hour = $start; $hour <= $session->endedAt->getTimestamp(); $hour += 3600) {
-                $hours[$session->stationId."\n".$hour] = true;
-            }
-        }
-        if ($hours === []) {
-            return;
-        }
-        $stations = [];
-        $starts = [];
-        foreach (array_keys($hours) as $entry) {
-            [$station, $hour] = explode("\n", (string) $entry, 2);
-            $stations[] = $station;
-            $starts[] = gmdate('Y-m-d H:i:s+00', (int) $hour);
-        }
-        $this->db->executeStatement(
-            'INSERT INTO stats_dirty_hours (station_id, hour)
-             SELECT s, h FROM unnest(?::uuid[], ?::timestamptz[]) AS t(s, h) ORDER BY s, h
-             ON CONFLICT DO NOTHING',
-            ['{'.implode(',', $stations).'}', '{'.implode(',', array_map(static fn (string $h): string => '"'.$h.'"', $starts)).'}'],
-        );
     }
 
     /**
@@ -133,8 +100,8 @@ final readonly class SessionBuilder
         // Bestehende Sitzungen, die den Zeitraum der neuen Verbindungen samt Lücke berühren.
         $existing = $this->db->fetchAllAssociative(
             'SELECT id, started_at, ended_at, streams, '.implode(', ', self::FEATURES).' FROM stats_sessions
-              WHERE station_id = ? AND listener_key = ? AND started_at <= ? AND ended_at >= ?',
-            [$station, $key, $to->format('Y-m-d H:i:s.uP'), $from->format('Y-m-d H:i:s.uP')],
+              WHERE station_id = ? AND listener_key = ? AND protocol = ? AND started_at <= ? AND ended_at >= ?',
+            [$station, $key, ListeningSession::PROTOCOL_ICECAST, $to->format('Y-m-d H:i:s.uP'), $from->format('Y-m-d H:i:s.uP')],
         );
         foreach ($existing as $row) {
             $streams = json_decode((string) $row['streams'], true, 4, \JSON_THROW_ON_ERROR);

@@ -3,7 +3,7 @@ doctrine:
         url: '%env(resolve:DATABASE_URL)%'
         # Tabellen, die Symfony selbst anlegt, und die Statistik-Tabellen, die über DBAL laufen (Migration
         # Version20261217000001), gehören nicht in den Abgleich mit den Entities.
-        schema_filter: ~^(?!(cache_items|messenger_messages|sessions|ingest_(batches|nodes)|stats_(connections|sessions(_[0-9]{6})?|hourly|quarter_hours|uniques|filtered_uniques|dirty_hours))$)~
+        schema_filter: ~^(?!(cache_items|messenger_messages|sessions|ingest_(batches|nodes)|stats_(connections|sessions(_[0-9]{6})?|hourly|quarter_hours|uniques|filtered_uniques|dirty_hours|hls_variants))$)~
         profiling_collect_backtrace: '%kernel.debug%'
     orm:
         validate_xml_mapping: true

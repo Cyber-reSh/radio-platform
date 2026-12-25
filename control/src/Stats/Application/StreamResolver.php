@@ -15,8 +15,15 @@ use Doctrine\DBAL\Connection;
  */
 final class StreamResolver
 {
+    /** Segment über HLS, wie der Verteiler es ausliefert: /hls/{sender}/{qualität}/{nummer}.{endung}. */
+    private const HLS_SEGMENT = '~^/hls/([a-z0-9_-]{1,64})/([a-z0-9_-]{1,40})/\d{1,19}\.[a-z0-9]{1,5}$~';
+    /** Sitzungsschlüssel im Link, wie der Verteiler ihn vergibt. */
+    private const HLS_SESSION = '~^[A-Za-z0-9_-]{22}$~';
+
     /** @var array<string, array{station: string, stream: string}>|null Mount => Ziel */
     private ?array $mounts = null;
+    /** @var array<string, string> Kürzel => Sender */
+    private array $stations = [];
     /** @var list<array{host: ?string, port: ?int, path: string, station: string, stream: string}> */
     private array $aliases = [];
     /** @var array<string, list<array{station: string, stream: string}>> Kürzel => Shoutcast-kompatible Streams nach ihrer Nummer */
@@ -40,6 +47,7 @@ final class StreamResolver
                 $this->shoutcast[(string) $row['station']][] = $target;
             }
         }
+        $this->stations = array_map('strval', $this->db->fetchAllKeyValue('SELECT slug, id FROM stations'));
         $this->aliases = [];
         $rows = $this->db->fetchAllAssociative("SELECT host, port, path, station_id, stream_id FROM host_aliases WHERE target_kind = 'stream' AND stream_id IS NOT NULL");
         foreach ($rows as $row) {
@@ -53,13 +61,26 @@ final class StreamResolver
         }
     }
 
-    /** @return array{station: string, stream: string}|null */
+    /**
+     * @return array{station: string, stream: ?string, variant?: string}|null Stream bei einer Verbindung zu Icecast;
+     *                                                                         „variant“ (die Qualität) bei einem Segment über HLS
+     */
     public function resolve(ParsedAccess $access): ?array
     {
         if ($this->mounts === null) {
             $this->reload();
         }
         $path = self::path($access->path);
+        // Segmente über HLS nennen den Sender im Pfad, auf jedem Namen (Origin, Hörer-Adresse, Edge-Server). Listen
+        // sind kein Hören, und ein Segment ohne Sitzungsschlüssel liefert der Verteiler nicht aus.
+        if (str_starts_with($path, '/hls/')) {
+            if (preg_match(self::HLS_SEGMENT, $path, $m) !== 1 || preg_match(self::HLS_SESSION, $access->query['session'] ?? '') !== 1) {
+                return null;
+            }
+            $station = $this->stations[$m[1]] ?? null;
+
+            return $station === null ? null : ['station' => $station, 'stream' => null, 'variant' => $m[2]];
+        }
         $slug = $this->platform->stationSlugFromOutHost($access->host);
         if ($slug !== null) {
             return $this->resolveOnStationHost($slug, $path, $access->query['sid'] ?? '');

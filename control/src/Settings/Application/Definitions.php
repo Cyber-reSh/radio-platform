@@ -118,6 +118,8 @@ final class Definitions
                 'So viele Stücke bleiben liegen, nachdem sie aus der Wiedergabeliste gefallen sind. Hörer mit einer älteren Liste bekommen sie dann noch. Eine Änderung startet die Encoder der Sender mit HLS neu.', 1, 60, 'Segmente'),
             new SettingDefinition('hls.link_ttl_seconds', 'Gültigkeit der HLS-Links', SettingDefinition::TYPE_INT, 120,
                 'So lange gilt der Link auf ein Stück des HLS-Streams. Player holen die Wiedergabeliste alle paar Sekunden neu und bekommen dabei frische Links. Eine kurze Frist erschwert das Weitergeben von Links.', 30, 3600, 'Sekunden'),
+            new SettingDefinition('hls.session_gap_seconds', 'Lücke innerhalb einer HLS-Sitzung', SettingDefinition::TYPE_INT, 20,
+                'Segmentabrufe desselben Hörers über HLS mit höchstens dieser Pause gelten in der Statistik als eine Sitzung. Der Wert sollte über der Länge mehrerer Segmente liegen, damit ein kurzes Nachladen die Sitzung nicht teilt.', 5, 300, 'Sekunden'),
             new SettingDefinition('delivery.ownership_record_prefix', 'Name des TXT-Eintrags für eigene Domains', SettingDefinition::TYPE_STRING, \App\Delivery\Application\DnsCheck::DEFAULT_OWNERSHIP_PREFIX,
                 'Mit einem TXT-Eintrag unter diesem Namen vor der Domain belegt ein Sender, dass ihm eine eigene Domain gehört, etwa _radio-verify.listen.sender.de.', itemPattern: '~^_[a-z0-9][a-z0-9-]{0,40}$~', itemHint: 'Unterstrich, dann Kleinbuchstaben, Ziffern und Bindestriche, etwa _radio-verify'),
             new SettingDefinition('live.poll_interval_seconds', 'Abfrage der Live-Daten', SettingDefinition::TYPE_INT, 10,
