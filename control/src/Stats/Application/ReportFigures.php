@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Stats\Application;
 
 use App\Settings\Application\SettingsRegistry;
+use App\Video\Application\ViewerStats;
 use Doctrine\DBAL\Connection;
 
 /**
@@ -15,7 +16,7 @@ final readonly class ReportFigures
     /** Gruppierungen, die eine Fassung enthält. */
     public const GROUPS = ['day', 'weekday', 'region', 'city', 'channel', 'stream', 'player', 'device', 'show'];
 
-    public function __construct(private KpiQuery $kpis, private SettingsRegistry $settings, private Connection $db)
+    public function __construct(private KpiQuery $kpis, private SettingsRegistry $settings, private Connection $db, private ViewerStats $viewers)
     {
     }
 
@@ -42,6 +43,8 @@ final readonly class ReportFigures
 
         $since = $this->kpis->recordedSince($stationId);
         $previousMonth = new StatsFilter($stationId, $from->modify('-1 month'), $from);
+        // Zuschauer von Video stehen nur in Monaten da, in denen der Sender Bild gesendet hat, neben den Zahlen des Hörfunks.
+        $video = $this->viewers->report($stationId, $from, $from->modify('+1 month'));
 
         return [
             'period' => $period,
@@ -55,7 +58,7 @@ final readonly class ReportFigures
             'previous_month' => $this->kpis->covers($previousMonth) ? $this->kpis->totals($previousMonth) : null,
             'previous_year' => $this->kpis->covers($filter->previousYear()) ? $this->kpis->totals($filter->previousYear()) : null,
             'rows' => $rows,
-        ];
+        ] + ($video === null ? [] : ['video' => $video]);
     }
 
     /**

@@ -483,7 +483,7 @@ final class Definitions
             new SettingDefinition('retention.connection_days', 'Einzelne Verbindungen der Hörer', SettingDefinition::TYPE_INT, 90,
                 'So lange bleiben die einzelnen Verbindungen ohne IP-Adresse gespeichert. Daran erkennt die Plattform doppelt gelieferte Zeilen, deshalb gehört hier mindestens die Frist der Zugriffsprotokolle auf den Streaming-Servern hinein (LOG_RETENTION_DAYS). Die Statistik rechnet mit den Sitzungen.', 14, 3650, 'Tage'),
             new SettingDefinition('retention.session_months', 'Sitzungen der Hörer', SettingDefinition::TYPE_INT, 25,
-                'So viele ganze Monate vor dem laufenden bleiben einzelne Sitzungen gespeichert. Danach fehlen für diese Monate Player, Gerät, Stadt, Sendungen und Hörgewohnheiten; Hörstunden, gleichzeitige Hörer und abgeschlossene Mediadaten bleiben. Neu zählen lassen sich diese Monate danach nicht mehr.', 13, 120, 'Monate'),
+                'So viele ganze Monate vor dem laufenden bleiben einzelne Sitzungen der Hörer und der Zuschauer von Video gespeichert. Danach fehlen für diese Monate Player, Gerät, Stadt, Sendungen und Hörgewohnheiten; Hörstunden, gleichzeitige Hörer und abgeschlossene Mediadaten bleiben. Neu zählen lassen sich diese Monate danach nicht mehr.', 13, 120, 'Monate'),
             new SettingDefinition('retention.audit_days', 'Einträge im Protokoll', SettingDefinition::TYPE_INT, 730,
                 'So lange zeigt das Protokoll, wer was geändert hat.', 30, 3650, 'Tage'),
             new SettingDefinition('retention.alert_days', 'Verschickte Alarme', SettingDefinition::TYPE_INT, 365,

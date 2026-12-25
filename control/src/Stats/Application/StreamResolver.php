@@ -17,6 +17,8 @@ final class StreamResolver
 {
     /** Segment über HLS, wie der Verteiler es ausliefert: /hls/{sender}/{qualität}/{nummer}.{endung}. */
     private const HLS_SEGMENT = '~^/hls/([a-z0-9_-]{1,64})/([a-z0-9_-]{1,40})/\d{1,19}\.[a-z0-9]{1,5}$~';
+    /** Segment mit Bild, wie der Verteiler es ausliefert: /video/{sender}/{qualität}/{nummer}.ts. */
+    private const VIDEO_SEGMENT = '~^/video/([a-z0-9_-]{1,64})/([a-z0-9_-]{1,40})/\d{1,19}\.ts$~';
     /** Sitzungsschlüssel im Link, wie der Verteiler ihn vergibt. */
     private const HLS_SESSION = '~^[A-Za-z0-9_-]{22}$~';
 
@@ -62,8 +64,9 @@ final class StreamResolver
     }
 
     /**
-     * @return array{station: string, stream: ?string, variant?: string}|null Stream bei einer Verbindung zu Icecast;
-     *                                                                         „variant“ (die Qualität) bei einem Segment über HLS
+     * @return array{station: string, stream: ?string, variant?: string, video?: true}|null Stream bei einer Verbindung zu Icecast;
+     *                                                                                       „variant“ (die Qualität) bei einem Segment über
+     *                                                                                       HLS, dazu „video“ bei einem Segment mit Bild
      */
     public function resolve(ParsedAccess $access): ?array
     {
@@ -80,6 +83,15 @@ final class StreamResolver
             $station = $this->stations[$m[1]] ?? null;
 
             return $station === null ? null : ['station' => $station, 'stream' => null, 'variant' => $m[2]];
+        }
+        // Segmente mit Bild folgen denselben Regeln; sie zählen als Zuschauer, getrennt von den Hörern.
+        if (str_starts_with($path, '/video/')) {
+            if (preg_match(self::VIDEO_SEGMENT, $path, $m) !== 1 || preg_match(self::HLS_SESSION, $access->query['session'] ?? '') !== 1) {
+                return null;
+            }
+            $station = $this->stations[$m[1]] ?? null;
+
+            return $station === null ? null : ['station' => $station, 'stream' => null, 'variant' => $m[2], 'video' => true];
         }
         $slug = $this->platform->stationSlugFromOutHost($access->host);
         if ($slug !== null) {

@@ -196,7 +196,7 @@ jobs:
             'Typen' 'npm run typecheck' \
             'Tests' 'npm test' \
             'Oberfläche bauen' 'npx vite build' \
-            'Player bauen und Größe prüfen' 'npx vite build --config vite.player.config.ts && npx vite build --config vite.player-hls.config.ts && node scripts/size-player.mjs'
+            'Player bauen und Größe prüfen' 'npx vite build --config vite.player.config.ts && npx vite build --config vite.player-hls.config.ts && npx vite build --config vite.player-video.config.ts && node scripts/size-player.mjs'
 
   rust:
     runs-on: *runner

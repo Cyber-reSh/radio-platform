@@ -19,10 +19,16 @@ use Doctrine\DBAL\Connection;
  * Merkmale (Hörer-Schlüssel, Region, Weg, Player …) stammen vom frühesten Abruf. Als Stream der Sitzung gilt die
  * Qualität mit den meisten Segmenten; die Zahl je Qualität steht in hls_variants.
  *
+ * Segmente mit Bild (Video) werden nach denselben Regeln Sitzungen der Zuschauer. Sie stehen in einer eigenen Tabelle
+ * (stats_video_sessions) und gehen in keine Zahl des Hörfunks ein: keine Stunde zum Verdichten, kein Stream.
+ *
  * Läuft wie SessionBuilder in der Transaktion der Verarbeitung, mit einer Sperre je Sender und Sitzungsschlüssel.
  */
 final readonly class HlsSessionBuilder
 {
+    /** Sitzungen der Hörer über HLS und Sitzungen der Zuschauer von Video. */
+    private const AUDIO_TABLE = 'stats_sessions';
+    private const VIDEO_TABLE = 'stats_video_sessions';
     private const FEATURES = ['listener_key', 'country', 'region', 'city', 'asn', 'user_agent', 'site', 'channel', 'player', 'device', 'excluded_reason'];
 
     public function __construct(
@@ -34,15 +40,16 @@ final readonly class HlsSessionBuilder
     }
 
     /** Name der Sperre je Sender und Sitzungsschlüssel, für pg_advisory_xact_lock(hashtextextended(name, 0)). */
-    public static function lockName(string $stationId, string $session): string
+    public static function lockName(string $stationId, string $session, bool $video = false): string
     {
-        return 'stats-hls-session:'.$stationId.':'.$session;
+        return ($video ? 'stats-video-session:' : 'stats-hls-session:').$stationId.':'.$session;
     }
 
     /**
      * @param list<int> $connectionIds IDs neuer Verbindungen; Verbindungen ohne HLS bleiben liegen
      *
-     * @return list<ListeningSession> die Sitzungen, die einen der Abrufe enthalten
+     * @return list<ListeningSession> die Hörsitzungen, die einen der Abrufe enthalten; Sitzungen der Zuschauer werden
+     *                                gespeichert und stehen hier nicht
      */
     public function mergeAll(array $connectionIds): array
     {
@@ -59,16 +66,19 @@ final readonly class HlsSessionBuilder
         }
         $groups = [];
         foreach ($rows as $row) {
-            $groups[(string) $row['station_id']."\n".(string) $row['hls_session']][] = $row;
+            $groups[(string) $row['station_id']."\n".(string) $row['hls_session']."\n".($row['video'] === true ? '1' : '0')][] = $row;
         }
         ksort($groups, \SORT_STRING);
-        $this->variants->remember(array_map('strval', array_column($rows, 'hls_variant')));
+        $this->variants->remember(array_map('strval', array_column(array_filter($rows, static fn (array $row): bool => $row['video'] !== true), 'hls_variant')));
         $gap = $this->settings->int('hls.session_gap_seconds');
         $minimum = $this->settings->int('stats.min_session_duration');
         $result = [];
         foreach ($groups as $group => $connections) {
-            [$station, $session] = explode("\n", (string) $group, 2);
-            $result = [...$result, ...$this->mergeGroup($station, $session, $connections, $gap, $minimum)];
+            [$station, $session, $video] = explode("\n", (string) $group, 3);
+            $sessions = $this->mergeGroup($station, $session, $connections, $gap, $minimum, $video === '1');
+            if ($video !== '1') {
+                $result = [...$result, ...$sessions];
+            }
         }
         $this->dirtyHours->mark($result);
 
@@ -80,9 +90,10 @@ final readonly class HlsSessionBuilder
      *
      * @return list<ListeningSession>
      */
-    private function mergeGroup(string $station, string $session, array $connections, int $gap, int $minimum): array
+    private function mergeGroup(string $station, string $session, array $connections, int $gap, int $minimum, bool $video): array
     {
-        $this->db->executeStatement('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::lockName($station, $session)]);
+        $this->db->executeStatement('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::lockName($station, $session, $video)]);
+        $table = $video ? self::VIDEO_TABLE : self::AUDIO_TABLE;
 
         $pieces = [];
         foreach ($connections as $row) {
@@ -92,7 +103,7 @@ final readonly class HlsSessionBuilder
         $to = max(array_column($pieces, 'end'))->modify(\sprintf('+%d seconds', $gap));
 
         $existing = $this->db->fetchAllAssociative(
-            'SELECT id, started_at, ended_at, hls_variants, '.implode(', ', self::FEATURES).' FROM stats_sessions
+            'SELECT id, started_at, ended_at, hls_variants, '.implode(', ', self::FEATURES).' FROM '.$table.'
               WHERE station_id = ? AND hls_session = ? AND started_at <= ? AND ended_at >= ?',
             [$station, $session, $to->format('Y-m-d H:i:s.uP'), $from->format('Y-m-d H:i:s.uP')],
         );
@@ -120,7 +131,7 @@ final readonly class HlsSessionBuilder
             if (\count($ids) === \count($cluster['pieces'])) {
                 continue; // kein neuer Abruf darin, die Sitzung bleibt, wie sie ist
             }
-            $sessions[] = $this->store($station, $session, $cluster['pieces'], $cluster['end'], $ids, $minimum);
+            $sessions[] = $this->store($table, $station, $session, $cluster['pieces'], $cluster['end'], $ids, $minimum);
         }
 
         return $sessions;
@@ -147,7 +158,7 @@ final readonly class HlsSessionBuilder
      * @param non-empty-list<array{id: ?int, start: \DateTimeImmutable, end: \DateTimeImmutable, variants: array<string, int>, features: array<string, mixed>}> $pieces
      * @param list<int>                                                                                                                                              $ids
      */
-    private function store(string $station, string $session, array $pieces, \DateTimeImmutable $end, array $ids, int $minimum): ListeningSession
+    private function store(string $table, string $station, string $session, array $pieces, \DateTimeImmutable $end, array $ids, int $minimum): ListeningSession
     {
         $start = $pieces[0]['start'];
         $features = $pieces[0]['features'];
@@ -169,26 +180,28 @@ final readonly class HlsSessionBuilder
             'started_at' => $start->format('Y-m-d H:i:s.uP'),
             'ended_at' => $end->format('Y-m-d H:i:s.uP'),
             'duration_seconds' => $duration,
-            'streams' => json_encode($streams, \JSON_THROW_ON_ERROR),
             'counted' => $counted ? 'true' : 'false',
-            'protocol' => ListeningSession::PROTOCOL_HLS,
             'hls_session' => $session,
             'hls_variants' => json_encode($variants, \JSON_THROW_ON_ERROR),
         ] + $features;
+        // Stream und Art kennt nur die Hörerstatistik.
+        if ($table === self::AUDIO_TABLE) {
+            $values += ['streams' => json_encode($streams, \JSON_THROW_ON_ERROR), 'protocol' => ListeningSession::PROTOCOL_HLS];
+        }
 
         if ($ids === []) {
             $id = (int) $this->db->fetchOne(
-                'INSERT INTO stats_sessions ('.implode(', ', array_keys($values)).') VALUES ('.implode(', ', array_fill(0, \count($values), '?')).') RETURNING id',
+                'INSERT INTO '.$table.' ('.implode(', ', array_keys($values)).') VALUES ('.implode(', ', array_fill(0, \count($values), '?')).') RETURNING id',
                 array_values($values),
             );
         } else {
             $id = $ids[0];
             $this->db->executeStatement(
-                'UPDATE stats_sessions SET '.implode(', ', array_map(static fn (string $c): string => $c.' = ?', array_keys($values))).' WHERE id = ?',
+                'UPDATE '.$table.' SET '.implode(', ', array_map(static fn (string $c): string => $c.' = ?', array_keys($values))).' WHERE id = ?',
                 [...array_values($values), $id],
             );
             if (\count($ids) > 1) {
-                $this->db->executeStatement('DELETE FROM stats_sessions WHERE id IN (?)', [\array_slice($ids, 1)], [ArrayParameterType::INTEGER]);
+                $this->db->executeStatement('DELETE FROM '.$table.' WHERE id IN (?)', [\array_slice($ids, 1)], [ArrayParameterType::INTEGER]);
             }
         }
 

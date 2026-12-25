@@ -6,14 +6,17 @@ namespace App\Video\Presentation;
 
 use App\Accounts\Domain\User;
 use App\Shared\Application\ApiException;
+use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\AuditRecorder;
 use App\Shared\Infrastructure\Crypto;
+use App\Shared\Presentation\DateRangeQuery;
 use App\Shared\Presentation\JsonInput;
 use App\Stations\Application\StationAccess;
 use App\Stations\Domain\Station;
 use App\Video\Application\IngestAuth;
 use App\Video\Application\VideoIngest;
 use App\Video\Application\VideoLadder;
+use App\Video\Application\ViewerStats;
 use App\Video\Domain\VideoChannel;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
@@ -35,7 +38,32 @@ final readonly class VideoController
         private VideoLadder $ladder,
         private AuditRecorder $audit,
         private ClockInterface $clock,
+        private ViewerStats $viewers,
+        private SettingsRegistry $settings,
     ) {
+    }
+
+    /** Zuschauer im Zeitraum (`from`, `to` als JJJJ-MM-TT, Vorgabe laufender Monat), getrennt von der Hörerstatistik. */
+    #[Route('/api/stations/{slug}/video/stats', name: 'api_stations_video_stats', methods: ['GET'])]
+    public function stats(string $slug, Request $request): JsonResponse
+    {
+        $station = $this->access->view($slug);
+        $range = DateRangeQuery::read($request, $this->clock->now(), $this->settings->int('stats.max_query_days'), 'stats.max_query_days');
+        $id = $station->id()->toRfc4122();
+
+        return new JsonResponse([
+            'station' => $station->slug(),
+            'from' => $range->from->format('Y-m-d'),
+            'to' => $range->to->modify('-1 day')->format('Y-m-d'),
+            'timezone' => date_default_timezone_get(),
+            'definitions' => [
+                'min_session_duration_seconds' => $this->settings->int('stats.min_session_duration'),
+                'session_gap_seconds' => $this->settings->int('hls.session_gap_seconds'),
+            ],
+            'totals' => $this->viewers->totals($id, $range->from, $range->to),
+            'qualities' => $this->viewers->qualities($id, $range->from, $range->to),
+            'days' => $this->viewers->days($id, $range->from, $range->to),
+        ]);
     }
 
     #[Route('/api/stations/{slug}/video', name: 'api_stations_video', methods: ['GET'])]
@@ -118,6 +146,9 @@ final readonly class VideoController
             'ladder' => $channel?->ladder(),
             'platform_ladder' => $this->ladder->platform(),
             'ingest' => $this->ingest->addresses($station->slug(), $key),
+            // Wo Zuschauer das Bild sehen: die Hauptliste für eigene Player und die Seite zum Aufrufen und Einbetten.
+            'watch_url' => $this->ingest->watchUrl($station->slug()),
+            'page_url' => $this->ingest->pageUrl($station->slug()),
             'connected' => $channel?->connectedAt() !== null,
             'connected_at' => $channel?->connectedAt()?->format(\DATE_ATOM),
             'protocol' => $channel?->connectedProtocol(),

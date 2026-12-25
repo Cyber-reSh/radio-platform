@@ -1,10 +1,11 @@
 // Prüft die Größe der gebauten Player-Dateien. Fremde Seiten laden player.js mit; sie darf sie nicht spürbar bremsen.
-// Das Stück mit hls.js laden nur Browser ohne eigenes HLS, und nur bei Playern mit „HLS zuerst“.
+// Das Stück mit hls.js laden nur Browser ohne eigenes HLS, bei Playern mit „HLS zuerst“ und auf der Seite mit dem Bild.
 import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
 const files = [
   { name: 'player.js', label: 'Player-Datei', setting: 'PLAYER_MAX_GZIP_BYTES', fallback: 30720, hint: 'Entferne Ballast aus src/player/.' },
+  { name: 'player-video.js', label: 'Skript der Seite mit dem Bild', setting: 'PLAYER_VIDEO_MAX_GZIP_BYTES', fallback: 10240, hint: 'Die Seite braucht nur den Ablauf aus src/player/video-page.ts; hls.js kommt als eigenes Stück.' },
   { name: 'player-hls.js', label: 'Stück für HLS', setting: 'PLAYER_HLS_MAX_GZIP_BYTES', fallback: 153600, hint: 'Prüfe, ob src/player/hls-library.ts weiter den leichten Bau von hls.js lädt.' },
 ]
 const kb = (n) => (n / 1024).toFixed(1).replace('.', ',')

@@ -494,7 +494,9 @@ control-Abbild (Dateifähigkeit des Programms) einzelne Fähigkeiten zurück. Ge
   kommt eine Änderung am Plan höchstens an.
 - Die Player-Datei baut das control-Abbild mit; die CI bricht ab, wenn sie gepackt größer als `PLAYER_MAX_GZIP_BYTES`
   (Vorgabe 30 KB) wird. Das Stück mit hls.js (`/player/hls-<version>.js`) entsteht im selben Bau und hat die Grenze
-  `PLAYER_HLS_MAX_GZIP_BYTES` (Vorgabe 150 KB). Es laden nur Browser ohne eigenes HLS, bei Playern mit „HLS zuerst“.
+  `PLAYER_HLS_MAX_GZIP_BYTES` (Vorgabe 150 KB). Es laden nur Browser ohne eigenes HLS, bei Playern mit „HLS zuerst“
+  und auf der Seite mit dem Bild eines Senders. Deren eigenes Skript hat die Grenze `PLAYER_VIDEO_MAX_GZIP_BYTES`
+  (Vorgabe 10 KB).
 - Der Verteiler sendet auf jeder Antwort `Access-Control-Allow-Origin: *` und die Kopfzeilen aus `CORS_EXPOSE_HEADERS`,
   damit der Player auf fremden Seiten Titel und Ton lesen kann.
 - Abfragetakt, Zwischenspeicher, Wartezeiten bei Abbruch und Cover-Quelle stehen unter Einstellungen → „Player zum
@@ -580,6 +582,17 @@ mit dem Grund.
   wurde. Edge-Server holen ein Segment einmal über `/_edge/video/…` und halten es im selben Zwischenspeicher wie die
   Segmente des Hörfunks. Schickt der Sender seit einer Listenlänge (`hls.segment_seconds` × `hls.playlist_segments`)
   kein Bild, antwortet die Hauptliste mit 404 und dem Text „Der Sender überträgt gerade kein Bild. …“.
+- **Seite für Zuschauer:** Unter `https://<kürzel>.OUT_DOMAIN/player/video` (und auf geprüften eigenen Domains) steht
+  das Bild als Seite zum Aufrufen und zum Einbetten in fremde Seiten; den Code dafür zeigt der Reiter „Video“ des
+  Senders. Die Seite setzt keine Cookies. Überträgt der Sender gerade kein Bild, sagt sie das und fragt nach der Pause
+  aus Einstellungen → „Erneuter Versuch auf der Seite mit dem Bild“ von selbst wieder nach. Browser ohne eigenes HLS
+  laden dafür dasselbe Stück mit hls.js wie der Player. Ein Parameter `?src=<weg>` nennt den Verbreitungsweg für die
+  Statistik.
+- **Zuschauer-Statistik:** Abrufe von Bildsegmenten werden Sitzungen der Zuschauer, nach denselben Regeln wie beim
+  Hörfunk über HLS (Lücke `hls.session_gap_seconds`, Mindestdauer `stats.min_session_duration`, Ausschlüsse für Bots
+  und Prüfnetze). Sie stehen in einer eigenen Tabelle und gehen in keine Zahl des Hörfunks ein. Der Reiter „Video“
+  zeigt Zuschauer, Sitzungen, Sehdauer, Höchststand und die Anteile der Qualitäten; die Mediadaten bekommen den
+  Abschnitt „Video“ in Monaten, in denen der Sender Bild gesendet hat.
 - **Speicher und Rechenzeit:** Listen und Segmente liegen im Arbeitsspeicher (`VIDEO_VOLUME_MB`, Vorgabe 512 MB,
   getrennt vom Volume `hls` des Hörfunks). Ein Sender belegt bei den Vorgaben etwa 70 MB. Das Kodieren läuft mit
   kleinem Gewicht (`VIDEO_CPU_SHARES`, Vorgabe 256 gegenüber 1024 der übrigen Dienste): Wird die Rechenzeit knapp,
@@ -643,6 +656,7 @@ Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`
 | Gespielte Titel | `retention.track_play_days` | 760 Tage |
 | Einzelne Verbindungen der Hörer, ohne IP-Adresse | `retention.connection_days` | 90 Tage |
 | Sitzungen der Hörer | `retention.session_months` | 25 Monate |
+| Sitzungen der Zuschauer von Video | `retention.session_months` | 25 Monate |
 | Mitschnitt des Programms | im Reiter „Mitschnitt“ des Senders, sonst `recording.default_days` | 42 Tage |
 | Protokoll der Oberfläche | `retention.audit_days` | 730 Tage |
 | Verschickte Alarme | `retention.alert_days` | 365 Tage |

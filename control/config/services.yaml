@@ -52,6 +52,7 @@ services:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
             $hlsScriptPath: '%env(resolve:PLAYER_HLS_SCRIPT_PATH)%'
+            $videoScriptPath: '%env(resolve:PLAYER_VIDEO_SCRIPT_PATH)%'
 
     App\Delivery\Application\HlsDelivery:
         arguments:

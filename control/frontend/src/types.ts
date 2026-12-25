@@ -128,6 +128,37 @@ export interface IngestAddress {
   tls: boolean
 }
 
+/** Videokanal eines Senders, wie GET /api/stations/{slug}/video ihn liefert. */
+export interface VideoState {
+  available: boolean
+  unavailable_reason: string | null
+  enabled: boolean
+  key_set: boolean
+  /** Eigene Qualitäten als „Höhe:kbit/s“; null, wenn die der Plattform gelten. */
+  ladder: string[] | null
+  platform_ladder: string[]
+  ingest: { rtmp: { url: string; server: string; stream_key: string }; srt: { url: string } }
+  watch_url: string
+  page_url: string
+  connected: boolean
+  connected_at: string | null
+  protocol: string | null
+  last_rejected: { at: string | null; code: string; message: string } | null
+  /** Der Streamschlüssel, nur in der Antwort auf das Erzeugen. */
+  key?: string
+}
+
+/** Zuschauerzahlen eines Zeitraums, getrennt von der Hörerstatistik. */
+export interface VideoStats {
+  station: string
+  from: string
+  to: string
+  definitions: { min_session_duration_seconds: number; session_gap_seconds: number }
+  totals: { sessions: number; viewers: number; watch_seconds: number; average_duration_seconds: number; peak_concurrent: number }
+  qualities: { quality: string; segments: number; share_percent: number }[]
+  days: { day: string; sessions: number; viewers: number; watch_seconds: number }[]
+}
+
 export interface Connection {
   ingest: IngestAddress
   ingest_legacy: IngestAddress | null

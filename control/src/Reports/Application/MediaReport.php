@@ -85,6 +85,10 @@ final readonly class MediaReport
                 'Geräteart nach dem User-Agent der Verbindung.'),
             $this->shows(self::list($rows['show'] ?? [])),
         ];
+        // Zuschauer von Video stehen nur in Monaten da, in denen der Sender Bild gesendet hat.
+        if (\is_array($figures['video'] ?? null)) {
+            $sections[] = $this->video(self::map($figures['video']), $min, $gap);
+        }
 
         $bits = $rules['ipv6_prefix_bits'] ?? null;
         $listener = 'Unterschieden nach Internetanschluss und Player. '.(\is_int($bits)
@@ -269,6 +273,38 @@ final readonly class MediaReport
                     self::decimal((float) $s['average_listeners'], 1),
                 ]),
             ], $shows),
+            'chart' => null,
+        ];
+    }
+
+    /**
+     * Zuschauer von Video als eigener Abschnitt neben den Zahlen des Hörfunks.
+     *
+     * @param array<string, mixed> $video
+     *
+     * @return array<string, mixed>
+     */
+    private function video(array $video, int $min, int $gap): array
+    {
+        $totals = self::map($video['totals'] ?? []);
+        $rows = [
+            ['Zuschauer', self::int((float) ($totals['viewers'] ?? 0))],
+            ['Sitzungen', self::int((float) ($totals['sessions'] ?? 0))],
+            ['Sehstunden', self::decimal((float) ($totals['watch_seconds'] ?? 0) / 3600, 1)],
+            ['Durchschnittliche Sehdauer', self::duration((float) ($totals['average_duration_seconds'] ?? 0))],
+            ['Gleichzeitige Zuschauer in der Spitze', self::int((float) ($totals['peak_concurrent'] ?? 0))],
+        ];
+        foreach (self::list($video['qualities'] ?? []) as $quality) {
+            if (\is_array($quality)) {
+                $rows[] = ['Anteil der Qualität '.self::label($quality['quality'] ?? ''), self::decimal((float) ($quality['share_percent'] ?? 0), 1).' %'];
+            }
+        }
+
+        return [
+            'key' => 'video', 'title' => 'Video',
+            'definition' => \sprintf('Zuschauer des Live-Bildes im Monat. Sie stehen neben der Hörerstatistik und gehen in keine Zahl des Hörfunks ein. Gezählt werden Sitzungen ab %d Sekunden Dauer; Abrufe mit Pausen bis %d Sekunden gelten als eine Sitzung. Der Anteil einer Qualität ist ihr Anteil an den abgerufenen Segmenten.', $min, $gap),
+            'columns' => ['Zuschauer von Video', 'Wert'],
+            'rows' => $rows,
             'chart' => null,
         ];
     }

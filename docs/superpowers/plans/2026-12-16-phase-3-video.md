@@ -251,10 +251,15 @@ geschrieben wird in das eigene Volume `video`. Test: `deploy/origin/video/tests/
   Leiter), öffentliche Seite `/player/video` zum Einbetten
 - Test: `control/tests/Video/ViewerSessionsTest.php`, `control/frontend/tests/video.spec.ts`
 
-- [ ] Schritt 1: Tests: Zuschauer mit Wechsel der Qualität ist eine Sitzung; Kennzahlen Video getrennt von Audio;
+- [x] Schritt 1: Tests: Zuschauer mit Wechsel der Qualität ist eine Sitzung; Kennzahlen Video getrennt von Audio;
   Mediadaten zeigen Video nur, wenn der Sender im Monat gesendet hat.
-- [ ] Schritt 2: Umsetzen, Bilder hell, dunkel, mobil.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen, Bilder hell, dunkel, mobil.
+- [x] Schritt 3: Commit.
+
+**Umsetzung:** Sitzungen der Zuschauer stehen in der eigenen Tabelle `stats_video_sessions`; `HlsSessionBuilder` baut
+sie nach denselben Regeln wie die Hörsitzungen über HLS. Kennzahlen liefert `GET /api/stations/{slug}/video/stats`.
+Die Vorschau im Reiter „Video“ bettet die öffentliche Seite `/player/video` ein (die Oberfläche lädt wegen ihrer
+Content-Security-Policy kein Skript von der Hörer-Adresse); die Seite selbst nutzt das hls.js-Stück des Players.
 
 ### Aufgabe 10: Abnahme
 

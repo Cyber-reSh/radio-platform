@@ -14,6 +14,10 @@ use App\Video\Domain\VideoChannel;
  */
 final readonly class VideoIngest
 {
+    /** Pfad der Hauptliste auf der Hörer-Adresse, wie der Verteiler ihn beantwortet. */
+    public const MASTER_PATH = 'video/live.m3u8';
+    /** Seite mit dem Bild des Senders zum Aufrufen und Einbetten, auf der Hörer-Adresse. */
+    public const PAGE_PATH = 'player/video';
     /** Platzhalter in den Adressen, solange der Schlüssel nicht gezeigt wird. */
     public const KEY_PLACEHOLDER = '<Schlüssel>';
     /** Name vor dem Schlüssel in der SRT-Adresse. SRT verlangt dort einen Namen; geprüft wird nur der Schlüssel. */
@@ -75,6 +79,18 @@ final readonly class VideoIngest
             'rtmp' => ['url' => $server.'/'.$streamKey, 'server' => $server, 'stream_key' => $streamKey],
             'srt' => ['url' => sprintf('srt://%s:%d?streamid=publish:%s:%s:%s', $this->platform->ingestHost, $this->srtPort, VideoChannel::pathFor($slug), self::SRT_USER, $key)],
         ];
+    }
+
+    /** Adresse der Hauptliste für Zuschauer. */
+    public function watchUrl(string $slug): string
+    {
+        return $this->platform->outStreamUrl($slug, self::MASTER_PATH);
+    }
+
+    /** Adresse der Seite mit dem Bild. */
+    public function pageUrl(string $slug): string
+    {
+        return $this->platform->outStreamUrl($slug, self::PAGE_PATH);
     }
 
     private static function port(string $value, string $name): int

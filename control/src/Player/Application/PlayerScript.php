@@ -6,11 +6,12 @@ namespace App\Player\Application;
 
 /**
  * Die gebauten Dateien des Players (Vite-Build): player.js nach PLAYER_SCRIPT_PATH und das Stück mit hls.js nach
- * PLAYER_HLS_SCRIPT_PATH, dazu Version und Prüfwert für Subresource Integrity.
+ * PLAYER_HLS_SCRIPT_PATH und das Skript der Seite mit dem Bild nach PLAYER_VIDEO_SCRIPT_PATH, dazu Version und Prüfwert
+ * für Subresource Integrity.
  */
 final readonly class PlayerScript
 {
-    public function __construct(private string $projectDir, private string $scriptPath, private string $hlsScriptPath)
+    public function __construct(private string $projectDir, private string $scriptPath, private string $hlsScriptPath, private string $videoScriptPath)
     {
     }
 
@@ -40,6 +41,12 @@ final readonly class PlayerScript
     public function hlsIntegrity(): ?string
     {
         return self::sri($this->hlsContents());
+    }
+
+    /** Das Skript der Seite mit dem Bild eines Senders; null, wenn es im Abbild fehlt. */
+    public function videoContents(): ?string
+    {
+        return is_file($this->videoScriptPath) ? (string) file_get_contents($this->videoScriptPath) : null;
     }
 
     private static function sri(?string $contents): ?string
