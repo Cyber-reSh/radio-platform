@@ -117,6 +117,32 @@ sucht control serverseitig bei jedem Titelwechsel, auch ohne offenen Player: üb
 `player.cover_country`) oder MusicBrainz (Einstellung `player.cover_source`). Leitstand und Reiter „Live“ zeigen sie
 ebenfalls. Der Browser spricht dabei nur mit der Plattform und dem Bildserver der Cover.
 
+Mit der Option „HLS zuerst“ beginnt ein Player mit HLS und wechselt die Qualität je nach Verbindung. Safari und iOS
+spielen HLS selbst; alle anderen Browser laden dafür ein zweites Stück des Players mit hls.js nach
+(`/player/hls-<version>.js`, mit Prüfwert). Gelingt HLS nicht, spielt der Player den gewählten Stream weiter: sofort,
+wenn die Hauptliste fehlt, sonst nach so vielen Fehlern in Folge, wie „Fehler bis zum Wechsel von HLS auf Icecast“
+(`player.hls_max_errors`) nennt. Ein neuer Start versucht HLS erneut.
+
+## HLS mit wechselnder Qualität
+
+Seit Version @@VERSION@@ gibt es jeden Sender zusätzlich als HLS. Der Schalter „HLS“ steht im Reiter „Allgemein“ der
+Senderseite; die Icecast-Streams laufen daneben weiter.
+
+- **Adresse:** `https://<kürzel>.out.<domain>/hls/live.m3u8`. Sie nennt die Qualitäten aus der Einstellung „Qualitäten
+  für HLS“ (Vorgabe HE-AAC 48, AAC 96 und AAC 192 kbit/s); der Player wählt je nach Verbindung.
+- **Verzögerung:** Der Ton kommt über HLS rund 10 bis 20 Sekunden später an als über Icecast. Kürzere Segmente
+  (`hls.segment_seconds`) verringern den Abstand und erhöhen die Zahl der Abrufe.
+- **Titel:** Der laufende Titel steht in den Segmenten und kommt im Player wie gewohnt aus `/now-playing.json`.
+- **Auslieferung:** Der Verteiler schreibt in jede Liste Links, die für einen Hörer und eine kurze Frist gelten
+  (`hls.link_ttl_seconds`). Die Segmente liefern die Edge-Server aus, solange sie freie Bandbreite melden, sonst der
+  Origin.
+- **Statistik:** Eine Hörsitzung über HLS zählt wie eine über Icecast und steht in allen Auswertungen. Unter
+  „Hörgewohnheiten“ und in der Aufteilung nach Stream erscheint die am längsten gehörte Qualität als „HLS aac-96“.
+  Eine Pause bis „Lücke innerhalb einer HLS-Sitzung“ (`hls.session_gap_seconds`) bleibt in derselben Sitzung.
+
+Die Einstellungen stehen unter Einstellungen → „HLS mit wechselnder Qualität“. Was der Betreiber dafür einrichtet,
+steht in `deploy/origin/README.md`, Abschnitt „HLS“.
+
 ## Fremde Bausteine
 
 Fremde Bausteine stehen mit festem Stand im Repository: Actions auf einem Commit, die Basisabbilder der Dockerfiles mit Tag und
@@ -125,6 +151,9 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 `COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild. Der Wächter
 `tests/guards/opam-switch-path.sh` meldet Pfade, die die OCaml-Version des Basisabbilds fest nennen; der Encoder nimmt
 seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
+
+Der Player bringt für HLS die Bibliothek hls.js mit (Apache-2.0, leichter Bau ohne Untertitel und Tonspurwahl). Sie
+steht mit fester Version in `control/frontend/package-lock.json` und wird als eigenes Stück gebaut.
 
 ## Mediadaten per Mail
 

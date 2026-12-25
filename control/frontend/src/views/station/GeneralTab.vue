@@ -2,6 +2,7 @@
 import FieldError from '@/components/FieldError.vue'
 import { describedBy } from '@/lib/fieldError'
 import { ref } from 'vue'
+import CopyField from '@/components/CopyField.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import MailSentNotice from '@/components/MailSentNotice.vue'
 import SwitchField from '@/components/SwitchField.vue'
@@ -16,6 +17,7 @@ const props = defineProps<{ station: StationDetail; manage: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const name = ref(props.station.name)
 const enabled = ref(props.station.enabled)
+const hls = ref(props.station.hls?.enabled ?? false)
 const alertEmails = ref(props.station.alert_emails.join('\n'))
 const saved = ref(false)
 const { busy, error, fields, run } = useForm()
@@ -45,6 +47,20 @@ async function save(): Promise<void> {
     })
     if (!ok) return
   }
+  if (props.station.hls && hls.value !== props.station.hls.enabled) {
+    const { total } = await stationListeners(props.station.slug)
+    const ok = await confirmAction({
+      title: hls.value ? 'HLS einschalten?' : 'HLS ausschalten?',
+      lines: [
+        'Der Encoder des Senders startet dafür neu; die Streams setzen dabei kurz aus.',
+        hls.value ? 'Danach gibt es den Sender zusätzlich als HLS. Die bisherigen Streams bleiben.' : 'Player mit HLS spielen danach ihren gewählten Stream weiter.',
+        listenersSentence(total),
+      ],
+      confirmLabel: hls.value ? 'HLS einschalten' : 'HLS ausschalten',
+    })
+    if (!ok) return
+    body.hls_enabled = hls.value
+  }
   const result = await run(() => api('PATCH', `/api/stations/${props.station.slug}`, body))
   if (result === undefined) return
   saved.value = true
@@ -66,6 +82,18 @@ async function save(): Promise<void> {
           <SwitchField v-model="enabled" label="Sender eingeschaltet" :disabled="!session.user?.is_operator" aria-labelledby="station-enabled-label" />
           <p class="rp-hint">Ausgeschaltet nimmt die Plattform keine Zuspielung an und liefert keine Streams. Das schaltet der Betreiber.</p>
         </div>
+        <template v-if="station.hls">
+          <span class="bc-formgrid__label" id="station-hls-label">HLS</span>
+          <div>
+            <SwitchField v-model="hls" label="HLS mit wechselnder Qualität" :disabled="!manage || (!station.hls.available && !hls)" aria-labelledby="station-hls-label" data-testid="station-hls" />
+            <p class="rp-hint">Mit HLS wechseln Player je nach Verbindung selbst zwischen den Qualitäten. Der Ton kommt darüber rund 10 bis 20 Sekunden später an als über die Icecast-Streams; die bleiben daneben bestehen.</p>
+            <p v-if="!station.hls.available" class="rp-hint" data-testid="station-hls-unavailable">Auf dieser Plattform fehlt der Schlüssel für HLS. Sobald der Betreiber neu ausgerollt hat, lässt sich der Schalter umlegen.</p>
+            <FieldError for-id="station-hls" :message="fields.hls_enabled" />
+            <div v-if="station.hls.enabled" class="rp-inline-action">
+              <CopyField :value="station.hls.url" label="Adresse der HLS-Hauptliste" />
+            </div>
+          </div>
+        </template>
         <label for="station-alerts">Kontakte für Alarme</label>
         <div>
           <textarea id="station-alerts" v-model="alertEmails" class="bc-textarea" rows="3" :disabled="!manage" :aria-invalid="!!fields.alert_emails" :aria-describedby="describedBy(fields.alert_emails, 'station-alerts', 'station-alerts-hint')"></textarea>

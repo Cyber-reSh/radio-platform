@@ -43,6 +43,7 @@ final readonly class KpiQuery
         private ShowSchedule $schedule,
         private OverlapQuery $overlap,
         private SettingsRegistry $settings,
+        private HlsVariants $hlsVariants,
     )
     {
     }
@@ -498,10 +499,10 @@ final readonly class KpiQuery
         return [$where, $params];
     }
 
-    /** @return array<string, string> Stream-ID → Kürzel der Vorlage */
+    /** @return array<string, string> Stream-ID → Kürzel der Vorlage; Qualitäten von HLS als „HLS aac-96“ */
     public function streamLabels(string $stationId): array
     {
-        $labels = [];
+        $labels = $this->hlsVariants->labels();
         foreach ($this->db->fetchAllAssociative(
             'SELECT ss.id, t.slug FROM station_streams ss JOIN stream_templates t ON t.id = ss.template_id WHERE ss.station_id = ?',
             [$stationId],

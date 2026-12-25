@@ -91,6 +91,10 @@ class Station
     #[ORM\Column(options: ['default' => false])]
     private bool $soundEnabled = false;
 
+    /** HLS neben den Icecast-Streams: Der Encoder schreibt dann Segmente in den Qualitäten aus `hls.audio_ladder`. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $hlsEnabled = false;
+
     /** Mitschnitt des Programms: an oder aus, der Stream (leer: die Plattform wählt) und die Tage (leer: die Vorgabe). */
     #[ORM\Column(options: ['default' => false])]
     private bool $recordingEnabled = false;
@@ -318,6 +322,16 @@ class Station
     public function setSoundEnabled(bool $enabled): void
     {
         $this->soundEnabled = $enabled;
+    }
+
+    public function isHlsEnabled(): bool
+    {
+        return $this->hlsEnabled;
+    }
+
+    public function setHlsEnabled(bool $enabled): void
+    {
+        $this->hlsEnabled = $enabled;
     }
 
     public function isRecordingEnabled(): bool

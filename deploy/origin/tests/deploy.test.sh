@@ -506,6 +506,57 @@ echo 'AGENT_ROLLBACK_ATTEMPTS=21' >> "$WORK/.env"
 out="$(run render 2>&1)"; grep -q "AGENT_ROLLBACK_ATTEMPTS muss eine ganze Zahl von 0 bis 20 sein" <<< "$out"
 report $? "AGENT_ROLLBACK_ATTEMPTS=21 wird erklärt" "$out"
 echo 'AGENT_ROLLBACK_ATTEMPTS=3' >> "$WORK/.env"
+for value in 15 8193 viel; do
+  echo "HLS_VOLUME_MB=$value" >> "$WORK/.env"
+  out="$(run render 2>&1)"; grep -q "HLS_VOLUME_MB muss eine ganze Zahl von 16 bis 8192 sein" <<< "$out"
+  report $? "HLS_VOLUME_MB=$value wird erklärt" "$out"
+done
+echo 'HLS_VOLUME_MB=64' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?; [ $rc -eq 0 ]
+report $? "HLS_VOLUME_MB=64 gilt" "$out"
+grep -qF 'o: size=${HLS_VOLUME_MB:-256}m,mode=1777' "$(dirname "$SCRIPT")/compose.yaml" && grep -qx 'HLS_VOLUME_MB=256' "$(dirname "$SCRIPT")/.env.example"
+report $? "compose.yaml und .env.example nennen HLS_VOLUME_MB mit derselben vorgabe"
+# Schlüssel für die Links von HLS: Fehlt er, erzeugt deploy.sh ihn einmal und trägt ihn in .env ein.
+hls_key() { grep -E '^HLS_SIGNING_KEY=' "$WORK/.env" | tail -n 1 | cut -d= -f2-; }
+cp "$WORK/.env" "$WORK/.env.before-hls"
+grep -v '^HLS_SIGNING_KEY=' "$WORK/.env.before-hls" > "$WORK/.env"
+# Die Datei endet ohne Zeilenumbruch: Der Schlüssel steht trotzdem in einer eigenen Zeile.
+printf 'LAST_SETTING=bleibt' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?
+key="$(hls_key)"
+[ $rc -eq 0 ] && [[ "$key" =~ ^[0-9a-f]{64}$ ]] && [ "$(grep -c '^HLS_SIGNING_KEY=' "$WORK/.env")" = 1 ]
+report $? "ohne HLS_SIGNING_KEY erzeugt deploy.sh einen schlüssel mit 64 zeichen" "rc $rc, ${#key} Zeichen, $out"
+grep -qx 'LAST_SETTING=bleibt' "$WORK/.env"
+report $? "die letzte zeile der .env bleibt, wie sie war"
+grep -q "HLS_SIGNING_KEY fehlte. deploy.sh hat einen Schlüssel erzeugt und in $WORK/.env eingetragen." <<< "$out" && ! grep -qF "$key" <<< "$out"
+report $? "die meldung nennt die datei und zeigt den schlüssel nicht" "$out"
+out="$(run render 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(hls_key)" = "$key" ] && [ "$(grep -c '^HLS_SIGNING_KEY=' "$WORK/.env")" = 1 ] && ! grep -q "HLS_SIGNING_KEY" <<< "$out"
+report $? "ein vorhandener schlüssel bleibt" "$out"
+for value in kurz "$(printf 'a%.0s' $(seq 31))" 'mit leerzeichen und mehr als zweiunddreissig zeichen' "$(printf 'ä%.0s' $(seq 40))"; do
+  grep -v '^HLS_SIGNING_KEY=' "$WORK/.env.before-hls" > "$WORK/.env"; echo "HLS_SIGNING_KEY=$value" >> "$WORK/.env"
+  out="$(run render 2>&1)"; rc=$?
+  [ $rc -ne 0 ] && grep -q "HLS_SIGNING_KEY muss mindestens 32 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben" <<< "$out" && grep -q "openssl rand -hex 32" <<< "$out" && [ "$(hls_key)" = "$value" ]
+  report $? "HLS_SIGNING_KEY=${value:0:12}… wird erklärt und bleibt stehen" "$out"
+done
+# Aus der Umgebung gesetzt: Die Datei bleibt, wie sie ist.
+grep -v '^HLS_SIGNING_KEY=' "$WORK/.env.before-hls" > "$WORK/.env"
+out="$(HLS_SIGNING_KEY=0123456789abcdef0123456789abcdef run render 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ -z "$(hls_key)" ]
+report $? "ein schlüssel aus der umgebung gilt, .env bleibt unverändert" "$out"
+# Lässt sich die Datei nicht beschreiben, nennt die Meldung den Weg von Hand.
+chmod a-w "$WORK/.env"
+if [ -w "$WORK/.env" ]; then
+  echo "OK (übersprungen) schreibschutz der .env wirkt hier nicht"
+else
+  out="$(run render 2>&1)"; rc=$?
+  [ $rc -ne 0 ] && grep -q "HLS_SIGNING_KEY fehlt, und $WORK/.env lässt sich nicht beschreiben. Erzeuge den Schlüssel mit „openssl rand -hex 32“ und trage ihn dort ein." <<< "$out"
+  report $? "ohne schreibrecht erklärt deploy.sh den weg von hand" "$out"
+fi
+chmod u+w "$WORK/.env"
+cp "$WORK/.env.before-hls" "$WORK/.env"
+grep -qF 'HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}' "$(dirname "$SCRIPT")/compose.yaml" && grep -qx 'HLS_SIGNING_KEY=' "$(dirname "$SCRIPT")/.env.example"
+report $? "compose.yaml gibt HLS_SIGNING_KEY an den verteiler, .env.example nennt ihn leer"
 for name in CONTROL_WORKERS CONTROL_WORKER_MAX_REQUESTS DATABASE_IDLE_CHECK_SECONDS SESSION_DB_PERSISTENT; do
   grep -qF "$name: \${$name:-" "$(dirname "$SCRIPT")/compose.yaml"
   report $? "compose.yaml gibt $name an control weiter"

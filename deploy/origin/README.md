@@ -43,6 +43,7 @@ Jeder Sender bekommt eigene Adressen aus seinem Kürzel, etwa für `wismar`:
 | `wismar.in.<domain>`, Port 443, TLS | Sendeprogramme mit Icecast-Protokoll (BUTT, Mixxx, RadioBOSS, Liquidsoap, LibreTime) |
 | `wismar.in-legacy.<domain>`, Port `INGEST_LEGACY_PORT` | Sendeprogramme ohne TLS; das Passwort geht hier unverschlüsselt über die Leitung |
 | `wismar.out.<domain>` | Hörer über HTTPS (mit HSTS) und HTTP (für ältere Internetradios), etwa `/mp3`, `/mp3.m3u` |
+| `wismar.out.<domain>/hls/live.m3u8` | HLS mit wechselnder Qualität, sobald der Sender es einschaltet (Abschnitt „HLS“) |
 | `stream.<domain>/wismar/mp3` | bisherige Hörer-Adresse, gilt weiter |
 
 Traefik beendet TLS und reicht die Zuspielung als TCP an ein Gateway im Verteiler (`INGEST_GATEWAY_PORT`). Das liest
@@ -492,7 +493,8 @@ control-Abbild (Dateifähigkeit des Programms) einzelne Fähigkeiten zurück. Ge
   Sender ihn freigibt. Browser halten ihn so lange, wie „Zwischenspeicher des öffentlichen Sendeplans“ angibt; so spät
   kommt eine Änderung am Plan höchstens an.
 - Die Player-Datei baut das control-Abbild mit; die CI bricht ab, wenn sie gepackt größer als `PLAYER_MAX_GZIP_BYTES`
-  (Vorgabe 30 KB) wird.
+  (Vorgabe 30 KB) wird. Das Stück mit hls.js (`/player/hls-<version>.js`) entsteht im selben Bau und hat die Grenze
+  `PLAYER_HLS_MAX_GZIP_BYTES` (Vorgabe 150 KB). Es laden nur Browser ohne eigenes HLS, bei Playern mit „HLS zuerst“.
 - Der Verteiler sendet auf jeder Antwort `Access-Control-Allow-Origin: *` und die Kopfzeilen aus `CORS_EXPOSE_HEADERS`,
   damit der Player auf fremden Seiten Titel und Ton lesen kann.
 - Abfragetakt, Zwischenspeicher, Wartezeiten bei Abbruch und Cover-Quelle stehen unter Einstellungen → „Player zum
@@ -508,6 +510,39 @@ Titel und Pegel, gemessen auf einem Server mit zwei Kernen (je 3000 Abfragen, 16
 | Rechenzeit von control für 3000 Titelabfragen | 6,4 s | 0,03 s |
 
 Bei gestopptem control kam der letzte Titel weiter mit 200, die Pegel antworteten mit 503 und einer Erklärung.
+
+## HLS
+
+Ein Sender mit eingeschaltetem HLS (Reiter „Allgemein“) sendet zusätzlich über `https://<kürzel>.OUT_DOMAIN/hls/live.m3u8`.
+
+- **Schlüssel:** Der Verteiler signiert jeden Link auf ein Segment mit `HLS_SIGNING_KEY` (`.env`). `deploy.sh` erzeugt
+  den Schlüssel beim Ausrollen, wenn er fehlt. Ohne ihn bleibt HLS aus: Die Oberfläche sperrt den Schalter und nennt
+  den Grund, die Adressen antworten mit 404. Edge-Server bekommen den Schlüssel mit ihren Einstellungen von control;
+  nach einem Wechsel des Schlüssels holt `setup.sh start` ihn dort neu.
+- **Speicher:** Listen und Segmente liegen im Arbeitsspeicher (Volume `hls`, Größe `HLS_VOLUME_MB`, Vorgabe 256 MB).
+  Ein Sender belegt bei den Vorgaben etwa 2 MB. Ist das Volume voll oder fehlt dem Encoder das Schreibrecht, sendet
+  der Sender ohne HLS weiter; `docker compose logs encoder` nennt den Grund.
+- **Wege:** Traefik reicht `/hls/…` auf der Hörer-Adresse an den Verteiler. Der liefert Hauptliste und Medienlisten
+  selbst und nennt für die Segmente einen Edge-Server mit freier Bandbreite, sonst die eigene Adresse. Edge-Server
+  holen ein Segment einmal über `/_edge/hls/…` (Anmeldung der Relays, ohne Eintrag im Zugriffsprotokoll) und halten
+  es vor; Einzelheiten in `deploy/edge/README.md`, Abschnitt „HLS auf den Edge-Servern“.
+- **Statistik:** Jeder Abruf eines Segments steht im Zugriffsprotokoll und zählt eine Segmentlänge Hörzeit. Abrufe
+  der Listen und abgelehnte Links zählen nicht.
+- **Einstellungen:** Qualitäten, Länge und Zahl der Segmente, Gültigkeit der Links und die Lücke innerhalb einer
+  Sitzung stehen unter Einstellungen → „HLS mit wechselnder Qualität“ (`hls.*`). Eine Änderung an Qualitäten oder
+  Segmenten startet die Encoder der Sender mit HLS neu.
+
+Prüfen nach dem Ausrollen:
+
+```sh
+docker compose exec encoder sh -c 'ls /hls'
+grep -c '^HLS_SIGNING_KEY=.' .env
+curl -s https://<kürzel>.OUT_DOMAIN/hls/live.m3u8
+```
+
+Die erste Zeile zeigt einen Ordner je Sender mit HLS, die zweite muss 1 ausgeben. Die dritte zeigt bei einem Sender
+mit HLS eine Liste mit einer Zeile je Qualität. „404“ heißt: Der Sender hat
+HLS ausgeschaltet oder der Schlüssel fehlt. „503“ mit Text heißt: Der Encoder hat die Liste noch nicht geschrieben.
 
 ## Wie lange Daten bleiben
 

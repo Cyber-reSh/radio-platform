@@ -8,6 +8,7 @@ parameters:
     env(EDGE_CONTROL_URL): '%env(DEFAULT_URI)%'
     env(EDGE_IMAGE_REGISTRY): 'ghcr.io/cyber-resh'
     env(EDGE_ENV): ''
+    env(HLS_SIGNING_KEY): ''
     env(EDGE_ICECAST_IMAGE): ''
     env(EDGE_NSS_IMAGE): ''
     env(EDGE_CERTIFICATE_FILE): '/edge-cert/edge.pem'
@@ -50,6 +51,11 @@ services:
     App\Player\Application\PlayerScript:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
+            $hlsScriptPath: '%env(resolve:PLAYER_HLS_SCRIPT_PATH)%'
+
+    App\Delivery\Application\HlsDelivery:
+        arguments:
+            $hlsSigningKey: '%env(HLS_SIGNING_KEY)%'
 
     app.session_handler:
         class: Symfony\Component\HttpFoundation\Session\Storage\Handler\PdoSessionHandler
@@ -120,6 +126,7 @@ services:
             $extraEnv: '%env(EDGE_ENV)%'
             $certificateFile: '%env(resolve:EDGE_CERTIFICATE_FILE)%'
             $bundleFile: '%env(resolve:EDGE_BUNDLE_FILE)%'
+            $hlsSigningKey: '%env(HLS_SIGNING_KEY)%'
 
     App\Shared\Application\PlatformConfig:
         arguments:

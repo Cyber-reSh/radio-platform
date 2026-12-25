@@ -66,6 +66,27 @@ mounts() { q "[.services | to_entries[] | . as \$s | (.value.volumes // [])[] | 
 out="$(mounts)"
 [ "$out" = "encoder:/standby:rw icecast:/standby:ro" ]
 report $? "das volume standby: encoder schreibt, icecast liest, sonst niemand" "$out"
+# HLS: Der Encoder schreibt Listen und Segmente, der Verteiler liest sie. Das Volume liegt im Arbeitsspeicher, damit
+# weder eine volle noch eine träge Platte den Encoder anhält; seine Größe kommt aus HLS_VOLUME_MB.
+out="$(q '[.services | to_entries[] | . as $s | (.value.volumes // [])[] | select(.source == "hls") | "\($s.key):\(.target):\(if .read_only then "ro" else "rw" end)"] | sort | join(" ")')"
+[ "$out" = "balancer:/hls:ro encoder:/hls:rw" ]
+report $? "das volume hls: encoder schreibt, verteiler liest, sonst niemand" "$out"
+out="$(q '[.volumes.hls.driver, .volumes.hls.driver_opts.type, .volumes.hls.driver_opts.device, .volumes.hls.driver_opts.o] | join(" ")')"
+[ "$out" = "local tmpfs tmpfs size=256m,mode=1777" ]
+report $? "das volume hls liegt im arbeitsspeicher, 256 MB als vorgabe" "$out"
+out="$(HLS_VOLUME_MB=64 docker compose --env-file "$WORK/.env" -f "$COMPOSE_FILE_PATH" config --format json 2>&1 | jq -r '.volumes.hls.driver_opts.o')"
+[ "$out" = "size=64m,mode=1777" ]
+report $? "HLS_VOLUME_MB bestimmt die größe des volumes hls" "$out"
+out="$(q '[.services.encoder.environment.ENCODER_HLS_DIR, .services.balancer.environment.HLS_ROOT] | join(" ")')"
+[ "$out" = "/hls /hls" ]
+report $? "encoder und verteiler kennen den ordner für hls" "$out"
+out="$(HLS_SIGNING_KEY=compose-test-key-0123456789abcdef docker compose --env-file "$WORK/.env" -f "$COMPOSE_FILE_PATH" --profile migrate config --format json 2>&1 | jq -r '[.services | to_entries[] | select((.value.environment // {}) | to_entries | any(.value == "compose-test-key-0123456789abcdef")) | .key] | join(" ")')"
+expected="$(q '[.services | to_entries[] | select(.key == "balancer" or (.value.environment // {} | has("EDGE_ENV"))) | .key] | join(" ")')"
+[ -n "$out" ] && [ "$out" = "$expected" ] && [[ " $out " == *" balancer "* ]] && [[ " $out " == *" control "* ]]
+report $? "den schlüssel für hls-links bekommen der verteiler und control, sonst niemand" "$out"
+out="$(q '.services.balancer.environment.HLS_SIGNING_KEY')"
+[ "$out" = "" ]
+report $? "ohne HLS_SIGNING_KEY bleibt der schlüssel leer, hls ist dann aus" "$out"
 out="$(q '[.services.icecast.environment.ICECAST_STANDBY, .services.icecast.environment.ICECAST_MAX_SOURCES, .services.icecast.environment.ICECAST_STANDBY_RESTART_DELAY, .services.encoder.environment.AGENT_STANDBY_TIMEOUT, .services.encoder.environment.AGENT_STANDBY_RETRY] | join(",")')"
 [ "$out" = "1,400,5,120s,60s" ]
 report $? "vorgaben der überbrückung: an, 400 quellen, 5 s pause, 120 s zeitgrenze, 60 s bis zum neuen versuch" "$out"

@@ -279,6 +279,56 @@ output.icecast(
 )
 
 {% endfor %}
+{% if hls %}
+# HLS: dieselbe Sendung als Folge kurzer Dateien, je Qualität eine Wiedergabeliste. Der Verteiler liest beides aus dem
+# gemeinsamen Volume und schreibt die Hauptliste je Hörer. Gemessen mit Liquidsoap 2.4.7 am 25.12.2026:
+# - Segmente sind ADTS aus FDK-AAC wie die Icecast-Streams, auch für HE-AAC. Liquidsoap setzt den Titel als ID3 an den
+#   Anfang jedes Segments und beginnt bei einem neuen Titel ein neues Segment. Die ffmpeg-Formen (mpegts, mp4) brauchen
+#   FDK-AAC im ffmpeg, das im Abbild fehlt.
+# - Je Qualität eine eigene Ausgabe: In einer gemeinsamen Ausgabe markiert Liquidsoap die Sprungstelle nach einem
+#   Neustart (#EXT-X-DISCONTINUITY) nur in der ersten Qualität, die Zeitstempel beginnen aber in allen bei null.
+# - persist_at merkt sich die Zählung über einen Neustart; die Liste zählt danach weiter.
+# - Lässt sich der Ordner nicht beschreiben, startet Liquidsoap das ganze Skript nicht, und ein Schreibfehler im
+#   Betrieb beendet den Encoder. Deshalb schreibt das Skript zur Probe ein Segment jeder Qualität, bevor es die
+#   Ausgaben anlegt. Scheitert die Probe, läuft der Sender ohne HLS.
+hls_root = environment.get(default="/hls", "ENCODER_HLS_DIR")
+hls_dir = path.concat(hls_root, station_slug)
+hls_probe_bytes = {{ hls.probe_bytes }}
+hls_problem =
+  try
+    file.mkdir(parents=true, hls_dir)
+    hls_probe = path.concat(hls_dir, ".probe")
+    file.write(data=string.make(char_code=48, hls_probe_bytes), hls_probe)
+    file.remove(hls_probe)
+    null
+  catch err do
+    error.message(err)
+  end
+def hls_segment_name(m) =
+  "#{m.stream_name}/#{m.position}.#{m.extname}"
+end
+if null.defined(hls_problem) then
+  log.severe(label="hls", "HLS ist aus: Der Ordner #{hls_dir} lässt sich nicht beschreiben (#{null.get(hls_problem)}). Der Sender läuft ohne HLS weiter. Prüfe Rechte und freien Platz im Volume für HLS und starte danach den Encoder des Senders neu.")
+else
+{% for variant in hls.variants %}
+  # Qualität {{ variant.name }}.
+  output.file.hls(
+    id={{ variant.id|liq }},
+    playlist={{ (variant.name ~ '.main.m3u8')|liq }},
+    main_playlist_writer=null,
+    segment_duration={{ hls.segment_seconds|liq_float }},
+    segments={{ hls.segments }},
+    segments_overhead={{ hls.spare_segments }},
+    persist_at={{ (variant.name ~ '.state')|liq }},
+    segment_name=hls_segment_name,
+    hls_dir,
+    [({{ variant.name|liq }}, {{ variant.encoder }})],
+    air
+  )
+{% endfor %}
+end
+
+{% endif %}
 {% for relay in relays %}
 # Weitergabe an {{ relay.protocol == 'shoutcast' ? 'Shoutcast' : 'Icecast' }} {{ relay.host }}:{{ relay.port }}. Der Puffer gibt ihr
 # einen eigenen Takt: Ein Ziel, das nicht antwortet, hält so die Streams des Senders nicht an.

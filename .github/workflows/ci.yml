@@ -196,7 +196,7 @@ jobs:
             'Typen' 'npm run typecheck' \
             'Tests' 'npm test' \
             'Oberfläche bauen' 'npx vite build' \
-            'Player bauen und Größe prüfen' 'npx vite build --config vite.player.config.ts && node scripts/size-player.mjs'
+            'Player bauen und Größe prüfen' 'npx vite build --config vite.player.config.ts && npx vite build --config vite.player-hls.config.ts && node scripts/size-player.mjs'
 
   rust:
     runs-on: *runner
@@ -290,4 +290,7 @@ jobs:
       # Ein Edge-Server als Container gegen denselben Aufbau: Start über control, Relay, Messwerte, Ausfall des Origin.
       - name: Edge-Server gegen den Origin
         run: bash deploy/edge/tests/edge.sh
+      # Der Zwischenspeicher für HLS aus derselben Compose-Datei gegen einen nachgestellten Origin.
+      - name: HLS-Zwischenspeicher des Edge-Servers
+        run: bash deploy/edge/tests/cache.sh
       - *remove-images

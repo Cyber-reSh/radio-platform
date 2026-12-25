@@ -90,6 +90,7 @@ async fn balancer_with(pool: Arc<EdgePool>, mode: Mode) -> SocketAddr {
         edge: Arc::new(EdgeCache::new(config(&[]).unwrap().edge)),
         control_timeout: Duration::from_secs(2),
         edges: pool,
+        hls: Arc::new(balancer::hls::HlsSettings::default()),
     }))
     .await
 }

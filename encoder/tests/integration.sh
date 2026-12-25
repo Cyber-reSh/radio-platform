@@ -45,7 +45,7 @@ trap cleanup EXIT
 die() { echo "FEHLER $1"; FAILURES=$((FAILURES + 1)); exit 1; }
 
 run() { docker run --label "rp-it=$RUN" --network "$RUN" "$@"; }
-tools() { run --rm -v "$RUN-work:/work" -v "$RUN-fallback:/fallback" -v "$RUN-scripts:/scripts" -v "$RUN-sock:/sock" "$TOOLS_IMAGE" "$@"; }
+tools() { run --rm -v "$RUN-work:/work" -v "$RUN-fallback:/fallback" -v "$RUN-scripts:/scripts" -v "$RUN-sock:/sock" -v "$RUN-hls:/hls" "$TOOLS_IMAGE" "$@"; }
 check() {
   local out rc
   out="$(tools python3 /opt/it/checks.py "$@" 2>&1)"; rc=$?
@@ -73,7 +73,7 @@ checks() {
 # Abschnitt ohne Ergebnis ist abgebrochen und zählt als gescheitert.
 parts() {
   local part count
-  for part in "$@"; do ( FAILURES=0; "${part}_part"; echo "$FAILURES" > "$RESULTS/$part.count" ) > "$RESULTS/$part.out" 2>&1 < /dev/null & done
+  for part in "$@"; do ( FAILURES=0; declare -F "${part}_part" > /dev/null || exit 1; "${part}_part"; echo "$FAILURES" > "$RESULTS/$part.count" ) > "$RESULTS/$part.out" 2>&1 < /dev/null & done
   wait
   for part in "$@"; do
     echo "--- $part"; cat "$RESULTS/$part.out"
@@ -114,6 +114,7 @@ on_air_is() { [ "$(on_air_order "$1")" = "$2" ]; }
 on_air_ends() { [[ " $(on_air_order "$1")" == *" $2" ]]; }
 reported_more_than() { [ "$(event_count "$1" "$2")" -gt "$3" ]; }
 
+# encoder KÜRZEL FIXTURE [weitere Angaben für docker run]
 encoder() {
   local slug="$1" fixture="$2"
   ENCODERS+=("$slug")
@@ -121,7 +122,7 @@ encoder() {
   run -d --restart on-failure --name "$RUN-$slug" --network-alias "encoder-$slug" \
     -e CONTROL_EVENTS_URL=http://control:8080/api/internal/encoder/events -e CONTROL_TOKEN="$TOKEN" \
     -e ICECAST_HOST=icecast -e ICECAST_PORT=8000 -e ICECAST_SOURCE_PASSWORD="$ICECAST_PASSWORD" -e ENCODER_FALLBACK_DIR=/fallback \
-    -e ENCODER_CONTROL_SOCKET="/sock/$slug.sock" -v "$RUN-sock:/sock" \
+    -e ENCODER_CONTROL_SOCKET="/sock/$slug.sock" -v "$RUN-sock:/sock" -e ENCODER_HLS_DIR=/hls -v "$RUN-hls:/hls" "${@:3}" \
     -v "$RUN-scripts:/scripts:ro" -v "$RUN-fallback:/fallback:ro" "$ENCODER_IMAGE" liquidsoap "/scripts/$fixture.liq" >/dev/null
 }
 
@@ -134,7 +135,7 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 docker network create --label "rp-it=$RUN" "$RUN" >/dev/null || die "Netz ließ sich nicht anlegen"
-for volume in work fallback scripts sock; do docker volume create --label "rp-it=$RUN" "$RUN-$volume" >/dev/null; done
+for volume in work fallback scripts sock hls; do docker volume create --label "rp-it=$RUN" "$RUN-$volume" >/dev/null; done
 
 # Quelle: 60 s Rauschen mit Ton als MP3 112 kbps, damit Durchleitung und Neukodierung unterscheidbar sind.
 # Ersatz: 20 s Ton 1 kHz je Sender.
@@ -144,6 +145,8 @@ tools sh -c '
   # Derselbe Sender unter anderem Namen, ohne Ersatzprogramm und mit einem Abgleich je Sekunde.
   sed -e "s/station_slug = \"test\"/station_slug = \"late\"/" -e "s#mount=\"/test/#mount=\"/late/#" -e "s#mount=\"/relay/#mount=\"/late-relay/#" \
     -e "s/delay=30\\., every=30\\., reload_on_change/delay=1., every=1., reload_on_change/" /opt/it/fixtures/push-mp3.liq > /scripts/late.liq
+  # Der Sender mit HLS unter anderem Namen; sein Encoder bekommt einen Ordner ohne Schreibrecht.
+  sed -e "s/station_slug = \"adaptive\"/station_slug = \"blocked\"/" -e "s#mount=\"/adaptive/#mount=\"/blocked/#" /opt/it/fixtures/hls.liq > /scripts/blocked.liq
   ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=60:c=pink:a=0.2:seed=42" -f lavfi -i "sine=frequency=330:duration=60" \
     -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -c:a libmp3lame -b:a 112k \
     -write_xing 0 -id3v2_version 0 /work/source-112k.mp3
@@ -155,17 +158,17 @@ tools sh -c '
   # Reservequelle: ein Ton, der sonst nirgends vorkommt, und eine, die nur Stille sendet.
   ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=770:duration=30" -ac 2 -ar 44100 -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/reserve.mp3
   ffmpeg -nostdin -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo:d=30" -c:a libmp3lame -b:a 112k -write_xing 0 -id3v2_version 0 /work/silence.mp3
-  for slug in test shout pull reserve; do
+  for slug in test shout pull reserve adaptive blocked; do
     mkdir -p /fallback/$slug
     ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=1000:duration=20" -af volume=0.3 -ac 2 -ar 44100 /fallback/$slug/fallback.wav
   done
   touch /work/events.jsonl
-  chmod -R a+rwX /work /fallback /scripts /sock
+  chmod -R a+rwX /work /fallback /scripts /sock /hls
 ' || die "Testdateien ließen sich nicht erzeugen"
 
 docker run --rm "$ENCODER_IMAGE" liquidsoap --build-config 2>&1 | grep -Eq 'FDK-AAC +: yes'
 report $? "liquidsoap mit fdkaac gebaut"
-for fixture in push-mp3 shoutcast-latin1 pull reserve-push reserve-pull; do
+for fixture in push-mp3 shoutcast-latin1 pull reserve-push reserve-pull hls; do
   out="$(run --rm -e CONTROL_EVENTS_URL=http://control:8080 -e CONTROL_TOKEN=x -e ICECAST_SOURCE_PASSWORD=x \
     -v "$RUN-scripts:/scripts:ro" "$ENCODER_IMAGE" liquidsoap --check "/scripts/$fixture.liq" 2>&1)"
   report $? "skript $fixture.liq" "$(printf '%s' "$out" | tail -n 4 | tr '\n' ' ')"
@@ -235,6 +238,9 @@ encoder pull pull
 encoder late late
 encoder reserve reserve-push
 encoder spare reserve-pull
+# „adaptive“ schreibt HLS, „blocked“ ist derselbe Sender mit einem Ordner, den der Encoder nicht beschreiben darf.
+encoder adaptive hls
+encoder blocked blocked -e ENCODER_HLS_DIR=/hls-locked --tmpfs /hls-locked:mode=0555
 
 # Klang: Werte über den Steuer-Socket, Pegel, Vorhören mit Token. Die Sendung läuft dabei ohne Aussetzer weiter,
 # auch wenn ein Hörer des Vorhörens hängt oder Werte außerhalb der Grenzen kommen.
@@ -412,7 +418,46 @@ mount http://icecast:8000/spare/mp3 mp3 - 112
 LIST
 }
 
-parts sound pull broken late reserve spare
+# HLS: Der Sender „adaptive“ schreibt Listen und Segmente in drei Qualitäten. Ein neuer Titel steht im nächsten Segment,
+# ein Neustart markiert die Sprungstelle in jeder Qualität und zählt weiter. Ohne Schreibrecht im Ordner läuft der
+# Sender ohne HLS: Liquidsoap startet sonst das ganze Skript nicht.
+hls_last() { tools sh -c "grep -v '^#' /hls/adaptive/$1.m3u8 2>/dev/null | tail -n 1 | cut -d. -f1"; }
+hls_part() {
+  local last
+  # Die Quelle verbindet sich einmal: Der Encoder muss die Zuspielung schon annehmen.
+  wait_for 40 logs_contain adaptive "Adding mountpoint '/live' on port 8150"
+  report $? "encoder adaptive nimmt die zuspielung an"
+  run -d --name "$RUN-source-adaptive" -v "$RUN-work:/work" "$TOOLS_IMAGE" ffmpeg -nostdin -loglevel warning -re -stream_loop -1 \
+    -i /work/source-112k.mp3 -c copy -content_type audio/mpeg -legacy_icecast 1 -ice_name Testquelle \
+    -f mp3 "icecast://source:$SOURCE_PASSWORD@encoder-adaptive:8150/live" >/dev/null
+  wait_for 60 switched_again adaptive 0
+  report $? "durchleitung adaptive steht auf der quelle"
+  # Sechs Segmente zu vier Sekunden, damit die Liste nur noch Ton der Quelle nennt.
+  sleep 26
+  checks <<HLS
+hls_variant /hls/adaptive he-aac-48 HE-AAC 48 4 6
+hls_variant /hls/adaptive aac-96 LC 96 4 6
+hls_variant /hls/adaptive aac-192 LC 192 4 6
+HLS
+  tools curl -sf -o /dev/null "http://source:$SOURCE_PASSWORD@encoder-adaptive:8150/admin/metadata?mode=updinfo&mount=/live&song=Leiter%20-%20Stufe%20f%C3%BCr%20Stufe"
+  report $? "titel für hls gesetzt"
+  check hls_title /hls/adaptive aac-96 "Stufe für Stufe" http://icecast:8000/status-json.xsl /adaptive/aac-high 8
+  last="$(hls_last aac-96)"
+  [[ "$last" =~ ^[0-9]+$ ]]
+  report $? "die liste nennt ein letztes segment" "$last"
+  docker restart "$RUN-adaptive" >/dev/null
+  check hls_resumed /hls/adaptive "${last:-0}" he-aac-48 aac-96 aac-192
+  check audible http://icecast:8000/adaptive/aac-high 3
+  wait_for 30 logs_contain blocked "HLS ist aus: Der Ordner /hls-locked/blocked lässt sich nicht beschreiben"
+  report $? "ohne schreibrecht meldet der encoder, dass hls aus ist"
+  check audible http://icecast:8000/blocked/aac-high 3
+}
+
+parts sound pull broken late reserve spare hls
+# Gegenprobe: Nur der Sender mit HLS hat einen Ordner im Volume, obwohl alle Encoder es sehen.
+out="$(tools sh -c 'ls /hls | tr "\n" " "')"
+[ "$out" = "adaptive " ]
+report $? "nur der sender mit hls legt einen ordner an" "$out"
 
 # Quelle fällt aus, während die Steuerung neu startet: Ersatzdatei auf allen Streams, auch auf dem durchgereichten. Die
 # Meldung wartet im Encoder und kommt mit ihrem ursprünglichen Zeitpunkt an, sobald die Steuerung antwortet (Issue 182).

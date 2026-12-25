@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Stations\Presentation;
 
+use App\Delivery\Application\HlsDelivery;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
@@ -11,7 +12,7 @@ use App\Stations\Domain\StationStream;
 
 final readonly class StationPresenter
 {
-    public function __construct(private PlatformConfig $platform, private SettingsRegistry $settings)
+    public function __construct(private PlatformConfig $platform, private SettingsRegistry $settings, private HlsDelivery $hls)
     {
     }
 
@@ -41,6 +42,8 @@ final readonly class StationPresenter
             'detected_format' => $station->detectedFormat(),
             'harbor_port' => $station->harborPort(),
             'alert_emails' => $station->alertEmails(),
+            // HLS mit wechselnder Qualität: Schalter des Senders, ob die Plattform es ausliefern kann, und die Hauptliste.
+            'hls' => ['enabled' => $station->isHlsEnabled(), 'available' => $this->hls->available(), 'url' => $this->hls->masterUrl($station)],
             'fallback' => $station->fallbackOriginalName() === null ? null : [
                 'name' => $station->fallbackOriginalName(),
                 'updated_at' => $station->fallbackUpdatedAt()?->format(\DATE_ATOM),

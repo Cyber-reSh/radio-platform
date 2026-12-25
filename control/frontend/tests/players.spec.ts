@@ -10,7 +10,7 @@ const station = { slug: 'visador', name: 'Visador Radio' } as unknown as Station
 const defaults: PlayerOptions = {
   style: 'glass', form: 'capsule', corner: 'bottom-right', offset: 16, theme: 'auto', accent: '#ff375f', background: null,
   logo: true, cover: true, meter: 'level', history: true, history_length: 5, listeners: false, volume: 80,
-  stream: 'aac-high', fallback_stream: 'mp3', button_text: 'Live hören', host: null, show: true,
+  stream: 'aac-high', fallback_stream: 'mp3', button_text: 'Live hören', host: null, show: true, hls: false,
 }
 const player: PlayerWidget = { id: '0190a0b0-0000-7000-8000-000000000001', name: 'Seitenleiste', src: 'hlsports', enabled: true, options: { ...defaults, form: 'card' }, created_at: '', updated_at: '' }
 const embed: PlayersResponse['embed'] = { base_url: 'https://visador.out.radio.test', hosts: [], version: '0.9.0', integrity: 'sha384-abc' }

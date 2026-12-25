@@ -275,6 +275,12 @@ function streamLabel(s: StationStream): string {
                 </select>
                 <FieldError for-id="player-fallback" :message="fieldError('fallback_stream')" />
               </div>
+              <span id="player-hls-label" class="bc-formgrid__label">HLS zuerst</span>
+              <div>
+                <SwitchField v-model="draft.options.hls" label="HLS zuerst, der Stream als Rückfall" :disabled="!station.hls?.enabled && !draft.options.hls" aria-labelledby="player-hls-label" data-testid="player-hls" />
+                <p class="rp-hint">{{ station.hls?.enabled ? 'Der Player beginnt mit HLS und wechselt die Qualität je nach Verbindung. Klappt HLS nicht, spielt er den Stream von oben.' : 'HLS ist bei diesem Sender ausgeschaltet. Schalte es im Reiter „Allgemein“ ein.' }}</p>
+                <FieldError for-id="player-hls" :message="fieldError('hls')" />
+              </div>
               <span id="player-show-label" class="bc-formgrid__label">Laufende Sendung zeigen</span>
               <div>
                 <SwitchField v-model="draft.options.show" label="Laufende Sendung zeigen" aria-labelledby="player-show-label" data-testid="player-show" />

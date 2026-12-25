@@ -3,7 +3,8 @@
 # control Zugangsdaten ausstellen und legt die Startdaten ab. Alles Weitere macht der Edge-Server wie im Betrieb: Paket
 # bei control abholen, setup.sh holt Einstellungen und Zertifikat und startet die Dienste.
 #   Schritt 1: Der Edge-Server startet, reicht /e2e/mp3 weiter, nss meldet Hörer und Bandbreite, das Zugriffsprotokoll
-#              kommt bei control an, ein erneuertes Zertifikat gilt ohne Neustart.
+#              kommt bei control an, ein erneuertes Zertifikat gilt ohne Neustart. Ein HLS-Segment kommt mit gültigem
+#              Link über den Edge-Server und steht danach mit Sitzung, Weg und Player in der Statistik.
 #   Schritt 2: Der Origin fällt aus (EDGE_TEST_OUTAGE_SECONDS). Der Edge-Server bleibt gesund, verbindet sich danach
 #              von selbst neu, und Hörer bekommen wieder Programm.
 # Braucht Docker mit dem Compose-Plugin, curl und jq.
@@ -153,17 +154,17 @@ mkdir -p "$EDGE_DIR"
 curl -fsS "${EDGE[@]}" -o "$WORK/bundle.tar.gz" "$CONTROL/api/edge/bundle" && tar -xzf "$WORK/bundle.tar.gz" -C "$EDGE_DIR"
 report $? "das paket des edge-servers kommt von control"
 missing=""
-for file in setup.sh compose.yaml traefik/dynamic.yml icecast/entrypoint.sh icecast/icecast.xml.template vector.yaml logrotate.sh; do [ -s "$EDGE_DIR/$file" ] || missing+=" $file"; done
+for file in setup.sh compose.yaml traefik/dynamic.yml icecast/entrypoint.sh icecast/icecast.xml.template hls/entrypoint.sh hls/hls.js hls/nginx.conf.template vector.yaml logrotate.sh; do [ -s "$EDGE_DIR/$file" ] || missing+=" $file"; done
 [ -z "$missing" ] && [ ! -e "$EDGE_DIR/tests" ] && [ ! -e "$EDGE_DIR/cloud-init.yaml.tmpl" ] && [ -x "$EDGE_DIR/setup.sh" ]
 report $? "das paket enthält die dateien des edge-servers und nichts für tests" "fehlt:$missing"
-for file in compose.yaml setup.sh traefik/dynamic.yml icecast/icecast.xml.template; do
+for file in compose.yaml setup.sh traefik/dynamic.yml icecast/icecast.xml.template hls/hls.js hls/nginx.conf.template; do
   cmp -s "$EDGE_DIR/$file" "$ROOT/deploy/edge/$file" || { report 1 "das paket entspricht deploy/edge ($file)"; break; }
 done
 
 out="$(setup start 2>&1)"
 report $? "setup.sh holt einstellungen und zertifikat und startet die dienste" "$out"
 out="$(edge_docker ps --format '{{.Service}} {{.State}}' 2> /dev/null | sort | tr '\n' ',')"
-[ "$out" = "icecast running,logrotate running,nss running,traefik running,vector running," ]
+[ "$out" = "hls-cache running,icecast running,logrotate running,nss running,traefik running,vector running," ]
 report $? "alle dienste des edge-servers laufen" "$out"
 grep -qx 'ORIGIN_URL=http://origin.radio.test' "$EDGE_DIR/.env.control" && grep -qx "ICECAST_IMAGE=$ICECAST_IMAGE" "$EDGE_DIR/.env.control" \
   && grep -qx "NSS_IMAGE=$NSS_IMAGE" "$EDGE_DIR/.env.control" && grep -qx 'RELAY_UPDATE_SECONDS=2' "$EDGE_DIR/.env.control"
@@ -195,7 +196,7 @@ done
 # Nach außen gibt nur Traefik Ports frei, und nur die für Hörer. Der Weg zum Origin (8001) bleibt im Netz des Servers.
 out="$(for id in $(edge_docker ps -q); do docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}} {{json .NetworkSettings.Ports}}' "$id"; done \
   | while read -r service ports; do printf '%s=%s ' "$service" "$(jq -r 'to_entries | map(select(.value != null) | .key) | sort | join("+")' <<< "$ports")"; done | tr ' ' '\n' | sort | tr '\n' ' ')"
-[ "$out" = "icecast= logrotate= nss= traefik=443/tcp+80/tcp vector= " ]
+[ "$out" = "hls-cache= icecast= logrotate= nss= traefik=443/tcp+80/tcp vector= " ]
 report $? "nach außen sind nur die ports der hörer offen" "$out"
 
 # nss über Traefik, so wie eas ihn abfragt: Hörer und Bandbreite zum Hören.
@@ -256,6 +257,60 @@ out="$(setup retire 2>&1)"
 report $? "setup.sh retire trennt die hörer von hand" "$out"
 wait_for 30 hears
 report $? "nach dem trennen von hand läuft der stream wieder"
+
+# HLS: Ein Segment über den Edge-Server. Der Encoder läuft in diesem Test nicht; die Dateien liegen so im gemeinsamen
+# Volume, wie er sie schreibt (eine Liste je Qualität, die Segmente im Ordner der Qualität).
+grep -q '^HLS_SIGNING_KEY=.\{32,\}$' "$EDGE_DIR/.env.control"
+report $? "der schlüssel für hls kommt mit den einstellungen von control"
+api PATCH /api/stations/e2e '{"hls_enabled":true}' > /dev/null
+report $? "hls ist für den sender eingeschaltet"
+HLS_PLAYER=11111111-2222-4333-8444-555555555555
+balancer_get() { "${ORIGIN[@]}" exec -T control curl -s --max-time 10 -H 'Host: e2e.out.radio.test' "http://balancer:8080$1"; }
+hls_master() { master="$(balancer_get "/hls/live.m3u8?src=app&player=$HLS_PLAYER")"; grep -q '\.m3u8?session=' <<< "$master"; }
+wait_for 30 hls_master
+report $? "der verteiler nennt die qualitäten des senders" "$master"
+variant_link="$(grep -m 1 '\.m3u8?session=' <<< "$master")"
+variant="${variant_link%%.m3u8*}"
+out="$(docker run --rm --label "rp-edge-e2e=$PROJECT" --user 0 -v "${PROJECT}_hls:/hls" -e VARIANT="$variant" "$TOOLS_IMAGE" sh -c '
+  set -e
+  mkdir -p "/hls/e2e/$VARIANT"
+  for n in 7 8; do
+    ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 4 -ac 2 -c:a aac -b:a 96k -f adts "/hls/e2e/$VARIANT/$n.aac"
+  done
+  printf "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4.000,\n7.aac\n#EXTINF:4.000,\n8.aac\n" > "/hls/e2e/$VARIANT.m3u8"
+  chmod -R a+rX /hls/e2e' 2>&1)"
+report $? "liste und segmente liegen bereit, wie der encoder sie schreibt" "$out"
+media="$(balancer_get "/hls/$variant_link")"
+segment="$(grep -m 1 '^https\?://' <<< "$media")"
+rest="${segment#*://}"; target="/${rest#*/}"
+case "$target" in "/hls/e2e/$variant/7.aac?session="*"&expires="*"&signature="*"&src=app&player=$HLS_PLAYER") true ;; *) false ;; esac
+report $? "die medienliste nennt signierte links mit weg und player" "$media"
+# Weg „app“ steht in den Vorgaben der Verbreitungswege, VLC in denen der Player-Erkennung.
+edge_hls() { edge_tools curl -sk --max-time 10 -A 'VLC/3.0.20 EdgeTest-HLS' --connect-to "$FQDN:443:traefik:443" "$@"; }
+out="$(edge_hls -o /dev/null -w '%{http_code} %{size_download}' "https://$FQDN$target")"
+[ "${out%% *}" = 200 ] && [ "${out##* }" -ge 20000 ]
+report $? "das segment kommt über den edge-server" "$out"
+out="$(edge_tools sh -c 'curl -sk --max-time 10 -A "VLC/3.0.20 EdgeTest-HLS" --connect-to "$1:443:traefik:443" -o /tmp/segment.aac "https://$1$2"; ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate -of csv=p=0 /tmp/segment.aac' sh "$FQDN" "$target" 2>&1)"
+[ "$out" = "aac,44100" ]
+report $? "ein zweiter abruf liefert dasselbe segment als aac mit 44,1 kHz" "$out"
+out="$(edge_tools curl -s --max-time 10 -A 'VLC/3.0.20 EdgeTest-HLS' -o /dev/null -w '%{http_code}' "http://traefik$target")"
+[ "$out" = 200 ]
+report $? "dasselbe segment ohne verschlüsselung" "$out"
+out="$(edge_hls -w ' %{http_code}' "https://$FQDN$(sed -E 's/signature=([0-9a-f])/signature=\1\1/' <<< "$target")")"
+[ "${out##* }" = 403 ] && grep -q 'Der Link ist ungültig. Lade die Wiedergabeliste neu.' <<< "$out"
+report $? "ein veränderter link endet am edge-server mit 403 und text" "$out"
+out="$(edge_hls -o /dev/null -w '%{http_code}' "https://$FQDN/hls/e2e/$variant/7.aac")"
+[ "$out" = 403 ]
+report $? "ohne signatur gibt der edge-server kein segment heraus" "$out"
+out="$(edge_docker exec -T traefik cat /logs/access.log 2> /dev/null | grep -m 1 "\"RequestPath\":\"/hls/e2e/$variant/7.aac")"
+grep -q 'session=' <<< "$out" && grep -q 'src=app' <<< "$out" && grep -q "player=$HLS_PLAYER" <<< "$out" && grep -q 'EdgeTest-HLS' <<< "$out"
+report $? "das zugriffsprotokoll des edge-servers nennt sitzung, weg und player" "$out"
+hls_counted() { [ "$(sql "select count(*) from stats_connections where node = '$HOSTNAME_EDGE' and hls_variant = '$variant' and hls_session is not null" 2> /dev/null)" -ge 3 ]; }
+wait_for "$WAIT" hls_counted
+report $? "die abrufe des segments stehen als hls in der statistik" "$(sql "select node, hls_variant, count(*) from stats_connections group by 1, 2" | tr '\n' ' ')"
+out="$(sql "select protocol || ' ' || coalesce(channel, '-') || ' ' || coalesce(player::text, '-') from stats_sessions where protocol = 'hls'" | sort -u | tr '\n' ',')"
+[ "$out" = "hls app VLC," ]
+report $? "daraus entsteht eine hls-sitzung mit weg und erkanntem player" "$out"
 
 # Zugriffsprotokoll: Der Hörer von eben steht unter dem Namen des Edge-Servers in der Statistik; die Abrufe des Relays
 # stehen am Origin nicht im Protokoll.

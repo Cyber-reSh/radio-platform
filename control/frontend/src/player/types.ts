@@ -26,6 +26,19 @@ export interface PlayerOptions {
   host: string | null
   /** Laufende Sendung aus dem Sendeplan zeigen. */
   show: boolean
+  /** HLS zuerst, der gewählte Stream als Rückfall. */
+  hls: boolean
+}
+
+/** HLS für diesen Player; fehlt, wenn der Sender es nicht anbietet oder der Player es nicht gewählt hat. */
+export interface HlsInfo {
+  /** Hauptliste des Senders. */
+  url: string
+  /** hls.js als eigenes Stück, für Browser ohne eigenes HLS. */
+  script_url: string
+  script_integrity: string | null
+  /** Fehler in Folge, nach denen der Player auf den Icecast-Stream wechselt. */
+  max_errors: number
 }
 
 export interface StreamInfo {
@@ -43,6 +56,7 @@ export interface PlayerConfig {
   station: { name: string; logo_url: string | null }
   options: PlayerOptions
   streams: Record<string, StreamInfo>
+  hls?: HlsInfo | null
   timing: { poll_seconds: number; retry_delays: number[]; decode_retries?: number; meter_probe_ms: number; levels_poll_ms: number }
 }
 

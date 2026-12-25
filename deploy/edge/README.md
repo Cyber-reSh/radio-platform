@@ -20,12 +20,30 @@ Jeder Edge-Server kostet bei Hetzner Geld, solange er existiert. Die Zahl der Se
 |---|---|
 | `traefik` | nimmt Hörer auf den Ports 80 und 443 an, liefert das Zertifikat aus und holt die Streams beim Origin ab |
 | `icecast` | hält je Stream eine Verbindung zum Origin und verteilt sie an die Hörer |
+| `hls-cache` | hält die Segmente von HLS bereit: prüft den signierten Link jedes Abrufs und holt ein Segment einmal am Origin |
 | `nss` | misst Bandbreite und Hörerzahl; `eas` fragt die Werte über Port 443 ab |
 | `vector` | schickt das Zugriffsprotokoll an control, damit die Hörer in der Statistik stehen |
 | `logrotate` | dreht das Zugriffsprotokoll |
 
 Der Server kennt drei Geheimnisse, die nur für ihn gelten: ein Token für control, ein Passwort für den Abruf der Streams
 am Origin und das Kennwort, mit dem `eas` die Messwerte abfragt. Beim Abbau widerruft `eas` Token und Passwort.
+
+## HLS auf den Edge-Servern
+
+Sender mit HLS liefern ihre Wiedergabelisten am Origin aus. Darin steht je Segment ein Link auf einen Edge-Server mit
+freier Bandbreite; der Link trägt eine Frist und eine Signatur. `hls-cache` prüft beides mit demselben Schlüssel wie der
+Verteiler am Origin (`HLS_SIGNING_KEY`; `deploy.sh` erzeugt ihn, und Edge-Server bekommen ihn mit ihren Einstellungen
+von control). Ein Segment holt der Server einmal am Origin, auch wenn es viele Hörer gleichzeitig abrufen, und hält es
+so lange bereit, wie der Origin es nennt.
+
+| Antwort | Bedeutung |
+|---|---|
+| 403 „Der Link ist abgelaufen. …“ | Die Frist ist vorbei. Player laden die Wiedergabeliste neu und bekommen frische Links. |
+| 403 „Der Link ist ungültig. …“ | Signatur, Frist oder Pfad passen nicht zusammen, etwa nach einem neuen Schlüssel am Origin. |
+| 404 „HLS ist auf diesem Server nicht eingerichtet. …“ | Der Server hat keinen Schlüssel. Er kommt beim nächsten Start mit den Einstellungen von control, sobald `HLS_SIGNING_KEY` in der `.env` des Origin steht. |
+
+Nach einem neuen `HLS_SIGNING_KEY` am Origin gelten die Links erst wieder, wenn die Edge-Server neu gestartet sind
+(`sh /opt/edge/setup.sh start`) oder durch neue ersetzt wurden.
 
 ## Einrichten auf dem Origin
 
@@ -130,6 +148,10 @@ Server, die danach starten.
 | `NSS_INTERVAL_MS` | 1000 | Abstand zwischen zwei Messungen |
 | `NSS_MAX_MOUNTS` | 500 | Zahl der Streams, deren Hörer der Server einzeln meldet (1 bis 5000); die Gesamtzahl zählt immer alle |
 | `ICECAST_BURST_SIZE`, `ICECAST_QUEUE_SIZE` | 131072, 524288 | Puffer je Hörer in Bytes |
+| `HLS_CACHE_MAX_MB` | 256 | Platz für HLS-Segmente im Arbeitsspeicher (16 bis 1048576); ein Sender mit drei Qualitäten belegt etwa 2 MB. `HLS_CACHE_TMPFS_MB` (Vorgabe 320) muss etwas größer sein |
+| `HLS_CACHE_INACTIVE_SECONDS` | 120 | Sekunden, nach denen ein nicht mehr abgerufenes Segment weicht (10 bis 86400) |
+| `HLS_CACHE_LOCK_SECONDS` | 5 | Sekunden, die gleichzeitige Abrufe desselben Segments auf den ersten warten (1 bis 60) |
+| `HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS` | 10 | Sekunden Wartezeit auf den Origin (1 bis 120) |
 
 Alle Namen mit Vorgabe stehen in `compose.yaml` in diesem Ordner. Namen, die die Plattform je Server selbst vergibt
 (`EDGE_TOKEN`, `RELAY_PASSWORD`, `ORIGIN_URL` und weitere), lehnt `deploy.sh` in `EDGE_ENV` ab.
@@ -184,6 +206,8 @@ Fehler nennt der Befehl die Ursache, etwa einen Messdienst, der nicht läuft.
 ## Prüfungen
 
 - `deploy/edge/tests/edge.sh`: ein Edge-Server als Container gegen den Gesamtlauf des Origin, mit Ausfall des Origin.
+- `deploy/edge/tests/cache.sh`: der Zwischenspeicher für HLS gegen einen nachgestellten Origin: ein Abruf am Origin
+  für viele gleichzeitige Hörer, abgelaufene und gefälschte Links, dieselben Prüfwerte wie im Test des Verteilers.
 - `deploy/edge/tests/scale.sh`: Lasttest mit drei Edge-Servern, echtem Consul und einer Attrappe der Hetzner-API;
   Ablauf und der Lauf in der Hetzner Cloud stehen in `deploy/edge/tests/scale.md`.
 - `deploy/origin/tests/traefik.test.sh`: die Wege für Edge-Server am Origin (Abruf mit Passwort, Liste der Streams,

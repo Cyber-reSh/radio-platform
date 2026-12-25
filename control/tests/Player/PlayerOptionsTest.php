@@ -21,7 +21,7 @@ final class PlayerOptionsTest extends ApiTestCase
             'style' => 'glass', 'form' => 'capsule', 'corner' => 'bottom-right', 'offset' => 16, 'theme' => 'auto',
             'accent' => '#ff375f', 'background' => null, 'logo' => true, 'cover' => true, 'meter' => 'level',
             'history' => true, 'history_length' => 5, 'listeners' => false, 'volume' => 80, 'stream' => 'mp3',
-            'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null, 'show' => true,
+            'fallback_stream' => null, 'button_text' => 'Live hören', 'host' => null, 'show' => true, 'hls' => false,
         ], $options);
     }
 
@@ -39,6 +39,29 @@ final class PlayerOptionsTest extends ApiTestCase
 
         $this->expectExceptionMessage('„Sendung anzeigen“ muss an oder aus sein (true oder false).');
         $this->service(PlayerOptions::class)->normalize($station, ['stream' => 'mp3', 'show' => 'ja']);
+    }
+
+    public function testHlsNeedsHlsAtTheStation(): void
+    {
+        $station = $this->createStation();
+        $options = $this->service(PlayerOptions::class);
+        try {
+            $options->normalize($station, ['stream' => 'mp3', 'hls' => true]);
+            self::fail('HLS wurde ohne HLS am Sender angenommen.');
+        } catch (ApiException $e) {
+            self::assertSame('HLS ist bei diesem Sender ausgeschaltet. Schalte es unter „Allgemein“ ein, dann kann der Player damit beginnen.', $e->getMessage());
+        }
+        $station->setHlsEnabled(true);
+        $saved = $options->normalize($station, ['stream' => 'mp3', 'hls' => true]);
+        self::assertTrue($saved['hls']);
+
+        // Schaltet der Sender HLS später aus, bleibt der Player bearbeitbar; die Wahl bleibt gespeichert.
+        $station->setHlsEnabled(false);
+        self::assertTrue($options->normalize($station, ['volume' => 50], $saved)['hls']);
+        self::assertFalse($options->normalize($station, ['hls' => false], $saved)['hls']);
+
+        $this->expectExceptionMessage('„HLS zuerst“ muss an oder aus sein (true oder false).');
+        $options->normalize($station, ['stream' => 'mp3', 'hls' => 1]);
     }
 
     public function testHostMustBeAReadyDomainOfTheStation(): void

@@ -92,16 +92,21 @@ gegenüber den Profi-Anbietern. Teil A kommt deshalb zuerst und wird für sich a
   `hls: [{ "variant": "aac-96", "codec": "mp4a.40.2", "bandwidth": 96000 }]` (leer ohne HLS).
 - Verbraucht: Quelle `air` der Vorlage (nach Klang und Ersatz), dieselbe wie für Icecast.
 
-- [ ] Schritt 1: Tests `testHlsBlockIsRenderedOnlyWhenEnabled`, `testLadderComesFromSetting` (auch mit
+- [x] Schritt 1: Tests `testHlsBlockIsRenderedOnlyWhenEnabled`, `testLadderComesFromSetting` (auch mit
   `aac:128` allein), `testLadderRejectsUnknownCodecWithMessage` („hls.audio_ladder: … kennt nur he-aac und aac …“),
   `testRoutingListsVariants`.
-- [ ] Schritt 2: Prüfen im Container des Encoders, welche Form Liquidsoap 2.4 für Segmente mit Titel braucht
+- [x] Schritt 2: Prüfen im Container des Encoders, welche Form Liquidsoap 2.4 für Segmente mit Titel braucht
   (`%ffmpeg(format="mpegts", …)` mit `id3`), Ergebnis als Kommentar in der Vorlage festhalten.
-- [ ] Schritt 3: Umsetzen. Segmentlänge und Listenlänge aus den Einstellungen; alte Segmente löscht Liquidsoap.
-- [ ] Schritt 4: `integration.sh`: Liste mit drei Qualitäten, Segmente sind AAC mit der eingestellten Bitrate ±15 %,
+- [x] Schritt 3: Umsetzen. Segmentlänge und Listenlänge aus den Einstellungen; alte Segmente löscht Liquidsoap.
+- [x] Schritt 4: `integration.sh`: Liste mit drei Qualitäten, Segmente sind AAC mit der eingestellten Bitrate ±15 %,
   Titelwechsel steht als ID3 im nächsten Segment, Neustart des Encoders setzt `#EXT-X-DISCONTINUITY`. Gegenprobe:
   Sender ohne HLS legt keinen Ordner an. Speicher des Encoders über zehn Minuten mit HLS messen und im Plan vermerken.
-- [ ] Schritt 5: Commit.
+- [x] Schritt 5: Commit.
+
+**Gemessen (25.12.2026, Testserver mit zwei Kernen):** Ein Encoder mit drei HLS-Qualitäten und ohne HLS-Hörer belegt
+über zehn Minuten gleichbleibend 89 MiB (88,7 bis 89,2) bei rund 13 % eines Kerns; der Ordner des Senders hält 1,9 MB
+mit zehn Segmenten je Qualität. Der Speicher wächst ohne Abnehmer nicht. Der Titel erscheint in den Segmenten 1,9 s
+nach dem Icecast-Titel.
 
 ### Aufgabe 2: balancer – Hauptliste, Medienlisten, Signatur, Auslieferung
 
@@ -120,13 +125,13 @@ gegenüber den Profi-Anbietern. Teil A kommt deshalb zuerst und wird für sich a
 - Verbraucht: `edge_pool::pick()` aus Phase 2; ohne aktiven Edge zeigt die Segmentadresse auf die Hörer-Adresse
   selbst.
 
-- [ ] Schritt 1: Tests `master_lists_variants_with_bandwidth_and_codecs`, `media_playlist_points_to_active_edge`,
+- [x] Schritt 1: Tests `master_lists_variants_with_bandwidth_and_codecs`, `media_playlist_points_to_active_edge`,
   `falls_back_to_own_host_without_edges`, `signature_expires` (auch mit TTL 30),
   `expired_link_gets_403_with_text`, `tampered_path_is_rejected`, `src_and_player_travel_into_segment_links`,
   `segment_path_cannot_leave_the_station_folder` (`..`, absolute Pfade), `unknown_station_or_disabled_hls_is_404`.
-- [ ] Schritt 2: Umsetzen. Kopfzeilen: Listen `Cache-Control: no-store`, Segmente `max-age` = Länge der Liste in
+- [x] Schritt 2: Umsetzen. Kopfzeilen: Listen `Cache-Control: no-store`, Segmente `max-age` = Länge der Liste in
   Sekunden; `Access-Control-Allow-Origin: *` wie bei den Streams.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 3: Zwischenspeicher auf den Edges
 
@@ -137,11 +142,11 @@ gegenüber den Profi-Anbietern. Teil A kommt deshalb zuerst und wird für sich a
 - Ändern: `deploy/edge/cloud-init.yaml.tmpl` (Schlüssel `HLS_SIGNING_KEY` kommt mit den Zugangsdaten von `control`)
 - Test: `deploy/edge/tests/cache.sh`
 
-- [ ] Schritt 1: Tests: 50 gleichzeitige Abrufe desselben neuen Segments erzeugen genau einen Abruf am Origin;
+- [x] Schritt 1: Tests: 50 gleichzeitige Abrufe desselben neuen Segments erzeugen genau einen Abruf am Origin;
   abgelaufener Link 403 mit Text; falsche Signatur 403; Zugriffsprotokoll des Edge enthält `session`, `src`, `player`.
-- [ ] Schritt 2: Gegenprobe der Signatur: derselbe Link wird vom balancer (Rust) und vom Edge (njs) gleich bewertet,
+- [x] Schritt 2: Gegenprobe der Signatur: derselbe Link wird vom balancer (Rust) und vom Edge (njs) gleich bewertet,
   mit festen Prüfwerten in beiden Tests.
-- [ ] Schritt 3: Umsetzen, Commit.
+- [x] Schritt 3: Umsetzen, Commit.
 
 ### Aufgabe 4: Statistik für HLS-Sitzungen
 
@@ -157,11 +162,11 @@ gegenüber den Profi-Anbietern. Teil A kommt deshalb zuerst und wird für sich a
 - Erzeugt: Zeilen in `listening_sessions` mit `protocol = 'hls'`; Wechsel der Qualität innerhalb einer Sitzung ändert
   nur `stream` auf die am längsten gehörte Variante.
 
-- [ ] Schritt 1: Tests `testSegmentsOfOneKeyFormOneSession`, `testGapSplitsSession` (auch mit Lücke 60),
+- [x] Schritt 1: Tests `testSegmentsOfOneKeyFormOneSession`, `testGapSplitsSession` (auch mit Lücke 60),
   `testQualitySwitchStaysOneSession`, `testIpChangeKeepsFirstRegion`, `testSegmentsFromTwoEdgesMerge`,
   `testPlaylistRequestsAloneAreNoSession`, `testBotsAndShortSessionsAreFiltered`, `testKpisSeparateHlsFromIcecast`.
-- [ ] Schritt 2: Umsetzen; Durchsatzmessung wie `AccessLogProcessorTest::testThroughput` mit Segmentzeilen.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen; Durchsatzmessung wie `AccessLogProcessorTest::testThroughput` mit Segmentzeilen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 5: Player, Oberfläche, Anleitung
 
@@ -174,10 +179,10 @@ gegenüber den Profi-Anbietern. Teil A kommt deshalb zuerst und wird für sich a
 - Ändern: `control/src/Player/Application/PlayerScript.php` (zweites Stück mit `integrity`), `README.md`
 - Test: `control/frontend/tests/player-hls.spec.ts`, `control/tests/Player/…`
 
-- [ ] Schritt 1: Tests: Rückfall auf Icecast bei 404 der Hauptliste und bei fünf Fehlern in Folge; abgelaufener
+- [x] Schritt 1: Tests: Rückfall auf Icecast bei 404 der Hauptliste und bei fünf Fehlern in Folge; abgelaufener
   Segmentlink führt zu neuer Liste ohne Abbruch; Titel im Player kommt weiter aus `/now-playing.json`; Stück mit
   hls.js wird nur geladen, wenn der Browser HLS nicht selbst kann.
-- [ ] Schritt 2: Umsetzen; Bilder hell, dunkel, mobil; Hörprobe auf iPhone-Emulation und Desktop.
+- [x] Schritt 2: Umsetzen; Bilder hell, dunkel, mobil; Hörprobe auf iPhone-Emulation und Desktop.
 - [ ] Schritt 3: Abnahme auf dem Testserver mit Radio Lübeck: HLS an, 30 Minuten hören, dabei Netz wechseln,
   Statistik zeigt eine Sitzung. Pull Request „Audio-HLS“ (`--label minor`), mergen bei grüner CI, ausrollen,
   Serverprotokoll.

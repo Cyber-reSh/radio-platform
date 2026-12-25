@@ -76,6 +76,8 @@ x-control-env: &control-env
   EDGE_ICECAST_IMAGE: ${EDGE_ICECAST_IMAGE:-}
   EDGE_NSS_IMAGE: ${EDGE_NSS_IMAGE:-}
   EDGE_ENV: ${EDGE_ENV:-}
+  # Derselbe Schlüssel wie beim Verteiler: Edge-Server bekommen ihn mit ihren Einstellungen und prüfen damit HLS-Links.
+  HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
   EDGE_CERTIFICATE_FILE: /edge-cert/edge.pem
 
 # Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
@@ -348,6 +350,8 @@ services:
       ICECAST_HOST: icecast
       ICECAST_PORT: '8000'
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
+      # Hierhin schreiben Sender mit HLS ihre Listen und Segmente, je Sender ein Ordner.
+      ENCODER_HLS_DIR: /hls
     # Harbor-Ports der Sender (je Sender zwei: Icecast-Port und Port+1 für Shoutcast v1). Sendeprogramme erreichen sie
     # über Traefik und das Gateway im Verteiler; direkt am Server offen sind sie nur mit ENCODER_PORTS_PUBLIC=1
     # (deploy.sh render schreibt sie dann nach compose.ports.yaml).
@@ -355,6 +359,7 @@ services:
       - fallback:/fallback:ro
       - encoder-data:/data
       - standby:/standby
+      - hls:/hls
     depends_on:
       - control
       - icecast
@@ -370,6 +375,10 @@ services:
       ROUTING_REFRESH_INTERVAL: ${ROUTING_REFRESH_INTERVAL:-15s}
       BALANCER_PROXY_ORIGIN_URL: http://icecast:8000
       # Gateway für die Zuspielung; Traefik reicht <kürzel>.INGEST_DOMAIN und den Port ohne TLS hierher.
+      # Listen und Segmente für HLS, vom Encoder geschrieben.
+      HLS_ROOT: /hls
+      # Signiert die Links auf HLS-Segmente; deploy.sh erzeugt ihn. Leer bleibt HLS aus.
+      HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
       INGEST_GATEWAY_LISTEN: 0.0.0.0:${INGEST_GATEWAY_PORT:-9000}
       ENCODER_HOST: encoder
       INGEST_HEADER_TIMEOUT: ${INGEST_HEADER_TIMEOUT:-10s}
@@ -400,6 +409,7 @@ services:
       BALANCER_CONTROL_TIMEOUT: ${BALANCER_CONTROL_TIMEOUT:-10s}
     volumes:
       - balancer-data:/data
+      - hls:/hls:ro
     depends_on:
       - control
 
@@ -472,6 +482,14 @@ volumes:
   icecast-logs:
   # Stille für die Überbrückung bei einem Neustart des Encoders; entsteht bei Bedarf neu.
   standby:
+  # Listen und Segmente für HLS. Das Volume liegt im Arbeitsspeicher: Der Encoder schreibt im Takt der Sendung, und
+  # eine volle oder träge Platte hielte ihn dabei an. Die Grenze schützt den Speicher des Servers.
+  hls:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=${HLS_VOLUME_MB:-256}m,mode=1777
   traefik-logs:
   geoip:
   # Stand der täglichen Sicherung auf einem anderen Server (compose.backup.yaml).

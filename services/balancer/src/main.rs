@@ -63,6 +63,12 @@ async fn run(config: Config) -> ExitCode {
     let upstream = upstream_client(config.upstream_connect_timeout);
     let edge = Arc::new(balancer::edge::EdgeCache::new(config.edge.clone()));
     let edges = Arc::new(balancer::edge_pool::EdgePool::new(config.edges.clone()));
+    let hls = Arc::new(config.hls.clone());
+    if hls.key.is_some() {
+        info!("HLS liefert der Verteiler aus {}.", hls.root.display());
+    } else {
+        info!("HLS bleibt aus: HLS_SIGNING_KEY ist leer. deploy.sh erzeugt den Schlüssel beim nächsten Ausrollen.");
+    }
     if edges.enabled() {
         // Eigene Aufgabe: Ein langsames Consul hält weder Hörer noch die Tabelle aus control auf.
         let pool = edges.clone();
@@ -102,6 +108,7 @@ async fn run(config: Config) -> ExitCode {
             edge: edge.clone(),
             control_timeout: config.control_timeout,
             edges: edges.clone(),
+            hls: hls.clone(),
         });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(

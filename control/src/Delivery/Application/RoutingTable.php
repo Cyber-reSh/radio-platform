@@ -19,6 +19,8 @@ final readonly class RoutingTable
     public function __construct(
         private EntityManagerInterface $em,
         private PlatformConfig $platform,
+        private \App\Encoder\Application\HlsLadder $hlsLadder,
+        private \App\Settings\Application\SettingsRegistry $settings,
     ) {
     }
 
@@ -32,11 +34,19 @@ final readonly class RoutingTable
         $enabled = [];
         $streams = [];
         $ingest = [];
+        $hls = [];
+        $variants = array_map(
+            static fn (array $variant): array => ['variant' => $variant['variant'], 'codec' => $variant['codec'], 'bandwidth' => $variant['bandwidth']],
+            $this->hlsLadder->variants(),
+        );
         foreach ($stations as $station) {
             if (!$station->isEnabled()) {
                 continue;
             }
             $enabled[$station->slug()] = true;
+            if ($station->isHlsEnabled()) {
+                $hls[] = ['station' => $station->slug(), 'variants' => $variants];
+            }
             if ($station->acceptsPush()) {
                 $ingest[] = ['station' => $station->slug(), 'port' => $station->harborPort(), 'plain' => $station->isIngestPlainAllowed()];
             }
@@ -94,6 +104,12 @@ final readonly class RoutingTable
             'out_domain' => $this->platform->outDomain,
             'ingest_domains' => array_values(array_filter([$this->platform->ingestDomain, $this->platform->ingestLegacyPort === null ? null : $this->platform->ingestLegacyDomain])),
             'ingest' => $ingest,
+            'hls' => $hls,
+            'hls_settings' => [
+                'link_ttl_seconds' => $this->settings->int('hls.link_ttl_seconds'),
+                'segment_seconds' => $this->settings->int('hls.segment_seconds'),
+                'playlist_segments' => $this->settings->int('hls.playlist_segments'),
+            ],
         ];
 
         return ['version' => hash('sha256', (string) json_encode($content, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE))] + $content;

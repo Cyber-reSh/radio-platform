@@ -10,6 +10,10 @@ namespace App\Stats\Domain;
  */
 final readonly class ListeningSession
 {
+    /** Art der Sitzung in stats_sessions.protocol: Verbindungen zu Icecast oder Segmentabrufe über HLS. */
+    public const PROTOCOL_ICECAST = 'icecast';
+    public const PROTOCOL_HLS = 'hls';
+
     /** @param list<string> $streams IDs der Streams in der Reihenfolge des ersten Abrufs */
     public function __construct(
         public string $stationId,

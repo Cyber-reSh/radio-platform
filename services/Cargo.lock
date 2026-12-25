@@ -97,8 +97,10 @@ name = "balancer"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "control-client",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

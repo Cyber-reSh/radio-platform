@@ -155,6 +155,21 @@ http:
         domains:
           - main: '{{ env "PLATFORM_DOMAIN" }}'
             sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
+    # HLS-Segmente für den Zwischenspeicher der Edge-Server: derselbe Zugang wie für die Streams, beantwortet vom
+    # Verteiler. Der prüft den signierten Link des Hörers, den der Edge-Server mitschickt.
+    edge-hls:
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && PathPrefix(`/_edge/hls/`)
+      priority: 1005
+      entryPoints: [websecure]
+      service: balancer
+      middlewares: [edge-relay-auth, edge-relay-path]
+      observability:
+        accessLogs: false
+      tls:
+        certResolver: wildcard
+        domains:
+          - main: '{{ env "PLATFORM_DOMAIN" }}'
+            sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
     # Namen unter EDGE_DOMAIN, die gerade auf den Origin zeigen: Ein abgebauter Edge-Server zeigt für die Dauer der
     # Umleitung hierher, und seine Hörer bekommen denselben Stream vom Origin. Dieser Router lässt Traefik außerdem das
     # Zertifikat für *.EDGE_DOMAIN holen; der Dienst edge-certificate reicht es an control und damit an die Edge-Server.

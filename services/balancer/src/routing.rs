@@ -22,6 +22,57 @@ pub struct RoutingTable {
     /// Harbor-Port je Sender im Encoder, Ziel des Gateways für die Zuspielung.
     #[serde(default)]
     pub ingest: Vec<IngestEntry>,
+    /// Sender mit HLS und ihre Qualitäten in der Reihenfolge, in der die Hauptliste sie nennt.
+    #[serde(default)]
+    pub hls: Vec<HlsStation>,
+    /// Fristen für HLS aus den Einstellungen von control.
+    #[serde(default)]
+    pub hls_settings: HlsTiming,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HlsStation {
+    pub station: String,
+    #[serde(default)]
+    pub variants: Vec<HlsVariant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HlsVariant {
+    /// Name der Qualität, zugleich Name von Liste und Ordner im Volume, etwa `aac-96`.
+    pub variant: String,
+    /// Kennung des Codecs für die Hauptliste, etwa `mp4a.40.2`.
+    pub codec: String,
+    /// Bitrate in bit/s.
+    pub bandwidth: u64,
+}
+
+/// Fristen für HLS. Die Vorgaben gelten nur, wenn eine ältere Steuerung die Angaben nicht schickt; sie entsprechen
+/// den Vorgaben der Einstellungen `hls.link_ttl_seconds`, `hls.segment_seconds` und `hls.playlist_segments`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HlsTiming {
+    /// So lange gilt ein Segmentlink.
+    pub link_ttl_seconds: u64,
+    pub segment_seconds: u64,
+    pub playlist_segments: u64,
+}
+
+impl Default for HlsTiming {
+    fn default() -> Self {
+        Self {
+            link_ttl_seconds: 120,
+            segment_seconds: 4,
+            playlist_segments: 6,
+        }
+    }
+}
+
+impl HlsTiming {
+    /// So lange dürfen Zwischenspeicher ein Segment behalten: die Länge der Wiedergabeliste.
+    pub fn segment_max_age(&self) -> u64 {
+        self.segment_seconds.saturating_mul(self.playlist_segments)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +147,25 @@ pub enum Target {
         /// Stream, auf den sich die Seite bezieht (`?stream=` bei control); ohne Angabe wählt control.
         stream: Option<String>,
     },
+    /// Hauptliste eines Senders mit HLS (`/hls/live.m3u8` auf seiner Adresse).
+    HlsMaster {
+        station: String,
+    },
+    /// Medienliste einer Qualität (`/hls/<qualität>.m3u8` auf der Adresse des Senders).
+    HlsMedia {
+        station: String,
+        variant: String,
+    },
+    /// Segment (`/hls/<kürzel>/<qualität>/<datei>` auf der Adresse des Senders oder dem Plattform-Host).
+    HlsSegment {
+        station: String,
+        variant: String,
+        file: String,
+    },
 }
+
+/// Hauptliste eines Senders mit HLS, unter `/hls/` auf seiner Adresse.
+pub const HLS_MASTER_FILE: &str = "live.m3u8";
 
 /// Statuspfade im alten Format und ihr Name bei control.
 pub const STATUS_PATHS: [(&str, &str); 4] = [
@@ -150,6 +219,70 @@ impl RoutingTable {
         self.streams
             .iter()
             .find(|s| s.station == station && s.stream == stream)
+    }
+
+    /// Host aus `origin_url`: Über ihn holen die Edge-Server Segmente ab.
+    fn origin_host(&self) -> Option<String> {
+        let (_, rest) = self.origin_url.split_once("://")?;
+        let (host, _) = normalize(rest.split('/').next()?, "/");
+        (!host.is_empty()).then_some(host)
+    }
+
+    /// Qualitäten eines Senders mit HLS; `None` ohne HLS.
+    pub fn hls_variants(&self, station: &str) -> Option<&[HlsVariant]> {
+        self.hls
+            .iter()
+            .find(|h| h.station == station && !h.variants.is_empty())
+            .map(|h| h.variants.as_slice())
+    }
+
+    /// HLS-Adressen. Hier zählt der Pfad genau so, wie er ankommt, ohne Dekodierung und ohne Kürzen: Jeder Teil muss
+    /// ein bekannter Name sein, damit nichts aus dem Ordner eines Senders führt. Listen gibt es nur auf der Adresse
+    /// eines Senders, Segmente dort, auf dem Plattform-Host und auf dem Host des Origin, über den die Edge-Server
+    /// sie holen.
+    fn hls_target(&self, host: &str, path: &str) -> Option<Target> {
+        let rest = path.split('?').next()?.strip_prefix("/hls/")?;
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (host, _) = normalize(host, "/");
+        let own = self.listener_station(&host);
+        match parts.as_slice() {
+            [file] => {
+                let station = own?;
+                let variants = self.hls_variants(station)?;
+                if *file == HLS_MASTER_FILE {
+                    return Some(Target::HlsMaster {
+                        station: station.to_owned(),
+                    });
+                }
+                let name = file.strip_suffix(".m3u8")?;
+                variants
+                    .iter()
+                    .find(|v| v.variant == name)
+                    .map(|v| Target::HlsMedia {
+                        station: station.to_owned(),
+                        variant: v.variant.clone(),
+                    })
+            }
+            [station, variant, file] => {
+                let on_platform = !self.platform_host.is_empty()
+                    && host == self.platform_host.to_ascii_lowercase();
+                let on_origin = self.origin_host().is_some_and(|origin| origin == host);
+                if !(on_platform || on_origin || own == Some(*station))
+                    || !crate::hls::is_segment_file(file)
+                {
+                    return None;
+                }
+                self.hls_variants(station)?
+                    .iter()
+                    .find(|v| v.variant == *variant)
+                    .map(|v| Target::HlsSegment {
+                        station: (*station).to_owned(),
+                        variant: v.variant.clone(),
+                        file: (*file).to_owned(),
+                    })
+            }
+            _ => None,
+        }
     }
 
     /// Sender aus `<kürzel>.<domain>`, wenn es ihn in der Tabelle gibt.
@@ -280,6 +413,9 @@ pub fn resolve_request(
     path: &str,
     query: &str,
 ) -> Option<Target> {
+    if let Some(target) = table.hls_target(host, path) {
+        return Some(target);
+    }
     if let Some(station) = table.out_station(host) {
         return resolve_out(table, station, path, query);
     }
