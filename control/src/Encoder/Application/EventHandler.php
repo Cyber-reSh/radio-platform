@@ -14,6 +14,7 @@ use App\Shared\Application\ApiException;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\AuditRecorder;
 use App\Stations\Domain\Station;
+use App\Video\Application\VideoState;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -21,7 +22,7 @@ use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 /**
  * Verarbeitet Meldungen des Encoders: Verbindungen von Zuspielung und Reservequelle, Stille, abgelehnte Anmeldungen,
- * Titel und Wechsel auf Sendung.
+ * Titel, Wechsel auf Sendung und ob an der Annahme von Video Bild ankommt.
  */
 final readonly class EventHandler
 {
@@ -38,6 +39,7 @@ final readonly class EventHandler
         private SourceDownCheck $alerts,
         private SourceState $source,
         private CoverRequests $covers,
+        private VideoState $video,
     ) {
     }
 
@@ -56,6 +58,9 @@ final readonly class EventHandler
             throw ApiException::invalid('Die Meldung „on_air“ nennt in „source“, was auf Sendung ist: „main“, „reserve“ oder „fallback“.');
         }
         if ($this->isRepeated($station, $type, $at, $fields)) {
+            return;
+        }
+        if (\in_array($type, [SourceEvent::VIDEO_CONNECTED, SourceEvent::VIDEO_DISCONNECTED], true) && !$this->video->apply($station, $type, $at, $fields)) {
             return;
         }
         $event = new SourceEvent($station, $type, $at, \in_array($type, [SourceEvent::CONNECTED, SourceEvent::RESERVE_CONNECTED], true) ? ['headers' => $fields] : $fields);

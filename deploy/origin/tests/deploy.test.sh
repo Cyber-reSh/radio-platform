@@ -68,7 +68,9 @@ case "$args" in
     done
     echo "worker running "; echo "recorder ${MOCK_RECORDER_STATE:-running} "
     # Dienste der Edge-Server (compose.edges.yaml); MOCK_EAS_STATE lässt eas ausfallen.
-    echo "consul running healthy"; echo "eas ${MOCK_EAS_STATE:-running healthy}"; echo "edge-certificate running " ;;
+    echo "consul running healthy"; echo "eas ${MOCK_EAS_STATE:-running healthy}"; echo "edge-certificate running "
+    # Annahme von Video (compose.video.yaml); MOCK_VIDEO_STATE lässt sie ausfallen.
+    echo "video-ingest ${MOCK_VIDEO_STATE:-running} " ;;
 esac
 exit 0
 MOCK
@@ -849,6 +851,53 @@ edge_refused "BALANCER_EDGE_POOL_MAX_AGE_SECONDS muss eine ganze Zahl von 5 bis 
 edge_refused "EDGE_ENV enthält den Eintrag „klein=1“" EDGE_ENV=klein=1
 edge_refused "EDGE_ENV darf EDGE_TOKEN nicht setzen" EDGE_ENV=ICECAST_MAX_CLIENTS=5000,EDGE_TOKEN=abc
 cp "$WORK/.env.saved" "$WORK/.env"
+# Video: Ohne VIDEO_ENABLED=1 gehört die Annahme (compose.video.yaml) nicht dazu, und es entsteht kein Token.
+cp "$WORK/.env.saved" "$WORK/.env"; : > "$WORK/calls.log"; run deploy 0.7.0 > /dev/null 2>&1
+! grep -q 'compose.video.yaml' "$WORK/calls.log" && ! grep -q '^INTERNAL_TOKEN_VIDEO=' "$WORK/.env"
+report $? "ohne VIDEO_ENABLED bleibt compose.video.yaml außen vor, und es entsteht kein token" "$(grep -m 2 'compose.video' "$WORK/calls.log")"
+video_env() { cp "$WORK/.env.saved" "$WORK/.env"; printf '%s\n' "$@" >> "$WORK/.env"; }
+video_token() { grep -E '^INTERNAL_TOKEN_VIDEO=' "$WORK/.env" | tail -n 1 | cut -d= -f2-; }
+video_env VIDEO_ENABLED=1 INTERNAL_TOKEN_VIDEO=; : > "$WORK/calls.log"; run deploy 0.7.1 > "$WORK/out" 2>&1; rc=$?; token="$(video_token)"
+[ "$rc" -eq 0 ] && grep 'up -d' "$WORK/calls.log" | grep -q 'compose.video.yaml' && [[ "$token" =~ ^[0-9a-f]{48}$ ]] && [ "$(grep -c '^INTERNAL_TOKEN_VIDEO=' "$WORK/.env")" = 1 ]
+report $? "mit VIDEO_ENABLED=1 startet das ausrollen die annahme und erzeugt ihr token" "rc $rc, ${#token} Zeichen, $(cat "$WORK/out")"
+grep -q "INTERNAL_TOKEN_VIDEO fehlte. deploy.sh hat ein Token erzeugt und in $WORK/.env eingetragen." "$WORK/out" && ! grep -qF "$token" "$WORK/out"
+report $? "das erzeugte token der annahme wird gemeldet und nicht gezeigt" "$(cat "$WORK/out")"
+: > "$WORK/calls.log"; out="$(run deploy 0.7.2 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(video_token)" = "$token" ] && [ "$(grep -c '^INTERNAL_TOKEN_VIDEO=' "$WORK/.env")" = 1 ] && ! grep -q "INTERNAL_TOKEN_VIDEO" <<< "$out"
+report $? "ein vorhandenes token der annahme bleibt beim nächsten ausrollen stehen" "rc $rc, $out"
+out="$(MOCK_VIDEO_STATE=restarting run deploy 0.7.3 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q "Hinweis: Die Annahme von Video (Dienst „video-ingest“) läuft nicht. Die Streams sind davon nicht betroffen; den Grund zeigt „docker logs radio-platform-video-ingest-1“." <<< "$out"
+report $? "eine annahme, die nicht läuft, ist ein hinweis und hält das ausrollen nicht auf" "rc $rc, $out"
+video_env VIDEO_ENABLED=1 VIDEO_RTMP_PORT=11935 VIDEO_SRT_PORT=18890 INTERNAL_TOKEN_VIDEO=0123456789abcdef; out="$(run render 2>&1)"
+report $? "video: andere ports und ein eigenes token in den grenzen gelten" "$out"
+video_refused() {
+  local expected="$1"; shift
+  video_env "$@"; out="$(run render 2>&1)"; rc=$?
+  [ "$rc" -ne 0 ] && grep -qF -- "$expected" <<< "$out"
+  report $? "video: $* wird erklärt" "$out"
+}
+video_refused "VIDEO_ENABLED muss 0 (keine Annahme von Video) oder 1 sein, ist aber „ja“" VIDEO_ENABLED=ja
+video_refused "VIDEO_RTMP_PORT muss ein Port von 1 bis 65535 sein, ist aber „70000“" VIDEO_ENABLED=1 VIDEO_RTMP_PORT=70000
+video_refused "VIDEO_SRT_PORT muss ein Port von 1 bis 65535 sein, ist aber „srt“" VIDEO_ENABLED=1 VIDEO_SRT_PORT=srt
+video_refused "Port 443 aus VIDEO_RTMP_PORT ist schon belegt (Traefik oder Verteiler)" VIDEO_ENABLED=1 VIDEO_RTMP_PORT=443
+video_refused "Port 8150 aus VIDEO_RTMP_PORT liegt im Bereich der Sendeprogramme (8100-8299)" VIDEO_ENABLED=1 VIDEO_RTMP_PORT=8150
+video_refused "INTERNAL_TOKEN_VIDEO muss mindestens 16 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben" VIDEO_ENABLED=1 INTERNAL_TOKEN_VIDEO=kurz
+video_refused "INTERNAL_TOKEN_VIDEO muss mindestens 16 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben" VIDEO_ENABLED=1 'INTERNAL_TOKEN_VIDEO=mit@klammeraffe-0123456789'
+# Ausgeschaltet prüft deploy.sh die Werte der Annahme nicht: Ein alter Eintrag hält das Ausrollen nicht auf.
+video_env VIDEO_ENABLED=0 VIDEO_RTMP_PORT=70000; out="$(run render 2>&1)"
+report $? "video: ausgeschaltet bleiben die werte der annahme ungeprüft" "$out"
+cp "$WORK/.env.saved" "$WORK/.env"
+# Jede Einstellung aus compose.video.yaml steht in .env.example, und control bekommt Schalter, Token und Ports.
+missing=""
+for name in $(grep -ohE '\$\{[A-Z0-9_]+' "$HERE/../compose.video.yaml" | sed 's/^..//' | sort -u); do
+  grep -qE "^#? ?$name=" "$HERE/../.env.example" || missing="$missing $name"
+done
+[ -z "$missing" ] && for name in INTERNAL_TOKEN_VIDEO VIDEO_ENABLED VIDEO_RTMP_PORT VIDEO_SRT_PORT; do grep -qE "^  $name: \\\$\{$name:-" "$HERE/../compose.yaml" || missing="$missing compose:$name"; done
+[ -z "$missing" ]
+report $? "einstellungen der annahme stehen in .env.example und erreichen control" "$missing"
+grep -qE '^    image: \$\{VIDEO_INGEST_IMAGE:-bluenviron/mediamtx:[0-9]+\.[0-9]+\.[0-9]+\}$' "$HERE/../compose.video.yaml" && [ -f "$HERE/../video/mediamtx.yml" ] && grep -qx 'authMethod: http' "$HERE/../video/mediamtx.yml"
+report $? "die annahme nutzt ein abbild mit fester version und fragt control (authMethod http)"
+
 # Jede Zahl der Edge-Dienste steht mit derselben Vorgabe in deploy.sh und in compose.edges.yaml.
 differences=""
 while read -r name default; do

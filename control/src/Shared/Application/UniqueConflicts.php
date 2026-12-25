@@ -24,6 +24,7 @@ final class UniqueConflicts
         'custom_hosts_host_key' => ['host_taken', 'Diese Domain ist schon eingetragen. Eine Domain kann nur zu einem Sender gehören.'.self::RESUBMITTED],
         'host_aliases_key' => ['alias_taken', 'Diese bisherige Adresse gibt es schon. Jede Adresse kann nur zu einem Sender führen.'.self::RESUBMITTED],
         'player_widgets_station_src_key' => ['src_taken', 'Einen Player mit dieser Kennung gibt es bei diesem Sender schon. Wähle eine andere, damit die Statistik beide trennen kann.'.self::RESUBMITTED],
+        'video_channels_station_key' => ['video_channel_exists', 'Den Videokanal dieses Senders hat gerade jemand anderes angelegt. Lade die Seite neu und wiederhole den Schritt.'],
         'node_groups_name_key' => ['group_exists', 'Eine Knotengruppe mit diesem Namen gibt es schon. Wähle einen anderen Namen oder ändere die vorhandene Gruppe.'.self::RESUBMITTED],
         'edge_nodes_hostname_key' => ['edge_exists', 'Für diesen Edge-Server wurden im selben Moment schon Zugangsdaten angefordert. Fordere sie noch einmal an; die neuen ersetzen die bisherigen.'],
         'users_email_key' => ['user_exists', 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.'],

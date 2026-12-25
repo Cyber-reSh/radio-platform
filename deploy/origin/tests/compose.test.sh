@@ -224,4 +224,32 @@ out="$(env -u RADIO_ICECAST_IMAGE bash -c "$(declare -f icecast_image); WORK='$W
 [ "$out" = "registry.test:5000/team/radio-platform-icecast:platzhalter0123456789abcdef0123456789abcdef " ]
 report $? "eine andere ablage der abbilder gilt auch für icecast" "$out"
 
+# Annahme von Video (compose.video.yaml): gehärtet wie die übrigen Dienste, nach außen nur die beiden Ports.
+VIDEO_FILE_PATH="$HERE/../compose.video.yaml"
+video_config() { docker compose --env-file "$1" -f "$COMPOSE_FILE_PATH" -f "$VIDEO_FILE_PATH" config --format json 2>&1; }
+{ cat "$WORK/.env"; echo 'INTERNAL_TOKEN_VIDEO=video-token-0123456789abcdef'; } > "$WORK/.env.video"
+video="$(video_config "$WORK/.env.video")"
+out="$(jq -r '.services["video-ingest"] | [(.networks | keys | join("+")), (.cap_drop | join("+")), (.security_opt | join("+")), (.read_only | tostring), .user, .restart] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "encoding ALL no-new-privileges:true true 65534:65534 unless-stopped" ]
+report $? "die annahme liegt im netz encoding, gibt alle fähigkeiten ab und schreibt nichts" "$out"
+out="$(jq -r '[.services["video-ingest"].ports[] | "\(.published):\(.target)/\(.protocol)"] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "1935:1935/tcp 8890:8890/udp" ]
+report $? "die annahme veröffentlicht rtmp über tcp und srt über udp" "$out"
+out="$(jq -r '.services["video-ingest"].environment.MTX_AUTHHTTPADDRESS' <<< "$video" 2>&1)"
+[ "$out" = "http://video:video-token-0123456789abcdef@control:8080/api/internal/video/auth" ]
+report $? "die annahme fragt control mit ihrem namen und token" "$out"
+out="$(jq -r '[.services.control.environment.INTERNAL_TOKEN_VIDEO, .services.control.environment.VIDEO_ENABLED, .services.control.environment.VIDEO_RTMP_PORT, .services.control.environment.VIDEO_SRT_PORT] | join(" ")' <<< "$video" 2>&1)"
+[ "$out" = "video-token-0123456789abcdef 0 1935 8890" ]
+report $? "control kennt token, schalter und ports der annahme" "$out"
+{ cat "$WORK/.env.video"; printf '%s\n' VIDEO_RTMP_PORT=11935 VIDEO_SRT_PORT=18890 VIDEO_ENABLED=1 VIDEO_INGEST_USER=1234:1234 VIDEO_INGEST_LOG_LEVEL=debug; } > "$WORK/.env.video2"
+out="$(video_config "$WORK/.env.video2" | jq -r '[([.services["video-ingest"].ports[] | "\(.published):\(.target)/\(.protocol)"] | join(" ")), .services["video-ingest"].user, .services["video-ingest"].environment.MTX_LOGLEVEL, .services.control.environment.VIDEO_RTMP_PORT, .services.control.environment.VIDEO_SRT_PORT, .services.control.environment.VIDEO_ENABLED] | join(" ")' 2>&1)"
+[ "$out" = "11935:1935/tcp 18890:8890/udp 1234:1234 debug 11935 18890 1" ]
+report $? "andere ports, nutzer und protokollstufe der annahme gelten, und control nennt dieselben ports" "$out"
+out="$(video_config "$WORK/.env")"; rc=$?
+[ "$rc" -ne 0 ] && grep -q "INTERNAL_TOKEN_VIDEO fehlt in .env" <<< "$out"
+report $? "ohne token startet die annahme nicht und nennt den grund" "${out##*$'\n'}"
+out="$(q '[.services | keys[] | select(. == "video-ingest")] | length')"
+[ "$out" = 0 ]
+report $? "ohne compose.video.yaml gibt es den dienst video-ingest nicht" "$out"
+
 [ "$FAILURES" -eq 0 ] && echo "Alle Prüfungen bestanden." || { echo "$FAILURES Prüfung(en) fehlgeschlagen."; exit 1; }

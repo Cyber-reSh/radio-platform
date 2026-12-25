@@ -544,6 +544,42 @@ Die erste Zeile zeigt einen Ordner je Sender mit HLS, die zweite muss 1 ausgeben
 mit HLS eine Liste mit einer Zeile je Qualität. „404“ heißt: Der Sender hat
 HLS ausgeschaltet oder der Schlüssel fehlt. „503“ mit Text heißt: Der Encoder hat die Liste noch nicht geschrieben.
 
+## Video
+
+Mit `VIDEO_ENABLED=1` in der `.env` nimmt die Plattform Bild und Ton der Sender per RTMP und SRT an. `deploy.sh`
+startet dafür den Dienst `video-ingest` (MediaMTX aus `compose.video.yaml`) und erzeugt `INTERNAL_TOKEN_VIDEO`, wenn
+es fehlt. Mit `VIDEO_ENABLED=0` (Vorgabe) läuft die Annahme nicht, und die Oberfläche sperrt den Schalter „Video“
+mit dem Grund.
+
+- **Ports:** `VIDEO_RTMP_PORT` (Vorgabe 1935, TCP) und `VIDEO_SRT_PORT` (Vorgabe 8890, UDP) müssen in der Firewall
+  des Servers und des Anbieters offen sein. Sender erreichen sie unter `INGEST_HOST`.
+- **Adressen der Sender:** RTMP `rtmp://INGEST_HOST:1935/live/<kürzel>?token=<Schlüssel>`; Programme mit getrennten
+  Feldern (OBS) bekommen als Server `rtmp://INGEST_HOST:1935/live` und als Streamschlüssel `<kürzel>?token=<Schlüssel>`.
+  SRT `srt://INGEST_HOST:8890?streamid=publish:live/<kürzel>:key:<Schlüssel>`. Die Oberfläche zeigt beide fertig an.
+- **Streamschlüssel:** Der Sender erzeugt ihn in der Oberfläche. Gespeichert ist nur sein Hash, zu sehen ist er genau
+  einmal. Ein neuer Schlüssel gilt sofort; der bisherige wird bei der nächsten Anmeldung abgelehnt.
+- **Prüfung:** MediaMTX fragt control bei jeder Anmeldung (`/api/internal/video/auth`, von außen nicht erreichbar)
+  und weist sich mit `INTERNAL_TOKEN_VIDEO` aus. Angenommen wird nur der Pfad `live/<kürzel>` mit dem Schlüssel
+  dieses Senders. Ein Schlüssel eines anderen Senders steht danach im Audit (`video.foreign_key_rejected`). Antwortet
+  die Datenbank nicht in der Frist aus Einstellungen → „Frist für die Prüfung des Streamschlüssels“, lehnt die
+  Annahme ab, und das Sendeprogramm versucht es erneut.
+- **Abgelehnte Anmeldungen:** Sendeprogramme melden nur „Verbindung fehlgeschlagen“. Den Grund der letzten Ablehnung
+  zeigt die Oberfläche des Senders; `docker logs radio-platform-video-ingest-1` nennt Zeit, Weg und Adresse des Versuchs.
+- **Einstellungen:** Qualitäten (`video.ladder`) und Bitrate des Tons (`video.audio_kbps`) stehen unter
+  Einstellungen; ein Sender kann für seinen Kanal eine eigene Leiter eintragen.
+
+Prüfen nach dem Ausrollen:
+
+```sh
+docker ps --filter name=radio-platform-video-ingest
+docker logs --tail 20 radio-platform-video-ingest-1
+grep -c '^INTERNAL_TOKEN_VIDEO=.' .env
+```
+
+Die erste Zeile zeigt den Container mit „Up“, die zweite die Zeilen „[RTMP] started“ und „[SRT] started“, die
+dritte muss 1 ausgeben. Steht im Protokoll „failed to authenticate: server replied with code 401“, passt der
+Schlüssel nicht; bei „code 503“ hat die Datenbank zu lange gebraucht.
+
 ## Wie lange Daten bleiben
 
 Der Worker räumt einmal am Tag auf. Die Fristen stehen in der Oberfläche unter Einstellungen, „Aufbewahrung“; hier die

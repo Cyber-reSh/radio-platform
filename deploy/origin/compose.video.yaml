@@ -1,0 +1,32 @@
+# Video: MediaMTX nimmt Bild und Ton der Sender per RTMP und SRT an und fragt control bei jeder Anmeldung nach dem
+# Streamschlüssel. deploy.sh nimmt diese Datei dazu, sobald VIDEO_ENABLED=1 in .env steht. Einrichten: README.md,
+# Abschnitt „Video“.
+services:
+  video-ingest:
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: ${DOCKER_LOG_MAX_SIZE:-20m}
+        max-file: ${DOCKER_LOG_MAX_FILES:-5}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    # Im Netz des Encoders: Dort erreicht die Annahme control, und der Encoder holt sich das Bild zum Kodieren.
+    networks: [encoding]
+    image: ${VIDEO_INGEST_IMAGE:-bluenviron/mediamtx:1.23.0}
+    # Das Abbild bringt keinen eigenen Nutzer mit; die Annahme braucht keine Rechte und schreibt keine Dateien.
+    user: ${VIDEO_INGEST_USER:-65534:65534}
+    environment:
+      # MediaMTX kann keine eigenen Kopfzeilen setzen. Name und Token in der Adresse schickt es als „Authorization: Basic“.
+      MTX_AUTHHTTPADDRESS: http://video:${INTERNAL_TOKEN_VIDEO:?INTERNAL_TOKEN_VIDEO fehlt in .env}@control:8080/api/internal/video/auth
+      MTX_LOGLEVEL: ${VIDEO_INGEST_LOG_LEVEL:-info}
+    ports:
+      - "${VIDEO_RTMP_PORT:-1935}:1935"
+      - "${VIDEO_SRT_PORT:-8890}:8890/udp"
+    volumes:
+      - ./video/mediamtx.yml:/mediamtx.yml:ro
+    depends_on:
+      control:
+        condition: service_healthy
