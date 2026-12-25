@@ -277,6 +277,8 @@ export interface OverviewResponse {
   totals: { stations: number; enabled: number; disturbed: number; listeners: number }
   /** Tägliche Sicherung auf einem anderen Server; null für Konten ohne Betreiber-Rechte. */
   backup: { state: 'ok' | 'warn' | 'error'; label: string; message: string } | null
+  /** Mitschnitt aller Sender; null für Konten ohne Betreiber-Rechte und solange kein Sender mitschneidet. */
+  recording?: { state: 'ok' | 'error'; label: string; message: string } | null
   /** Weg der Hörerdaten vom Zugriffsprotokoll in die Statistik; null für Konten ohne Betreiber-Rechte. */
   ingest: {
     state: 'ok' | 'warn' | 'error'

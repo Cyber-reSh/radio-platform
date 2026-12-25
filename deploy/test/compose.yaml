@@ -81,6 +81,7 @@ services:
     volumes:
       - fallback:/fallback
       - control-var:/app/var
+      - recordings:/recordings:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -95,6 +96,24 @@ services:
     # Der Worker hat keinen Webserver; die Prüfung des Abbilds (/healthz) gilt nur für control.
     healthcheck:
       disable: true
+    volumes:
+      - recordings:/recordings:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  recorder:
+    <<: *hardening
+    cap_add: [NET_BIND_SERVICE]
+    networks: [db, encoding]
+    image: ${CONTROL_IMAGE:-radio-platform-control:test}
+    command: recorder
+    init: true
+    environment: *control-env
+    healthcheck:
+      disable: true
+    volumes:
+      - recordings:/recordings
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -219,6 +238,7 @@ networks:
   encoding: {}
 
 volumes:
+  recordings:
   traefik-logs:
   vector-data:
   fallback:

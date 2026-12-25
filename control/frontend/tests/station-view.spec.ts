@@ -24,7 +24,7 @@ function part(name: string) {
   })
 }
 
-const stubs = Object.fromEntries(['LiveTab', 'SourceTab', 'StreamsTab', 'RelaysTab', 'HostsTab', 'MigrationTab', 'TeamTab', 'GeneralTab', 'SoundTab', 'StatsTab', 'ProgrammeTab', 'ReportsTab', 'UsageReportTab'].map((n) => [n, part(n)]))
+const stubs = Object.fromEntries(['LiveTab', 'SourceTab', 'StreamsTab', 'RelaysTab', 'HostsTab', 'MigrationTab', 'TeamTab', 'GeneralTab', 'SoundTab', 'StatsTab', 'ProgrammeTab', 'ReportsTab', 'UsageReportTab', 'RecordingTab'].map((n) => [n, part(n)]))
 
 function station(slug: string, name: string): StationDetail {
   return {
@@ -78,7 +78,7 @@ describe('Senderseite', () => {
   it('öffnet mit Live und ordnet die Reiter nach Häufigkeit', async () => {
     login('operator')
     const { wrapper } = await open('/stations/visador')
-    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Sendemeldung', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Team', 'Allgemein'])
+    expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Sendemeldung', 'Mitschnitt', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Team', 'Allgemein'])
     expect(wrapper.get('[aria-current="page"]').text()).toBe('Live')
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual(['LiveTab'])
   })
@@ -91,7 +91,7 @@ describe('Senderseite', () => {
     expect(wrapper.find('[data-testid="setup-checklist"]').exists()).toBe(true)
   })
 
-  it('zeigt Mitgliedern ohne Verwaltungsrecht weder Team noch Weitergabe', async () => {
+  it('zeigt Mitgliedern ohne Verwaltungsrecht weder Team noch Weitergabe noch Mitschnitt', async () => {
     login('station_viewer')
     const { wrapper, router } = await open('/stations/visador')
     expect(tabLabels(wrapper)).toEqual(['Live', 'Statistik', 'Sendeplan', 'Mediadaten', 'Sendemeldung', 'Zuspielung', 'Hörer-Streams', 'Klang', 'Adressen', 'Player', 'Allgemein'])
@@ -167,6 +167,20 @@ describe('alte Adressen der Senderseite', () => {
 
     await router.push('/stations')
     expect(pageCrumbs.value).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  // Seiten wie Sendemeldung und Mitschnitt schreiben Zeitraum oder Tag in die Adresse; ihr Fenstertitel bleibt dabei stehen.
+  it('behält den Fenstertitel, wenn sich nur die Abfrage ändert', async () => {
+    login('operator')
+    respond()
+    const { router } = await import('../src/router')
+    await router.push('/stations/visador/recording')
+    document.title = 'Mitschnitt · Visador Radio'
+    await router.replace({ query: { day: '2026-12-24' } })
+    expect(document.title).toBe('Mitschnitt · Visador Radio')
+    await router.push('/stations')
+    expect(document.title).not.toContain('Mitschnitt')
     vi.unstubAllGlobals()
   })
 })

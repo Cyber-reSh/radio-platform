@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/format'
 import type { AuditEntry } from '@/types'
 
 /** Lesbare Namen der Vorgänge; unbekannte erscheinen mit ihrem Kürzel. Ein Wächtertest hält die Liste vollständig. */
@@ -45,6 +46,8 @@ export const ACTIONS: Record<string, string> = {
   'station.alert_channel_updated': 'Kanal für Alarme geändert',
   'station.alert_channel_removed': 'Kanal für Alarme entfernt',
   'station.alert_channel_tested': 'Test-Alarm über einen Kanal verschickt',
+  'station.recording_changed': 'Mitschnitt eingestellt',
+  'recording.excerpt_downloaded': 'Ausschnitt aus dem Mitschnitt geholt',
   'station.host_added': 'Eigene Domain hinzugefügt',
   'station.host_checked': 'Eigene Domain geprüft',
   'station.host_updated': 'Eigene Domain geändert',
@@ -126,6 +129,9 @@ export function details(entry: AuditEntry): string {
   const role = text(data.role)
   if (role) parts.push(`Rolle ${role}`)
   if (typeof data.recipients === 'number') parts.push(`${data.recipients} Empfänger`)
+  const from = text(data.from)
+  const to = text(data.to)
+  if (from && to) parts.push(`${formatDateTime(from)} bis ${formatDateTime(to)}`)
   if ('old' in data || 'new' in data) parts.push(`${JSON.stringify(data.old)} → ${JSON.stringify(data.new)}`)
   else if (Array.isArray(data.fields)) parts.push(`Felder: ${(data.fields as string[]).join(', ')}`)
 

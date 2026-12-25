@@ -14,6 +14,7 @@ export const SETTING_GROUPS: Record<string, string> = {
   sound: 'Klang',
   planning: 'Geplante Umstellungen',
   stats: 'Statistik',
+  recording: 'Mitschnitt',
   programme: 'Sendeplan',
   player: 'Player zum Einbetten',
   reports: 'Mediadaten und Freigaben',

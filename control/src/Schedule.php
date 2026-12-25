@@ -7,6 +7,7 @@ namespace App;
 use App\Backup\Infrastructure\CheckBackupMessage;
 use App\Delivery\Infrastructure\RecheckDnsMessage;
 use App\Live\Infrastructure\PollLiveMessage;
+use App\Recordings\Infrastructure\CheckRecordingMessage;
 use App\Settings\Application\SettingsRegistry;
 use App\Sound\Infrastructure\CheckSoundPlansMessage;
 use App\Retention\Infrastructure\CleanUpMessage;
@@ -49,6 +50,7 @@ class Schedule implements ScheduleProviderInterface
             ->add(RecurringMessage::every(\sprintf('%d seconds', $this->settings->int('stats.aggregate_interval_seconds')), new AggregateStatsMessage()))
             ->add(RecurringMessage::every(\sprintf('%d minutes', $this->settings->int('alerts.backup_check_interval_minutes')), new CheckBackupMessage()))
             ->add(RecurringMessage::every(\sprintf('%d minutes', $this->settings->int('alerts.ingest_check_interval_minutes')), new CheckIngestMessage()))
+            ->add(RecurringMessage::every(\sprintf('%d minutes', $this->settings->int('alerts.recording_check_interval_minutes')), new CheckRecordingMessage()))
             ->add(RecurringMessage::every('1 hour', new ClosePeriodsMessage()))
             ->add(RecurringMessage::every('1 day', new EnsurePartitionsMessage()))
             ->add(RecurringMessage::every('1 day', new UpdateGeoIpMessage()))

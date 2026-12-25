@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Gesamtlauf: control → encoder-agent → Liquidsoap → Icecast → balancer. Legt über die API einen Betreiber und einen
 # Sender an, sendet eine MP3-Quelle und prüft Streams, Verteiler, Live-Daten, Statusseiten, Meldungen in der Datenbank,
-# die Hörerstatistik über Traefik und Vector sowie den Neustart nach einer Änderung samt Überbrückung für die Hörer.
+# die Hörerstatistik über Traefik und Vector, den Mitschnitt sowie den Neustart nach einer Änderung samt Überbrückung für
+# die Hörer.
 # Umgebung: CONTROL_IMAGE, ENCODER_IMAGE, ICECAST_IMAGE, BALANCER_IMAGE, TOOLS_IMAGE, BUILD=0 (nicht bauen), KEEP=1 (nicht aufräumen),
 # CSP_CHECK=required (die Prüfung der Oberfläche im Browser ist Pflicht; ohne Browser oder Node gilt sie sonst als übersprungen).
 set -uo pipefail
@@ -23,7 +24,7 @@ RESULTS="$(mktemp -d)"
 cleanup() {
   rm -rf "$RESULTS"
   if [ "$FAILURES" -gt 0 ]; then
-    for service in control worker encoder icecast balancer traefik vector; do
+    for service in control worker recorder encoder icecast balancer traefik vector; do
       echo "--- Protokoll $service (Ende)"
       "${COMPOSE[@]}" logs --no-color --tail 40 "$service" 2>&1 | sed 's/^/    /'
     done
@@ -64,8 +65,8 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 # Gewartet wird auf die Dienste, die dauerhaft laufen; migrate endet nach der Migration von selbst.
-out="$("${COMPOSE[@]}" up -d --wait --wait-timeout 180 control worker encoder icecast balancer traefik vector 2>&1)"
-report $? "stack startet (control, worker, encoder, icecast, balancer, traefik, vector)" "$out"
+out="$("${COMPOSE[@]}" up -d --wait --wait-timeout 180 control worker recorder encoder icecast balancer traefik vector 2>&1)"
+report $? "stack startet (control, worker, recorder, encoder, icecast, balancer, traefik, vector)" "$out"
 docker volume create --label "rp-e2e=$PROJECT" "$PROJECT-work" >/dev/null
 
 tools sh -c 'ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=40:c=pink:a=0.2:seed=7" -f lavfi -i "sine=frequency=440:duration=40" \
@@ -153,6 +154,9 @@ report $? "titel gesetzt"
 passthrough_active() { "${COMPOSE[@]}" logs --no-color encoder 2>&1 | grep 'durchleitung:3\] Switch to quelle' > /dev/null; }
 wait_for 60 passthrough_active
 report $? "der encoder leitet die quelle durch"
+# Der Mitschnitt läuft ab hier nebenher; geprüft wird er weiter unten.
+api PATCH /api/settings/recording.refresh_seconds '{"value":5}' >/dev/null && api PATCH /api/stations/e2e/recording '{"enabled":true}' >/dev/null
+report $? "mitschnitt eingeschaltet"
 sleep 4
 
 # Vier Hörer gleichzeitig: Die Messungen stören einander nicht. Gemeldet wird in fester Reihenfolge.
@@ -205,6 +209,50 @@ report $? "statusseite currentsong" "$out"
 out="$(tools curl -s http://control:8080/status/e2e/shoutcast-7)"
 grep -Eq '^<html><body>[0-9]+,1,[0-9]+,[0-9]+,[0-9]+,128,Gesamtlauf - Erster Titel</body></html>$' <<< "$out"
 report $? "statusseite 7.html" "$out"
+
+# Mitschnitt (Issue 178): Der Dienst „recorder“ hört am Icecast mit und schreibt ins Volume, control liefert die Dateien
+# über Caddy aus. Er zählt dabei nicht als Hörer.
+recording_ready() {
+  recording="$(api GET /api/stations/e2e/recording)"
+  printf '%s' "$recording" | json 'd["state"]["key"] == "recording" and d["used_bytes"] > 150000' | grep -qx True
+}
+wait_for 60 recording_ready
+report $? "der mitschnitt läuft und legt ton ab" "$recording"
+recorder_uncounted() {
+  live="$(api GET /api/stations/e2e/live | json '(d["live"]["listeners_total"], [s["listeners"] for s in d["streams"] if s["template"] == "mp3"])')"
+  mounted="$(tools curl -s http://icecast:8000/status-json.xsl | json '[s["listeners"] for s in (d["icestats"]["source"] if isinstance(d["icestats"]["source"], list) else [d["icestats"]["source"]]) if s["listenurl"].endswith("/e2e/mp3")]')"
+  [ "$live" = '(0, [0])' ] && [ "$mounted" = '[1]' ]
+}
+wait_for 30 recorder_uncounted
+report $? "icecast zählt den mitschnitt, die live-daten nicht" "live: $live, icecast: $mounted"
+recorded_day="$(printf '%s' "$recording" | json 'd["recorded_days"][-1]')"
+day="$(api GET "/api/stations/e2e/recordings?day=$recorded_day")"
+file_url="$(printf '%s' "$day" | json 'd["files"][-1]["url"]')"
+out="$(tools curl -s -b /work/cookies -D - -o /work/recorded.mp3 -r 1000-50999 "http://control:8080$file_url" | tr -d '\r')"
+grep -q '^HTTP/1.1 206' <<< "$out" && grep -qi '^content-type: audio/mpeg$' <<< "$out" && grep -qi '^content-range: bytes 1000-50999/' <<< "$out" && ! grep -qi '^x-accel-redirect:' <<< "$out"
+report $? "eine datei des mitschnitts lässt sich in teilen abrufen" "$out"
+out="$(tools sh -c 'wc -c < /work/recorded.mp3; ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 /work/recorded.mp3' | tr '\n' ' ')"
+[ "$out" = '50000 mp3 ' ]
+report $? "die datei enthält den ton des senders" "$out"
+out="$(tools curl -s -o /dev/null -w '%{http_code}' "http://control:8080$file_url") $(tools curl -s -o /dev/null -w '%{http_code}' -H 'X-Accel-Redirect: /' "http://control:8080/recordings/")"
+grep -Eq '^401 (404|200)$' <<< "$out" && ! tools curl -s "http://control:8080/recordings/" | grep -qi 'index of'
+report $? "ohne anmeldung gibt es keine datei" "$out"
+# Ausschnitt von vier Sekunden: Die Oberfläche holt genau diese Bytes und fügt sie aneinander.
+span="$(printf '%s' "$day" | json '(lambda f, t: __import__("json").dumps({"from": (t.fromisoformat(f) + __import__("datetime").timedelta(seconds=2)).isoformat(), "to": (t.fromisoformat(f) + __import__("datetime").timedelta(seconds=6)).isoformat()}))(d["files"][-1]["from"], __import__("datetime").datetime)')"
+excerpt="$(api POST /api/stations/e2e/recording-excerpts "$span")"
+part="$(printf '%s' "$excerpt" | json '" ".join([str(len(d["parts"])), d["parts"][0]["url"], "%d-%d" % (d["parts"][0]["from_byte"], d["parts"][0]["to_byte"])])')"
+read -r parts part_url part_range <<< "$part"
+out="$(tools sh -c 'curl -s -b /work/cookies -o /work/excerpt.mp3 -r "$1" "http://control:8080$2"; ffprobe -v error -show_entries format=duration -of csv=p=0 /work/excerpt.mp3' sh "$part_range" "$part_url")"
+[ "$parts" = 1 ] && awk -v d="$out" 'BEGIN { exit !(d > 3.8 && d < 4.2) }'
+report $? "ein ausschnitt von vier sekunden ist vier sekunden lang" "$out sekunden, $excerpt"
+# Beim Ausrollen endet der Dienst auf das Signal von Docker, statt bis zur Frist (10 Sekunden) zu warten.
+started="$(date +%s)"; "${COMPOSE[@]}" stop recorder >/dev/null 2>&1; stopped=$(($(date +%s) - started))
+[ "$stopped" -lt 9 ]
+report $? "der mitschnitt endet auf das signal von docker" "$stopped sekunden"
+"${COMPOSE[@]}" start recorder >/dev/null 2>&1
+second_file() { [ "$(api GET "/api/stations/e2e/recordings?day=$recorded_day" | json 'len(d["files"])')" -ge 2 ]; }
+wait_for 40 second_file
+report $? "nach einem neustart schneidet er weiter mit"
 
 # Altadressen: alter Shoutcast-Port 8040 mit Pfad / spielt den Stream, die Statusseite gibt es dort automatisch.
 api POST /api/stations/e2e/aliases '{"port":8040,"path":"/","target_kind":"stream","stream":"mp3"}' >/dev/null

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rollen des Abbilds: web (Oberfläche und API), worker (Warteschlange), migrate (Datenbank), setup-code, sonst ein Befehl.
+# Rollen des Abbilds: web (Oberfläche und API), worker (Warteschlange), recorder (Mitschnitt), migrate (Datenbank), setup-code, sonst ein Befehl.
 set -eu
 
 # Prüft eine ganze Zahl aus der Umgebung gegen ihre Grenzen und bricht mit einer lesbaren Meldung ab.
@@ -33,6 +33,10 @@ case "${1:-web}" in
     # Endet nach WORKER_TIME_LIMIT Sekunden von selbst; der Container startet dann neu und lädt frischen Code.
     exec php bin/console messenger:consume async scheduler_default \
       --time-limit="${WORKER_TIME_LIMIT:-3600}" --memory-limit="${WORKER_MEMORY_LIMIT:-256M}" --no-interaction
+    ;;
+  recorder)
+    # Schneidet das Programm der Sender mit. Läuft ohne Zeitgrenze: Jeder Neustart verbindet sich neu mit Icecast.
+    exec php bin/console app:recorder --no-interaction
     ;;
   migrate)
     php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration

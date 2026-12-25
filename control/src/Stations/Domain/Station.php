@@ -91,6 +91,16 @@ class Station
     #[ORM\Column(options: ['default' => false])]
     private bool $soundEnabled = false;
 
+    /** Mitschnitt des Programms: an oder aus, der Stream (leer: die Plattform wählt) und die Tage (leer: die Vorgabe). */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $recordingEnabled = false;
+
+    #[ORM\Column(length: 40, nullable: true)]
+    private ?string $recordingStream = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $recordingDays = null;
+
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
     private \DateTimeImmutable $createdAt;
 
@@ -304,6 +314,28 @@ class Station
     public function setSoundEnabled(bool $enabled): void
     {
         $this->soundEnabled = $enabled;
+    }
+
+    public function isRecordingEnabled(): bool
+    {
+        return $this->recordingEnabled;
+    }
+
+    public function recordingStream(): ?string
+    {
+        return $this->recordingStream;
+    }
+
+    public function recordingDays(): ?int
+    {
+        return $this->recordingDays;
+    }
+
+    public function configureRecording(bool $enabled, ?string $stream, ?int $days): void
+    {
+        $this->recordingEnabled = $enabled;
+        $this->recordingStream = $stream;
+        $this->recordingDays = $days;
     }
 
     public function touch(\DateTimeImmutable $now): void

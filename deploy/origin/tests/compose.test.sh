@@ -27,8 +27,8 @@ out="$(q '.services.postgres.networks | keys | join(",")')"
 [ "$out" = db ]
 report $? "die datenbank liegt nur im netz db" "$out"
 out="$(q '[.services | to_entries[] | select(.value.networks != null and (.value.networks | has("db"))) | .key] | sort | join(",")')"
-[ "$out" = "control,migrate,postgres,worker" ]
-report $? "im netz db liegen nur datenbank, control, worker und migrate" "$out"
+[ "$out" = "control,migrate,postgres,recorder,worker" ]
+report $? "im netz db liegen nur datenbank, control, worker, mitschnitt und migrate" "$out"
 out="$(q '.networks.db.internal')"
 [ "$out" = true ]
 report $? "das netz db hat keinen weg nach außen" "$out"
@@ -39,8 +39,8 @@ out="$(q '.services.encoder.networks | keys | join(",")')"
 [ "$out" = encoding ]
 report $? "der encoder liegt nur im netz encoding" "$out"
 out="$(q '[.services | to_entries[] | select(.value.networks != null and (.value.networks | has("encoding"))) | .key] | sort | join(",")')"
-[ "$out" = "balancer,control,encoder,icecast,worker" ]
-report $? "im netz encoding liegen encoder, control, worker, icecast und verteiler" "$out"
+[ "$out" = "balancer,control,encoder,icecast,recorder,worker" ]
+report $? "im netz encoding liegen encoder, control, worker, mitschnitt, icecast und verteiler" "$out"
 out="$(q '.services.logrotate.network_mode')"
 [ "$out" = none ]
 report $? "logrotate hat kein netz" "$out"
@@ -52,7 +52,7 @@ out="$(q '[.services | to_entries[] | select((.value.security_opt // []) | index
 [ -z "$out" ]
 report $? "kein dienst darf neue rechte erlangen (no-new-privileges)" "ohne: $out"
 out="$(q '[.services | to_entries[] | select(.value.cap_add != null) | "\(.key)=\(.value.cap_add | sort | join("+"))"] | sort | join(" ")')"
-[ "$out" = "control=NET_BIND_SERVICE migrate=NET_BIND_SERVICE postgres=CHOWN+DAC_OVERRIDE+FOWNER+SETGID+SETUID traefik=NET_BIND_SERVICE worker=NET_BIND_SERVICE" ]
+[ "$out" = "control=NET_BIND_SERVICE migrate=NET_BIND_SERVICE postgres=CHOWN+DAC_OVERRIDE+FOWNER+SETGID+SETUID recorder=NET_BIND_SERVICE traefik=NET_BIND_SERVICE worker=NET_BIND_SERVICE" ]
 report $? "zusätzliche fähigkeiten nur dort, wo sie nötig sind" "$out"
 out="$(q '[.services | to_entries[] | select(.value.privileged == true) | .key] | join(",")')"
 [ -z "$out" ]
@@ -121,6 +121,23 @@ fi
 out="$(q '[.services.control, .services.worker] | map([.environment.BACKUP_ENABLED, (.volumes[] | select(.target == "/backup-state") | .read_only)] | join("|")) | join(" ")')"
 [ "$out" = "|true |true" ]
 report $? "ohne ziel wissen control und worker, dass es keine sicherung gibt" "$out"
+
+# Mitschnitt des Programms (Issue 178): Nur sein Dienst schreibt, control und worker lesen, die Sicherung lässt ihn aus.
+recordings() { printf '%s' "$1" | jq -r '[.services | to_entries[] | .key as $s | (.value.volumes // [])[] | select(.target == "/recordings") | "\($s):\(.type):\(.source):\(if .read_only then "ro" else "rw" end)"] | sort | join(" ")'; }
+out="$(recordings "$config")"
+[ "$out" = "control:volume:recordings:ro recorder:volume:recordings:rw worker:volume:recordings:ro" ]
+report $? "das volume des mitschnitts: recorder schreibt, control und worker lesen, sonst niemand" "$out"
+{ cat "$WORK/.env"; echo RECORDINGS_PATH=/mnt/aufnahmen; } > "$WORK/.env.recordings"
+if other="$(docker compose --env-file "$WORK/.env.recordings" -f "$COMPOSE_FILE_PATH" config --format json 2>&1)"; then
+  out="$(recordings "$other")"
+  [ "$out" = "control:bind:/mnt/aufnahmen:ro recorder:bind:/mnt/aufnahmen:rw worker:bind:/mnt/aufnahmen:ro" ]
+  report $? "RECORDINGS_PATH legt den mitschnitt in einen eigenen ordner" "$out"
+else
+  report 1 "RECORDINGS_PATH legt den mitschnitt in einen eigenen ordner" "${other##*$'\n'}"
+fi
+out="$(q '.services.recorder | [.command[0], (.init | tostring), .healthcheck.disable] | join(",")')"
+[ "$out" = "recorder,true,true" ]
+report $? "der mitschnitt läuft als eigener dienst und endet sofort auf das signal von docker" "$out"
 
 # Icecast läuft über ein Ausrollen weiter (Issue 158): deploy.sh nennt das Abbild mit seinem Digest; ohne Angabe gilt
 # das Tag der Version. deploy.sh fragt genau diese Zeile ab, deshalb zählt auch, dass nur Icecast genannt wird.

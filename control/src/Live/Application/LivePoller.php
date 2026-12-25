@@ -9,6 +9,7 @@ use App\Encoder\Application\SourceState;
 use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Player\Application\CoverLookup;
+use App\Recordings\Application\RecorderStatus;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
@@ -43,6 +44,7 @@ final readonly class LivePoller
         private SourceState $source,
         private SourceDownCheck $alerts,
         private CoverLookup $covers,
+        private RecorderStatus $recorder,
     ) {
     }
 
@@ -156,6 +158,12 @@ final readonly class LivePoller
             $path = parse_url((string) $source['listenurl'], \PHP_URL_PATH);
             if (\is_string($path)) {
                 $mounts[$path] = (int) ($source['listeners'] ?? 0);
+            }
+        }
+        // Icecast zählt auch den Mitschnitt der Plattform als Hörer.
+        foreach ($this->recorder->ownMounts($this->clock->now()) as $mount) {
+            if (isset($mounts[$mount])) {
+                $mounts[$mount] = max(0, $mounts[$mount] - 1);
             }
         }
 

@@ -265,6 +265,18 @@ a.bc-user__name:hover { text-decoration: underline; text-underline-offset: 3px; 
 .rp-usage__fields { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
 .rp-usage__fields > div { min-width: 0; }
 
+/* Mitschnitt ---------------------------------------------------------------------------------------------------------- */
+.rp-recording { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.rp-recording > p, .rp-recording .bc-alert { margin: 0; }
+.rp-recording__player { display: grid; gap: 10px; padding: 12px 16px; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius-sm); background: var(--bc-raised); }
+.rp-recording__player audio { width: 100%; }
+.rp-recording__player p { margin: 0; }
+.rp-recording__clock { font-weight: 700; color: var(--bc-text-loud); font-variant-numeric: tabular-nums; }
+.rp-recording__times { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
+.rp-recording__times > div { flex: 1 1 8.25rem; max-width: 12rem; min-width: 0; }
+.rp-recording__times > .rp-recording__day { flex-basis: 10.5rem; }
+.rp-recording progress { width: min(100%, 28rem); accent-color: var(--bc-track-on); }
+
 .rp-segment { display: flex; flex-wrap: wrap; gap: 6px; }
 .rp-segment button {
   min-height: 36px; padding: 6px 12px; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius-sm);

@@ -92,6 +92,27 @@ final class OverviewTest extends LiveTestCase
         }
     }
 
+    public function testOperatorsSeeAStalledRecording(): void
+    {
+        $station = $this->createStation('visador');
+        $this->login($this->createUser());
+        $without = $this->json('GET', '/api/overview');
+        self::assertNull($without['recording'], 'Ohne Mitschnitt gibt es nichts zu melden.');
+
+        $station = $this->em()->find(Station::class, $station->id()) ?? self::fail('Sender fehlt.');
+        $station->configureRecording(true, null, null);
+        // Eingeschaltet vor zwei Tagen, und noch immer ist kein Ton angekommen.
+        $station->touch(new \DateTimeImmutable('-2 days'));
+        $this->em()->flush();
+        $stalled = $this->json('GET', '/api/overview');
+        self::assertSame('error', $stalled['recording']['state']);
+        self::assertStringContainsString($station->name(), $stalled['recording']['message']);
+
+        $this->login($this->createUser('sender@example.org', false));
+        $member = $this->json('GET', '/api/overview');
+        self::assertNull($member['recording'], 'Den Stand des Servers sehen nur Betreiber.');
+    }
+
     public function testDisconnectedSourceAndStoppedEncoderAreADisturbanceWithLastAlert(): void
     {
         $station = $this->createStation('visador');

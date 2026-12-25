@@ -21,7 +21,7 @@ TRAEFIK_ENV_FILE="${DEPLOY_TRAEFIK_ENV_FILE:-$DIR/traefik.env}"
 REQUIRED_SERVICES=(traefik postgres control worker icecast encoder balancer logrotate vector)
 # Dienste aus fremden Abbildern und Dienste, deren Abbild die Plattform veröffentlicht (den Encoder baut der Server selbst).
 BASE_SERVICES=(traefik postgres logrotate vector)
-PUBLISHED_SERVICES=(migrate control worker icecast balancer)
+PUBLISHED_SERVICES=(migrate control worker recorder icecast balancer)
 BACKUP_FILE="$DIR/compose.backup.yaml"
 
 say() { printf '%s\n' "$*"; }
@@ -171,12 +171,36 @@ check_backup_image() {
   say "Hinweis: Das Abbild $ref gibt es nicht oder es ließ sich nicht holen. Version $version startet ohne die tägliche Sicherung auf dem anderen Server; sie setzt aus, bis eine Version mit ihr läuft."
 }
 
+# Kennt das Abbild von control den Mitschnitt? Er kam zusammen mit RECORDINGS_DIR. Beim Rückweg auf eine ältere Version
+# bleibt der Dienst aus, sonst startete er dort endlos neu. Liegt das Abbild noch nicht hier, zählt es als neu.
+recorder_supported() {
+  local version="$1" ref variables
+  ref="$(compose "$version" config --images recorder 2>/dev/null | grep '/radio-platform-control:' || true)"
+  [ -n "$ref" ] || return 0
+  variables="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$ref" 2>/dev/null)" || return 0
+  [[ $'\n'"$variables" == *$'\n'RECORDINGS_DIR=* ]]
+}
+
 # Startet die Dienste einer Version; Icecast bekommt vorher sein Abbild mit Digest.
 up() {
   local version="$1"; shift
+  local -a scale=()
   check_backup_image "$version"
   pin_icecast "$version"
-  compose "$version" up -d "$@"
+  if ! recorder_supported "$version"; then
+    scale=(--scale recorder=0)
+    say "Hinweis: Version $version kennt den Mitschnitt noch nicht. Er setzt aus, bis wieder eine Version mit ihm läuft; vorhandene Dateien bleiben liegen."
+  fi
+  compose "$version" up -d "${scale[@]}" "$@"
+}
+
+# Der Mitschnitt gehört nicht zu den Diensten, ohne die nichts sendet: Fehlt er, bleibt die neue Version trotzdem aktiv.
+check_recorder() {
+  local version="$1" lines
+  recorder_supported "$version" || return 0
+  lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
+  grep -Eq '^recorder running' <<< "$lines" \
+    || say "Hinweis: Der Mitschnitt (Dienst „recorder“) läuft nicht. Die Streams sind davon nicht betroffen; den Grund zeigt „docker compose logs recorder“."
 }
 
 # Abbilder einer Version mit ihren Tags, auch das von Icecast.
@@ -293,11 +317,23 @@ check_acme_alias() {
   fi
 }
 
+# Ablage des Mitschnitts: leer nimmt ein Docker-Volume, sonst ein Ordner auf dem Server, etwa auf einer eigenen Platte.
+check_recording_settings() {
+  local path
+  path="$(setting RECORDINGS_PATH "")"
+  [ -n "$path" ] || return 0
+  [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] \
+    || fail "RECORDINGS_PATH muss leer oder ein ganzer Pfad auf dem Server sein (Buchstaben, Ziffern, . _ - /), etwa /mnt/aufnahmen, ist aber „$path“."
+  [ -d "$path" ] \
+    || fail "Den Ordner $path aus RECORDINGS_PATH gibt es nicht. Ist die Platte eingehängt? Lege ihn sonst an: mkdir -p $path && chown 10002 $path"
+}
+
 render() {
   local raw ports=() listen="0.0.0.0:8080" range start end port front service ingest_legacy public ocaml traefik_ports=()
   check_stats_settings
   check_control_settings
   check_backup_settings
+  check_recording_settings
   raw="$(setting LEGACY_LISTENER_PORTS "")"
   range="$(setting ENCODER_PORT_RANGE 8100-8299)"
   start="${range%-*}"; end="${range#*-}"
@@ -415,8 +451,8 @@ check_compose() {
 # Speichergrenzen aus SERVICE_MEMORY_LIMITS („dienst=grenze“, durch Komma getrennt, etwa encoder=2g,postgres=512m).
 # Gedacht für Server, die die Plattform mit anderen Diensten teilen. Läuft in der aufrufenden Shell, damit ein Fehler
 # render abbricht.
-# REQUIRED_SERVICES enthält worker schon; migrate läuft nur beim Ausrollen.
-MEMORY_LIMIT_SERVICES="${REQUIRED_SERVICES[*]} migrate"
+# REQUIRED_SERVICES enthält worker schon; recorder ist fürs Senden entbehrlich, migrate läuft nur beim Ausrollen.
+MEMORY_LIMIT_SERVICES="${REQUIRED_SERVICES[*]} recorder migrate"
 declare -A MEMORY_LIMITS=()
 read_memory_limits() {
   local raw item name value items=()
@@ -615,6 +651,7 @@ deploy() {
   [ -n "$previous" ] && remember previous-version "$previous"
   remember current-version "$version"
   prune "$version"
+  check_recorder "$version"
   say "Version $version läuft."
 }
 

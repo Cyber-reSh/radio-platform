@@ -34,8 +34,13 @@ case "$args" in
   "build --help") echo "${MOCK_BUILD_HELP-      --resource stringArray          Resource limits for build}" ;;
   *" pg_dump "*) printf 'PGDMP-attrappe' ;;
   *" config --images icecast"*) echo "ghcr.io/x/radio-platform-icecast:$version" ;;
+  *" config --images recorder"*) echo "postgres:17"; echo "ghcr.io/x/radio-platform-control:$version" ;;
   *" config --images"*) for r in ghcr.io/x/radio-platform-control radio-platform-encoder; do echo "$r:$version"; done; echo "traefik:v3.6"
     [ -z "${MOCK_WITH_ICECAST:-}" ] || echo "${RADIO_ICECAST_IMAGE:-ghcr.io/x/radio-platform-icecast:$version}" ;;
+  "image inspect "*"Config.Env"*)
+    # Versionen aus MOCK_WITHOUT_RECORDER kennen den Mitschnitt noch nicht.
+    echo PATH=/usr/bin
+    [[ " ${MOCK_WITHOUT_RECORDER:-} " == *" ${args##*:} "* ]] || echo RECORDINGS_DIR=/recordings ;;
   "image inspect "*)
     [[ "$args" == *" ghcr.io/x/radio-platform-icecast:"* ]] || exit 1
     if [[ "$args" == *"Config.Labels"* ]]; then
@@ -61,7 +66,7 @@ case "$args" in
     for s in traefik postgres control icecast encoder balancer logrotate vector; do
       if [ "${MOCK_UNHEALTHY:-}" = "$version" ] && [ "$s" = control ]; then echo "$s running unhealthy"; else echo "$s running healthy"; fi
     done
-    echo "worker running " ;;
+    echo "worker running "; echo "recorder ${MOCK_RECORDER_STATE:-running} " ;;
 esac
 exit 0
 MOCK
@@ -282,12 +287,35 @@ report $? "bleibt traefik stehen, bleibt die ansage zu icecast" "$out"
 base_run >/dev/null; grep -q "^v=$keep_version pull --ignore-buildable$" "$WORK/calls.log"
 report $? "vorgabe: das ausrollen holt alle abbilder" "$(grep pull "$WORK/calls.log")"
 DEPLOY_UPDATE_BASE_IMAGES=0 base_run >/dev/null; pulled="$(sed -n "s/^v=$keep_version pull --ignore-buildable //p" "$WORK/calls.log")"
-[ "$pulled" = "migrate control worker icecast balancer" ]
+[ "$pulled" = "migrate control worker recorder icecast balancer" ]
 report $? "DEPLOY_UPDATE_BASE_IMAGES=0 holt nur die abbilder der plattform" "$(grep pull "$WORK/calls.log")"
 services="$(sed -n '/^services:/,/^networks:\|^volumes:/p' "$(dirname "$SCRIPT")/compose.yaml" | sed -nE 's/^  ([a-z-]+):$/\1/p' | sort | tr '\n' ' ')"
 known="$(printf '%s\n' $pulled encoder traefik postgres logrotate vector | sort | tr '\n' ' ')"
 [ -n "$services" ] && [ "$services" = "$known" ]
 report $? "jeder dienst aus compose.yaml ist als eigener oder fremder dienst bekannt" "compose: $services / deploy.sh: $known"
+
+# Mitschnitt (Issue 178): Steht sein Dienst, bleibt die neue Version aktiv und deploy.sh sagt es. Eine ältere Version
+# ohne Mitschnitt startet beim Rückweg ohne ihn.
+out="$(base_run)"
+! grep -q 'Mitschnitt' <<< "$out" && ! grep -q -- '--scale' "$WORK/calls.log"
+report $? "läuft der mitschnitt, sagt das ausrollen nichts dazu" "$out"
+out="$(MOCK_RECORDER_STATE=restarting base_run)"; rc=$?
+[ $rc -eq 0 ] && grep -q 'Hinweis: Der Mitschnitt (Dienst „recorder“) läuft nicht' <<< "$out" && grep -q 'läuft\.$' <<< "$out"
+report $? "ein stehender mitschnitt hält das ausrollen nicht an und wird gemeldet" "$out"
+out="$(MOCK_WITHOUT_RECORDER="$keep_version" base_run)"; rc=$?
+[ $rc -eq 0 ] && grep -q "^v=$keep_version up -d --scale recorder=0" "$WORK/calls.log" && grep -q "Version $keep_version kennt den Mitschnitt noch nicht" <<< "$out"
+report $? "eine version ohne mitschnitt startet ohne seinen dienst" "$out $(grep 'up -d' "$WORK/calls.log")"
+echo 'RECORDINGS_PATH=aufnahmen' >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?; [ $rc -ne 0 ] && grep -q 'RECORDINGS_PATH muss leer oder ein ganzer Pfad' <<< "$out"
+report $? "RECORDINGS_PATH ohne ganzen pfad wird erklärt" "$out"
+echo "RECORDINGS_PATH=$WORK/fehlt" >> "$WORK/.env"
+out="$(run render 2>&1)"; rc=$?; [ $rc -ne 0 ] && grep -q "Den Ordner $WORK/fehlt aus RECORDINGS_PATH gibt es nicht" <<< "$out"
+report $? "ein fehlender ordner für den mitschnitt wird erklärt" "$out"
+echo "RECORDINGS_PATH=$WORK/state" >> "$WORK/.env"
+run render > /dev/null 2>&1
+report $? "ein vorhandener ordner für den mitschnitt wird angenommen"
+echo 'RECORDINGS_PATH=' >> "$WORK/.env"
+
 out="$(DEPLOY_UPDATE_BASE_IMAGES=ja run status 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -q "DEPLOY_UPDATE_BASE_IMAGES muss 0" <<< "$out"
 report $? "DEPLOY_UPDATE_BASE_IMAGES=ja wird mit meldung abgelehnt" "$out"
@@ -354,7 +382,7 @@ fresh; out="$(run deploy 0.3.0 2>&1)"; rc=$?
 report $? "ohne digest gilt das tag der version" "$out"
 # Rückweg: DEPLOY_KEEP_ICECAST=0 nennt immer das Tag und fragt den Digest gar nicht erst ab.
 fresh; out="$(DEPLOY_KEEP_ICECAST=0 MOCK_ICECAST_DIGEST=$D1 MOCK_RUNNING_ICECAST="$ICE@sha256:$D1" run deploy 0.3.0 2>&1)"; rc=$?
-[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q 'image inspect' "$WORK/calls.log" && ! grep -q "Abbild von Icecast" <<< "$out"
+[ $rc -eq 0 ] && [ "$(pinned 'up -d')" = tag ] && ! grep -q 'image inspect.*radio-platform-icecast' "$WORK/calls.log" && ! grep -q "Abbild von Icecast" <<< "$out"
 report $? "DEPLOY_KEEP_ICECAST=0 startet icecast mit dem tag der version" "$out"
 out="$(DEPLOY_KEEP_ICECAST=ja run status 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -q "DEPLOY_KEEP_ICECAST muss 0 (Icecast startet bei jedem Ausrollen neu) oder 1 .* sein, ist aber „ja“" <<< "$out"
@@ -611,10 +639,10 @@ out="$(run render 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q "nennt encoder zweimal" <<< "$out"
 report $? "doppelter dienst bricht ab" "$out"
 # Jeder Dienst bekommt seine Grenze genau einmal, auch worker und migrate.
-echo 'SERVICE_MEMORY_LIMITS=traefik=1g,postgres=1g,control=1g,worker=1g,icecast=1g,encoder=1g,balancer=1g,logrotate=1g,vector=1g,migrate=1g' >> "$WORK/.env"
+echo 'SERVICE_MEMORY_LIMITS=traefik=1g,postgres=1g,control=1g,worker=1g,icecast=1g,encoder=1g,balancer=1g,logrotate=1g,vector=1g,recorder=1g,migrate=1g' >> "$WORK/.env"
 run render > /dev/null 2>&1
 dupes="$(grep -E '^  [a-z]+:$' "$WORK/ports.yaml" | sort | uniq -d)"
-[ -z "$dupes" ] && [ "$(grep -c 'mem_limit: 1g' "$WORK/ports.yaml")" = 10 ]
+[ -z "$dupes" ] && [ "$(grep -c 'mem_limit: 1g' "$WORK/ports.yaml")" = 11 ]
 report $? "alle dienste mit grenze stehen je einmal in der datei" "doppelt: $dupes $(cat "$WORK/ports.yaml")"
 # render lässt compose die Dateien prüfen; lehnt compose sie ab, bricht render mit dessen Meldung ab.
 echo 'SERVICE_MEMORY_LIMITS=' >> "$WORK/.env"

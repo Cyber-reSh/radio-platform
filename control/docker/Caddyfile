@@ -20,5 +20,18 @@
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 	header -Server
 
+	# Mitschnitt: control prüft, wer eine Datei bekommt, und nennt sie in X-Accel-Redirect. Caddy liefert sie dann selbst
+	# aus, auch in Teilen (Range), und der PHP-Worker ist sofort wieder frei.
+	intercept {
+		@recording header X-Accel-Redirect *
+		handle_response @recording {
+			root * {$RECORDINGS_DIR:/recordings}
+			rewrite * {resp.header.X-Accel-Redirect}
+			method GET
+			header -X-Accel-Redirect
+			file_server
+		}
+	}
+
 	php_server
 }

@@ -49,7 +49,8 @@ final readonly class DataRetention
             'verschickte Alarme' => $this->execute(
                 'DELETE FROM alerts_sent a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM alerts_sent n WHERE n.station_id = a.station_id AND n.kind = a.kind AND n.sent_at > a.sent_at)', 'retention.alert_days')
                 + $this->execute('DELETE FROM backup_alerts a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM backup_alerts n WHERE n.sent_at > a.sent_at)', 'retention.alert_days')
-                + $this->execute('DELETE FROM ingest_alerts a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM ingest_alerts n WHERE n.sent_at > a.sent_at)', 'retention.alert_days'),
+                + $this->execute('DELETE FROM ingest_alerts a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM ingest_alerts n WHERE n.sent_at > a.sent_at)', 'retention.alert_days')
+                + $this->execute('DELETE FROM recording_alerts a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM recording_alerts n WHERE n.sent_at > a.sent_at)', 'retention.alert_days'),
             'einzelne Verbindungen' => $this->execute('DELETE FROM stats_connections WHERE ended_at < ?', 'retention.connection_days'),
             'gescheiterte Aufgaben' => $this->failedMessages(),
             'Monate mit Hörsitzungen' => \count($this->partitions->dropBefore($this->clock->now()->modify('first day of this month')->modify(\sprintf('-%d months', $this->settings->int('retention.session_months'))))),

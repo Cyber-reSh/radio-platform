@@ -84,8 +84,10 @@ router.onError((error, to) => {
     : 'Die Seite ließ sich nicht öffnen. Lade sie neu; bleibt der Fehler, melde dich beim Betreiber.'
 })
 
-router.afterEach((to) => {
+router.afterEach((to, from) => {
   sessionStorage.removeItem('radio-chunk-reload')
+  // Ändert sich nur die Abfrage (Zeitraum, Tag), bleibt der Titel, den die Seite selbst gesetzt hat.
+  if (from.matched.length && to.path === from.path) return
   const name = session.meta?.platform_name ?? 'Radio-Plattform'
   document.title = to.meta.title ? `${to.meta.title} – ${name}` : name
 })

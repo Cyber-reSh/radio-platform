@@ -77,6 +77,14 @@ export interface ApiOptions {
   headers?: Record<string, string>
 }
 
+/** Fehler einer Antwort, die eine Datei liefern sollte: die Meldung der API, sonst eine passende zum Statuscode. */
+export async function apiFailure(response: Response): Promise<ApiError> {
+  const isJson = (response.headers.get('Content-Type') ?? '').includes('json')
+  const payload = isJson ? ((await response.json().catch(() => null)) as ApiErrorBody | null)?.error : undefined
+
+  return new ApiError(response.status, payload?.code ?? `http_${response.status}`, payload?.message ?? statusMessage(response.status))
+}
+
 /** Lädt eine Datei mit eigenen Kopfzeilen als Blob, etwa PDF oder Logo hinter dem Token eines Links. */
 export async function apiBlob(path: string, headers: Record<string, string> = {}): Promise<Blob> {
   let response: Response
@@ -85,11 +93,7 @@ export async function apiBlob(path: string, headers: Record<string, string> = {}
   } catch {
     throw new ApiError(0, 'network', 'Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuch es noch einmal.')
   }
-  if (!response.ok) {
-    const isJson = (response.headers.get('Content-Type') ?? '').includes('json')
-    const payload = isJson ? ((await response.json().catch(() => null)) as ApiErrorBody | null)?.error : undefined
-    throw new ApiError(response.status, payload?.code ?? `http_${response.status}`, payload?.message ?? statusMessage(response.status))
-  }
+  if (!response.ok) throw await apiFailure(response)
 
   return response.blob()
 }
