@@ -74,3 +74,10 @@ target "eas" {
   cache-from = cache_from(["eas"])
   cache-to   = cache_to("eas")
 }
+# Lastgenerator für deploy/edge/tests/scale.sh; bleibt auf dem Rechner, der den Lasttest fährt.
+target "loadgen" {
+  dockerfile = "loadgen/Dockerfile"
+  tags       = ["radio-platform-loadgen:${TAG}"]
+  cache-from = cache_from(["loadgen"])
+  cache-to   = cache_to("loadgen")
+}

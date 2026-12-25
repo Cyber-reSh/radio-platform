@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["balancer", "control-client", "eas", "encoder-agent", "nss", "nss-proto", "standby-feeder"]
+members = ["balancer", "control-client", "eas", "encoder-agent", "loadgen", "nss", "nss-proto", "standby-feeder"]
 
 [workspace.package]
 edition = "2021"
