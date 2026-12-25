@@ -91,6 +91,11 @@ Jeder Stream des Players trägt `?src=<kennung>`. Die Statistik zeigt die Hörer
 welche Seite gehört wird. Statt der Hörer-Adresse kann der Player eine eigene Domain des Senders nutzen, sobald DNS und
 Zertifikat dort geprüft sind.
 
+Die Aufteilung „Webseiten“ im Reiter „Statistik“ zählt Sitzungen und Hördauer je Webseite, auf der ein Player eingebaut
+ist. Der Player nennt ihren Namen beim Start, auch aus seinem eigenen Fenster. Gespeichert wird nur der Name, etwa
+`beispiel.de`; `www.` und `m.` fallen weg (Einstellung `stats.site_prefixes`). Apps, Radiogeräte und direkte Links
+stehen als „direkt oder unbekannt“.
+
 Unter „Hörgewohnheiten“ steht im Reiter „Statistik“, zu welcher Uhrzeit, wie lange und worüber gehört wird: nach Gerät,
 Player, Verbreitungsweg oder Stream, für alle Tage, Montag bis Freitag oder das Wochenende, auch als CSV.
 

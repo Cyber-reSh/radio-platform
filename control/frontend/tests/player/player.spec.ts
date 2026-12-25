@@ -358,6 +358,32 @@ describe('Player: Laden und Pegel', () => {
     vi.stubGlobal('open', open)
     const el = mount({ form: 'button' })
     q<HTMLButtonElement>(el, '.play').click()
-    expect(open).toHaveBeenCalledWith(config().popup_url, `radio-player-${config().id}`, 'popup,width=400,height=720')
+    expect(open).toHaveBeenCalledWith(`${config().popup_url}?site=${location.hostname}`, `radio-player-${config().id}`, 'popup,width=400,height=720')
+  })
+})
+
+describe('Player: Webseite für die Statistik (#179)', () => {
+  const start = (el: RadioPlayer): URL => {
+    let started = ''
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { started = this.src; return Promise.resolve() })
+    q<HTMLButtonElement>(el, '.play').click()
+    return new URL(started)
+  }
+  afterEach(() => history.replaceState(null, '', '/'))
+
+  it('nennt beim Start die Webseite, auf der er eingebaut ist', () => {
+    const url = start(mount({ form: 'card' }))
+    expect(url.searchParams.get('site')).toBe(location.hostname)
+    expect(url.searchParams.get('src')).toBe(new URL(config().streams['aac-high']!.url).searchParams.get('src'))
+  })
+
+  it('gibt im eigenen Fenster die Webseite weiter, die es geöffnet hat', () => {
+    history.replaceState(null, '', '/player/1?site=zeitung.test')
+    expect(start(mount({}, 'popup')).searchParams.get('site')).toBe('zeitung.test')
+  })
+
+  it('nennt im direkt geöffneten Fenster keine Webseite', () => {
+    history.replaceState(null, '', '/player/1')
+    expect(start(mount({}, 'popup')).searchParams.has('site')).toBe(false)
   })
 })

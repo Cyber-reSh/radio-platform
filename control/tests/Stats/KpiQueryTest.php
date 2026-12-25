@@ -119,6 +119,35 @@ final class KpiQueryTest extends ApiTestCase
         self::assertSame([1, 2], array_column($players, 'sessions'), 'A begann am 30.11.');
     }
 
+    /** Zwei Webseiten mit eingebettetem Player (Issue 179): B hörte über die Zeitung, C und D über die Senderseite. */
+    public function testSitesCountTheirSessions(): void
+    {
+        $this->statsDb()->executeStatement("UPDATE stats_sessions SET site = 'zeitung.test' WHERE listener_key LIKE 'b%'");
+        $this->statsDb()->executeStatement("UPDATE stats_sessions SET site = 'visador.test' WHERE started_at >= '2026-12-01 10:00:00+01'");
+        $sites = $this->kpis()->rows($this->filter('2026-12-01', '2026-12-02'), 'site');
+        self::assertSame(['visador.test', 'zeitung.test', ''], array_column($sites, 'site'));
+        self::assertSame([2, 1, 0], array_column($sites, 'sessions'), 'E zählt nicht, A begann am 30.11.');
+        self::assertSame([5460, 1800, 1200], array_column($sites, 'listening_seconds'));
+
+        $web = $this->kpis()->rows($this->filter('2026-12-01', '2026-12-02', channel: 'web'), 'site');
+        self::assertSame(['visador.test', ''], array_column($web, 'site'), 'Der Filter nach dem Weg gilt auch hier.');
+    }
+
+    /** Aus den Adressen bisheriger Sitzungen übernimmt die Migration den Namen der Webseite. */
+    public function testMigrationFillsSitesOfStoredSessions(): void
+    {
+        $referers = ['a' => 'https://www.Visador.test/live?x=1', 'b' => 'http://zeitung.test:8080', 'c' => 'http://192.168.1.20/radio', 'd' => 'android-app://com.example/'];
+        foreach ($referers as $listener => $referer) {
+            $this->statsDb()->executeStatement('UPDATE stats_sessions SET referer = ?, site = NULL WHERE listener_key LIKE ?', [$referer, $listener.'%']);
+        }
+        require_once \dirname(__DIR__, 2).'/migrations/Version20261225000006.php';
+        $this->statsDb()->executeStatement(\sprintf(\DoctrineMigrations\Version20261225000006::FILL, 'stats_sessions'));
+        self::assertSame(
+            ['a' => 'visador.test', 'b' => 'zeitung.test', 'c' => null, 'd' => null],
+            $this->statsDb()->fetchAllKeyValue('SELECT DISTINCT left(listener_key, 1) AS listener, site FROM stats_sessions ORDER BY 1'),
+        );
+    }
+
     public function testPreviousPeriodAndYear(): void
     {
         $filter = $this->filter('2026-12-01', '2026-12-02');

@@ -12,6 +12,8 @@ final readonly class Classification
         public ?string $device,
         /** Grund, warum der Abruf nicht zählt (Classifier::EXCLUDED_*), sonst null. */
         public ?string $excludedReason,
+        /** Name der Webseite, über die jemand hört; null bei Apps, Geräten und direkten Links. */
+        public ?string $site = null,
     ) {
     }
 }

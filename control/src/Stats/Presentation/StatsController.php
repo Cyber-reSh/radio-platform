@@ -29,7 +29,7 @@ final readonly class StatsController
     private const WEEKDAYS = [1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag', 5 => 'Freitag', 6 => 'Samstag', 7 => 'Sonntag'];
     private const CSV_COLUMNS = [
         'period' => 'Zeitraum', 'weekday' => 'Wochentag', 'hour' => 'Stunde', 'country' => 'Land', 'region' => 'Region',
-        'city' => 'Stadt', 'channel' => 'Verbreitungsweg', 'stream' => 'Stream', 'player' => 'Player', 'device' => 'Gerät',
+        'city' => 'Stadt', 'channel' => 'Verbreitungsweg', 'stream' => 'Stream', 'player' => 'Player', 'device' => 'Gerät', 'site' => 'Webseite',
         'sessions' => 'Sitzungen', 'listening_seconds' => 'Hörstunden', 'average_duration_seconds' => 'Durchschnittliche Hördauer (Minuten)',
         'average_concurrent' => 'Gleichzeitige Hörer im Durchschnitt', 'peak_concurrent' => 'Gleichzeitige Hörer in der Spitze',
         'share_percent' => 'Anteil an den Hörstunden (%)', 'show' => 'Sendung', 'occurrences' => 'Termine',
@@ -271,6 +271,7 @@ final readonly class StatsController
             'average_listeners' => number_format((float) $value, 1, ',', ''),
             'hour', 'strongest_hour' => \sprintf('%02d:00', (int) $value),
             'country', 'region', 'city', 'channel', 'stream', 'player', 'device', 'artist', 'title' => $value === '' ? 'unbekannt' : (string) $value,
+            'site' => $value === '' ? 'direkt oder unbekannt' : (string) $value,
             default => (string) $value,
         };
     }

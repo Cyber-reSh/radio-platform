@@ -96,6 +96,8 @@ describe('Statistik', () => {
     expect(formatDuration(3725)).toBe('1 Std. 02 Min.')
     expect(rowLabel({ sessions: 1, listening_seconds: 1, channel: 'web' }, 'channel', { web: 'Web-Player' })).toBe('Web-Player')
     expect(rowLabel({ sessions: 1, listening_seconds: 1, city: '', region: '' }, 'city')).toBe('unbekannt')
+    expect(rowLabel({ sessions: 1, listening_seconds: 1, site: 'zeitung.test' }, 'site')).toBe('zeitung.test')
+    expect(rowLabel({ sessions: 1, listening_seconds: 1, site: '' }, 'site')).toBe('direkt oder unbekannt')
   })
 
   it('zeigt einen Hinweis, wenn der Zeitraum keine Hördaten hat', async () => {

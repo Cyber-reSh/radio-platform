@@ -9,7 +9,7 @@ use App\Settings\Application\SettingsRegistry;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
- * Ordnet einen Abruf ein: Verbreitungsweg, Player, Gerät und ob er zählt. Alle Regeln kommen aus den Einstellungen
+ * Ordnet einen Abruf ein: Verbreitungsweg, Player, Gerät, Webseite und ob er zählt. Alle Regeln kommen aus den Einstellungen
  * (stats.platform_patterns, stats.player_patterns, stats.device_patterns, stats.bot_patterns, stats.bot_exceptions,
  * stats.excluded_asns, stats.excluded_networks); sie ändert nur der Betrieb.
  */
@@ -19,7 +19,7 @@ final readonly class Classifier
     public const EXCLUDED_ASN = 'asn';
     public const EXCLUDED_NETWORK = 'network';
 
-    public function __construct(private SettingsRegistry $settings, private PlayerSources $players)
+    public function __construct(private SettingsRegistry $settings, private PlayerSources $players, private ListeningSite $sites)
     {
     }
 
@@ -32,6 +32,7 @@ final readonly class Classifier
             player: self::firstMatch($this->settings->list('stats.player_patterns'), $agent),
             device: self::firstMatch($this->settings->list('stats.device_patterns'), $agent),
             excludedReason: $this->excluded($access, $geo, $agent),
+            site: $this->sites->of($access),
         );
     }
 

@@ -504,6 +504,9 @@ Zugriffsprotokolls entfernt `logrotate` nach `LOG_RETENTION_DAYS`.
   Verbindung. Die Oberfläche steht nicht darin; von den Kopfzeilen bleiben nur User-Agent und Referer.
 - `logrotate` dreht die Datei alle `LOG_ROTATE_INTERVAL` Sekunden und entfernt gedrehte Dateien nach
   `LOG_RETENTION_DAYS` Tagen. Nur diese Dateien enthalten IP-Adressen; control speichert keine.
+- Von der Webseite, über die jemand hört, speichert control nur den Namen, etwa `beispiel.de`. Der Player nennt ihn
+  beim Start im Parameter `site`; fehlt die Angabe, gilt der Referer. Pfad und Parameter der Seite verwirft control
+  beim Lesen der Zeile. Der Name bleibt so lange wie die Verbindung und die Sitzung, siehe „Wie lange Daten bleiben“.
 - `vector` liefert jede Zeile an control (`INGEST_TOKEN`). Antwortet control nicht, puffert Vector bis
   `VECTOR_BUFFER_MAX_BYTES` im Volume `vector-data` und liefert nach. Das gilt auch, wenn control die Lieferung wegen
   eines falschen Tokens oder zu vieler Zeilen ablehnt. User-Agent, Referer und Pfad kürzt Vector auf
