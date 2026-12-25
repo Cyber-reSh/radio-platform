@@ -21,17 +21,17 @@ http:
       rule: PathPrefix(`/`) && !PathPrefix(`/admin`) && !PathRegexp(`{{ env "EDGE_BLOCKED_PATH_REGEX" }}`)
       entryPoints: [web]
       service: icecast
-    # HLS: Segmente mit signiertem Link aus dem Zwischenspeicher dieses Servers. Auch diese Abrufe stehen im
-    # Zugriffsprotokoll; aus Sitzungsschlüssel, Weg und Player in der Adresse baut die Statistik die Hörsitzungen.
+    # HLS und Video: Segmente mit signiertem Link aus dem Zwischenspeicher dieses Servers. Auch diese Abrufe stehen im
+    # Zugriffsprotokoll; aus Sitzungsschlüssel, Weg und Player in der Adresse baut die Statistik die Sitzungen.
     hls:
-      rule: PathPrefix(`/hls/`)
+      rule: PathPrefix(`/hls/`) || PathPrefix(`/video/`)
       priority: 1000
       entryPoints: [websecure]
       service: hls-cache
       middlewares: [hsts]
       tls: {}
     hls-http:
-      rule: PathPrefix(`/hls/`)
+      rule: PathPrefix(`/hls/`) || PathPrefix(`/video/`)
       priority: 1000
       entryPoints: [web]
       service: hls-cache

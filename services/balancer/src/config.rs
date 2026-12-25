@@ -28,13 +28,14 @@ pub struct Config {
     pub edge: crate::edge::EdgeSettings,
     /// Edge-Server für Hörer aus Consul (CONSUL_HTTP_ADDR, BALANCER_EDGE_*).
     pub edges: crate::edge_pool::EdgePoolSettings,
-    /// Volume und Schlüssel für HLS (HLS_ROOT, HLS_SIGNING_KEY).
+    /// Volumes und Schlüssel für HLS und Video (HLS_ROOT, VIDEO_ROOT, HLS_SIGNING_KEY).
     pub hls: crate::hls::HlsSettings,
 }
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 /// Vorgabe für den Ordner, in den der Encoder HLS schreibt.
 pub const DEFAULT_HLS_ROOT: &str = "/hls";
+pub const DEFAULT_VIDEO_ROOT: &str = "/video";
 /// Kürzester Schlüssel für die Signatur der Segmentlinks.
 pub const HLS_SIGNING_KEY_MIN: usize = 32;
 /// Vorgabe für vertraute Proxys: die privaten Netze, in denen Traefik und der Verteiler miteinander sprechen.
@@ -215,8 +216,15 @@ impl Config {
                 ));
             }
         }
+        let video_root = get("VIDEO_ROOT").unwrap_or_else(|| DEFAULT_VIDEO_ROOT.into());
+        if !video_root.starts_with('/') {
+            return Err(format!(
+                "VIDEO_ROOT muss ein ganzer Pfad sein, etwa {DEFAULT_VIDEO_ROOT}, ist aber „{video_root}“."
+            ));
+        }
         let hls = crate::hls::HlsSettings {
             root: PathBuf::from(hls_root),
+            video_root: PathBuf::from(video_root),
             key: hls_key.map(String::into_bytes),
         };
 

@@ -178,6 +178,17 @@ async fn respond(state: &AppState, request: Request) -> Response {
             variant,
             file,
         }) => hls_segment(state, &table, &station, &variant, &file, raw_query).await,
+        Some(Target::VideoMaster { station }) => {
+            video_master(state, &table, &station, raw_query).await
+        }
+        Some(Target::VideoMedia { station, variant }) => {
+            video_media(state, &table, &host, &station, &variant, raw_query).await
+        }
+        Some(Target::VideoSegment {
+            station,
+            variant,
+            file,
+        }) => video_segment(state, &table, &station, &variant, &file, raw_query).await,
         Some(Target::Status {
             station,
             format,
@@ -331,6 +342,174 @@ fn hls_master(state: &AppState, table: &RoutingTable, station: &str, query: &str
     ))
 }
 
+/// Hauptliste eines Senders mit Video: die Liste der Annahme, je Qualität mit der Adresse ihrer Medienliste und einem
+/// neuen Sitzungsschlüssel. Kam seit einer Listenlänge kein Segment mehr, überträgt der Sender nicht.
+async fn video_master(
+    state: &AppState,
+    table: &RoutingTable,
+    station: &str,
+    query: &str,
+) -> Response {
+    if state.hls.key.is_none() {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    }
+    let root = &state.hls.video_root;
+    let source = match crate::hls_files::read_video_master(root, station).await {
+        Ok(source) => source,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return text(StatusCode::NOT_FOUND, crate::hls::VIDEO_OFFLINE);
+        }
+        Err(e) => {
+            warn!("Die Hauptliste für Video von {station} ist nicht lesbar: {e}. Prüfe das Volume für Video im Verteiler.");
+            return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+        }
+    };
+    let variants = crate::hls::video_master_variants(&source);
+    let window = Duration::from_secs(table.hls_settings.segment_max_age());
+    match crate::hls_files::video_list_age(root, station, variants).await {
+        Some(age) if age <= window => {}
+        _ => return text(StatusCode::NOT_FOUND, crate::hls::VIDEO_OFFLINE),
+    }
+    let Some(session) = crate::hls::new_session() else {
+        warn!("Das System liefert keinen Zufall für den Sitzungsschlüssel der Hauptliste von {station}.");
+        return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    };
+    hls_playlist(crate::hls::rewrite_video_master(
+        &source,
+        &session,
+        &crate::hls::carried_query(query),
+    ))
+}
+
+/// Medienliste einer Qualität mit Bild, je Segment mit signiertem Link wie beim Hörfunk.
+async fn video_media(
+    state: &AppState,
+    table: &RoutingTable,
+    host: &str,
+    station: &str,
+    variant: &str,
+    query: &str,
+) -> Response {
+    let Some(key) = &state.hls.key else {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    };
+    let source = match crate::hls_files::read_video_playlist(
+        &state.hls.video_root,
+        station,
+        variant,
+    )
+    .await
+    {
+        Ok(source) => source,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return text(StatusCode::NOT_FOUND, crate::hls::VIDEO_OFFLINE);
+        }
+        Err(e) => {
+            warn!("Die Liste für Video {station}/{variant} ist nicht lesbar: {e}. Prüfe das Volume für Video im Verteiler.");
+            return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+        }
+    };
+    let Some((session, base, expires)) =
+        media_link_parts(state, table, host, station, variant, query)
+    else {
+        return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    };
+    let carried = crate::hls::carried_query(query);
+    hls_playlist(crate::hls::rewrite_video_playlist(&source, &base, |path| {
+        format!(
+            "session={session}&expires={expires}&signature={}{carried}",
+            crate::hls::sign(key, path, &session, expires)
+        )
+    }))
+}
+
+/// Segment mit Bild aus dem Volume der Annahme, nur mit gültigem Link.
+async fn video_segment(
+    state: &AppState,
+    table: &RoutingTable,
+    station: &str,
+    variant: &str,
+    file: &str,
+    query: &str,
+) -> Response {
+    let Some(key) = &state.hls.key else {
+        return text(StatusCode::NOT_FOUND, NOT_FOUND);
+    };
+    let path = crate::hls::video_segment_path(station, variant, file);
+    if let Some(refusal) = link_refusal(key, &path, query) {
+        return refusal;
+    }
+    match crate::hls_files::read_video_segment(&state.hls.video_root, station, variant, file).await
+    {
+        Ok(data) => segment_response(table, crate::hls::VIDEO_SEGMENT_CONTENT_TYPE, data),
+        // Die Annahme hat das Segment schon entfernt, oder es gab es nie.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            text(StatusCode::NOT_FOUND, NOT_FOUND)
+        }
+        Err(e) => {
+            warn!("Das Segment {path} ist nicht lesbar: {e}. Prüfe das Volume für Video im Verteiler.");
+            text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
+        }
+    }
+}
+
+/// Sitzungsschlüssel, Ziel der Segmentlinks und Frist für eine Medienliste. Ohne brauchbaren Sitzungsschlüssel
+/// bekommt der Abruf einen neuen: So spielt die Liste einer Qualität auch allein. `None`, wenn das System keinen
+/// Zufall liefert.
+fn media_link_parts(
+    state: &AppState,
+    table: &RoutingTable,
+    host: &str,
+    station: &str,
+    variant: &str,
+    query: &str,
+) -> Option<(String, SegmentBase, u64)> {
+    let session = match crate::hls::query_value(query, "session") {
+        Some(session) if crate::hls::valid_session(session) => session.to_owned(),
+        _ => crate::hls::new_session()?,
+    };
+    let base = SegmentBase {
+        base_url: state
+            .edges
+            .pick(Instant::now())
+            .unwrap_or_else(|| format!("https://{}", normalize(host, "/").0)),
+        station: station.to_owned(),
+        variant: variant.to_owned(),
+    };
+    let expires = unix_now().saturating_add(table.hls_settings.link_ttl_seconds);
+    Some((session, base, expires))
+}
+
+/// Prüft Sitzungsschlüssel, Frist und Signatur eines Segmentlinks. `Some` ist die Ablehnung für den Abrufer.
+fn link_refusal(key: &[u8], path: &str, query: &str) -> Option<Response> {
+    let checked = match (
+        crate::hls::query_value(query, "session"),
+        crate::hls::query_value(query, "expires").and_then(crate::hls::parse_expires),
+        crate::hls::query_value(query, "signature"),
+    ) {
+        (Some(session), Some(expires), Some(signature)) if crate::hls::valid_session(session) => {
+            crate::hls::verify(key, path, session, expires, signature, unix_now())
+        }
+        _ => Err(LinkError::Invalid),
+    };
+    match checked {
+        Ok(()) => None,
+        Err(LinkError::Expired) => Some(text(StatusCode::FORBIDDEN, crate::hls::LINK_EXPIRED)),
+        Err(LinkError::Invalid) => Some(text(StatusCode::FORBIDDEN, crate::hls::LINK_INVALID)),
+    }
+}
+
+/// Ein Segment darf so lange in Zwischenspeichern liegen, wie die Wiedergabeliste lang ist.
+fn segment_response(table: &RoutingTable, content_type: &'static str, data: Vec<u8>) -> Response {
+    let cache = format!("public, max-age={}", table.hls_settings.segment_max_age());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, cache)
+        .body(Body::from(data))
+        .unwrap_or_else(|_| text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE))
+}
+
 /// Medienliste einer Qualität: die Liste des Encoders, je Segment mit signiertem Link auf einen Edge-Server mit freier
 /// Bandbreite, sonst auf die Adresse, unter der die Liste abgerufen wurde.
 async fn hls_media(
@@ -354,23 +533,11 @@ async fn hls_media(
             return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
         }
     };
-    // Ohne brauchbaren Sitzungsschlüssel bekommt der Abruf einen neuen: So spielt die Liste einer Qualität auch allein.
-    let session = match crate::hls::query_value(query, "session") {
-        Some(session) if crate::hls::valid_session(session) => session.to_owned(),
-        _ => match crate::hls::new_session() {
-            Some(session) => session,
-            None => return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE),
-        },
+    let Some((session, base, expires)) =
+        media_link_parts(state, table, host, station, variant, query)
+    else {
+        return text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
     };
-    let base = SegmentBase {
-        base_url: state
-            .edges
-            .pick(Instant::now())
-            .unwrap_or_else(|| format!("https://{}", normalize(host, "/").0)),
-        station: station.to_owned(),
-        variant: variant.to_owned(),
-    };
-    let expires = unix_now().saturating_add(table.hls_settings.link_ttl_seconds);
     let carried = crate::hls::carried_query(query);
     hls_playlist(crate::hls::rewrite_media_playlist(&source, &base, |path| {
         format!(
@@ -393,31 +560,11 @@ async fn hls_segment(
         return text(StatusCode::NOT_FOUND, NOT_FOUND);
     };
     let path = crate::hls::segment_path(station, variant, file);
-    let checked = match (
-        crate::hls::query_value(query, "session"),
-        crate::hls::query_value(query, "expires").and_then(crate::hls::parse_expires),
-        crate::hls::query_value(query, "signature"),
-    ) {
-        (Some(session), Some(expires), Some(signature)) if crate::hls::valid_session(session) => {
-            crate::hls::verify(key, &path, session, expires, signature, unix_now())
-        }
-        _ => Err(LinkError::Invalid),
-    };
-    match checked {
-        Ok(()) => {}
-        Err(LinkError::Expired) => return text(StatusCode::FORBIDDEN, crate::hls::LINK_EXPIRED),
-        Err(LinkError::Invalid) => return text(StatusCode::FORBIDDEN, crate::hls::LINK_INVALID),
+    if let Some(refusal) = link_refusal(key, &path, query) {
+        return refusal;
     }
     match crate::hls_files::read_segment(&state.hls.root, station, variant, file).await {
-        Ok(data) => {
-            let cache = format!("public, max-age={}", table.hls_settings.segment_max_age());
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, crate::hls::SEGMENT_CONTENT_TYPE)
-                .header(header::CACHE_CONTROL, cache)
-                .body(Body::from(data))
-                .unwrap_or_else(|_| text(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE))
-        }
+        Ok(data) => segment_response(table, crate::hls::SEGMENT_CONTENT_TYPE, data),
         // Der Encoder hat das Segment schon entfernt, oder es gab es nie.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             text(StatusCode::NOT_FOUND, NOT_FOUND)

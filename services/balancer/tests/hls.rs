@@ -7,7 +7,7 @@ use balancer::edge::EdgeCache;
 use balancer::edge_pool::{EdgePool, EdgeServer};
 use balancer::hls::{
     master_playlist, rewrite_media_playlist, sign, verify, HlsSettings, LinkError, SegmentBase,
-    LINK_EXPIRED, LINK_INVALID,
+    LINK_EXPIRED, LINK_INVALID, VIDEO_OFFLINE,
 };
 use balancer::http::{router, upstream_client, AppState, NOT_FOUND};
 use balancer::proxy_protocol::Cidr;
@@ -210,6 +210,7 @@ async fn balancer(
         edges: pool,
         hls: Arc::new(HlsSettings {
             root: root.to_path_buf(),
+            video_root: root.join("video"),
             key: key.map(|k| k.as_bytes().to_vec()),
         }),
     }))
@@ -932,4 +933,396 @@ async fn fixed_links_are_judged_like_on_the_edges() {
     let answer = get(addr, OUT_HOST, &changed).await;
     assert_eq!(answer.status, 403);
     assert_eq!(answer.body, LINK_INVALID);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Video: Die Annahme (ffmpeg) schreibt je Sender die Hauptliste master.m3u8 und je Qualität einen Ordner mit index.m3u8
+// und den Segmenten in ein eigenes Volume (VIDEO_ROOT). Zuschauer bekommen beides unter /video/ auf der Adresse des
+// Senders, mit denselben Sitzungsschlüsseln und Signaturen wie beim Hörfunk.
+
+const VIDEO_MASTER: &str = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-STREAM-INF:BANDWIDTH=3440800,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\"\n720p/index.m3u8\n\n#EXT-X-STREAM-INF:BANDWIDTH=1460800,RESOLUTION=854x480,CODECS=\"avc1.64001e,mp4a.40.2\"\n480p/index.m3u8\n\n";
+const VIDEO_MEDIA: &str = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXTINF:4.000000,\n6.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000000,\n7.ts\n#EXTINF:2.400000,\n../480p/7.ts\n#EXTINF:4.000000,\n8.aac\n";
+
+/// Ordner, wie ihn die Annahme schreibt, unter `<root>/video`; dazu eine halb geschriebene und eine fremde Datei.
+fn video_root(root: &Path) {
+    let base = root.join("video/visador");
+    for (variant, size) in [("720p", "gross"), ("480p", "klein")] {
+        std::fs::create_dir_all(base.join(variant)).unwrap();
+        std::fs::write(base.join(variant).join("index.m3u8"), VIDEO_MEDIA).unwrap();
+        for number in [6, 7] {
+            std::fs::write(
+                base.join(variant).join(format!("{number}.ts")),
+                format!("bild-{size}-{number}"),
+            )
+            .unwrap();
+        }
+        std::fs::write(base.join(variant).join("8.ts.tmp"), "halb").unwrap();
+    }
+    std::fs::write(base.join("master.m3u8"), VIDEO_MASTER).unwrap();
+    std::fs::write(base.join(".online"), "").unwrap();
+    std::fs::write(root.join("video/secret.ts"), "fremd").unwrap();
+}
+
+fn video_table(link_ttl: u64) -> RoutingTable {
+    RoutingTable {
+        video: vec!["visador".into()],
+        ..table(link_ttl)
+    }
+}
+
+/// Setzt die Änderungszeit aller Listen eines Senders zurück: So sieht der Ordner aus, wenn kein Bild mehr kommt.
+fn age_video_lists(root: &Path, seconds: u64) {
+    let then = SystemTime::now() - Duration::from_secs(seconds);
+    for variant in ["720p", "480p"] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(root.join("video/visador").join(variant).join("index.m3u8"))
+            .unwrap();
+        file.set_modified(then).unwrap();
+    }
+}
+
+#[test]
+fn video_settings_and_table() {
+    assert_eq!(config().hls.video_root, Path::new("/video"));
+    let set = config_with(&[("VIDEO_ROOT", "/srv/video")]).unwrap().hls;
+    assert_eq!(set.video_root, Path::new("/srv/video"));
+    assert_eq!(
+        config_with(&[("VIDEO_ROOT", "video")]).unwrap_err(),
+        "VIDEO_ROOT muss ein ganzer Pfad sein, etwa /video, ist aber „video“."
+    );
+
+    let older: RoutingTable = serde_json::from_str(
+        r#"{"version":"v0","origin_url":"https://origin.radio.example","streams":[]}"#,
+    )
+    .unwrap();
+    assert!(
+        older.video.is_empty(),
+        "eine ältere Steuerung nennt kein Video"
+    );
+    let newer: RoutingTable = serde_json::from_str(
+        r#"{"version":"v1","origin_url":"https://origin.radio.example","streams":[],"video":["visador"]}"#,
+    )
+    .unwrap();
+    assert!(newer.has_video("visador"));
+    assert!(!newer.has_video("wismar"));
+}
+
+#[tokio::test]
+async fn video_master_lists_resolutions() {
+    let root = hls_root();
+    video_root(root.path());
+    let addr = balancer(video_table(120), &[], root.path(), Some(KEY)).await;
+    let answer = get(addr, OUT_HOST, "/video/live.m3u8?src=web&player=p1&fremd=x").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.content_type, "application/vnd.apple.mpegurl");
+    assert_eq!(answer.cache_control, "no-store");
+    assert_eq!(answer.cors, "*");
+    let lines: Vec<&str> = answer.body.lines().collect();
+    assert_eq!(lines[0], "#EXTM3U");
+    assert_eq!(lines[1], "#EXT-X-VERSION:6");
+    assert_eq!(
+        lines[2],
+        "#EXT-X-STREAM-INF:BANDWIDTH=3440800,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\""
+    );
+    assert_eq!(
+        lines[4],
+        "#EXT-X-STREAM-INF:BANDWIDTH=1460800,RESOLUTION=854x480,CODECS=\"avc1.64001e,mp4a.40.2\""
+    );
+    let rest = lines[3].strip_prefix("720p.m3u8?session=").unwrap();
+    let (session, carried) = rest.split_at(22);
+    assert!(session
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    assert_eq!(carried, "&src=web&player=p1");
+    assert_eq!(
+        lines[5],
+        format!("480p.m3u8?session={session}&src=web&player=p1")
+    );
+    assert_eq!(lines.len(), 6);
+
+    let again = get(addr, OUT_HOST, "/video/live.m3u8").await;
+    assert_ne!(
+        again.body, answer.body,
+        "jeder Abruf bekommt einen eigenen Sitzungsschlüssel"
+    );
+
+    // Eine Zeile, die auf keine Qualität im Ordner des Senders zeigt, fällt mit ihrer Angabe weg.
+    let foreign = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1x1\n../wismar/720p/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=2x2\nhttps://fremd.example/x.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1460800,RESOLUTION=854x480\n480p/index.m3u8\n";
+    std::fs::write(root.path().join("video/visador/master.m3u8"), foreign).unwrap();
+    let cleaned = get(addr, OUT_HOST, "/video/live.m3u8").await;
+    let lines: Vec<&str> = cleaned.body.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", cleaned.body);
+    assert_eq!(
+        lines[1],
+        "#EXT-X-STREAM-INF:BANDWIDTH=1460800,RESOLUTION=854x480"
+    );
+    assert!(lines[2].starts_with("480p.m3u8?session="));
+}
+
+#[tokio::test]
+async fn video_segments_are_signed_like_audio() {
+    let root = hls_root();
+    video_root(root.path());
+    let addr = balancer(video_table(120), &[], root.path(), Some(KEY)).await;
+    let before = now();
+    let media = get(
+        addr,
+        OUT_HOST,
+        &format!("/video/720p.m3u8?session={SESSION}&src=web"),
+    )
+    .await;
+    assert_eq!(media.status, 200, "{}", media.body);
+    assert_eq!(media.content_type, "application/vnd.apple.mpegurl");
+    assert_eq!(media.cache_control, "no-store");
+    // Angaben der Liste bleiben; Zeilen, die kein Segment dieser Qualität nennen, fallen mit ihrer Länge weg.
+    let tags: Vec<&str> = media.body.lines().filter(|l| l.starts_with('#')).collect();
+    assert_eq!(
+        tags,
+        [
+            "#EXTM3U",
+            "#EXT-X-VERSION:6",
+            "#EXT-X-TARGETDURATION:4",
+            "#EXT-X-MEDIA-SEQUENCE:6",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXTINF:4.000000,",
+            "#EXT-X-DISCONTINUITY",
+            "#EXTINF:4.000000,",
+        ]
+    );
+    let links = segment_links(&media.body);
+    assert_eq!(links.len(), 2, "{}", media.body);
+    for (link, file) in links.iter().zip(["6.ts", "7.ts"]) {
+        let (address, params) = link_parts(link);
+        let path = format!("/video/visador/720p/{file}");
+        assert_eq!(address, format!("https://{OUT_HOST}{path}"));
+        let names: Vec<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["session", "expires", "signature", "src"]);
+        assert_eq!(params[0].1, SESSION);
+        let expires: u64 = params[1].1.parse().unwrap();
+        assert!((before + 120..=now() + 120).contains(&expires), "{expires}");
+        assert_eq!(params[2].1, sign(KEY.as_bytes(), &path, SESSION, expires));
+        assert_eq!(params[3].1, "web");
+    }
+
+    // Das Segment gibt es nur mit dem Link, den die Liste nennt.
+    let (address, _) = link_parts(&links[1]);
+    let path = address
+        .strip_prefix(&format!("https://{OUT_HOST}"))
+        .unwrap();
+    let query = links[1].split_once('?').unwrap().1;
+    let segment = get(addr, OUT_HOST, &format!("{path}?{query}")).await;
+    assert_eq!(segment.status, 200);
+    assert_eq!(segment.content_type, "video/mp2t");
+    assert_eq!(segment.cache_control, "public, max-age=24");
+    assert_eq!(segment.cors, "*");
+    assert_eq!(segment.body, "bild-gross-7");
+    // Auch über den Plattform-Host und den Host des Origin, über den die Edge-Server holen.
+    for host in ["stream.radio.example", "origin.radio.example"] {
+        assert_eq!(
+            get(addr, host, &format!("{path}?{query}")).await.status,
+            200,
+            "{host}"
+        );
+    }
+
+    let other_variant = get(addr, OUT_HOST, &format!("/video/visador/480p/7.ts?{query}")).await;
+    assert_eq!(other_variant.status, 403);
+    assert_eq!(other_variant.body, LINK_INVALID);
+    // Die Signatur eines Hörfunk-Segments gilt nicht für Bild und umgekehrt: Der Pfad geht in die Signatur ein.
+    let audio_signed = signed("/hls/visador/720p/7.ts", SESSION, now() + 60);
+    let crossed = audio_signed.replacen("/hls/", "/video/", 1);
+    assert_eq!(get(addr, OUT_HOST, &crossed).await.status, 403);
+    let expired = get(
+        addr,
+        OUT_HOST,
+        &signed("/video/visador/720p/7.ts", SESSION, now() - 1),
+    )
+    .await;
+    assert_eq!(expired.status, 403);
+    assert_eq!(expired.body, LINK_EXPIRED);
+    assert_eq!(expired.cache_control, "no-store");
+    let unsigned = get(addr, OUT_HOST, "/video/visador/720p/7.ts").await;
+    assert_eq!(unsigned.status, 403);
+    let gone = get(
+        addr,
+        OUT_HOST,
+        &signed("/video/visador/720p/5.ts", SESSION, now() + 60),
+    )
+    .await;
+    assert_eq!(
+        gone.status, 404,
+        "ein Segment, das die Annahme schon entfernt hat"
+    );
+
+    // Ohne Sitzungsschlüssel bekommt die Liste einer Qualität einen eigenen.
+    let alone = get(addr, OUT_HOST, "/video/480p.m3u8").await;
+    let (_, params) = link_parts(&segment_links(&alone.body)[0]);
+    assert_eq!(params[0].1.len(), 22);
+    assert_ne!(params[0].1, SESSION);
+}
+
+#[tokio::test]
+async fn video_media_playlist_points_to_active_edge() {
+    let root = hls_root();
+    video_root(root.path());
+    let addr = balancer(video_table(120), &["edge-a1b2c3d4"], root.path(), Some(KEY)).await;
+    let media = get(
+        addr,
+        OUT_HOST,
+        &format!("/video/480p.m3u8?session={SESSION}"),
+    )
+    .await;
+    let links = segment_links(&media.body);
+    assert_eq!(links.len(), 2);
+    assert!(
+        links[0].starts_with(
+            "https://edge-a1b2c3d4.edge.radio.example/video/visador/480p/6.ts?session="
+        ),
+        "{}",
+        links[0]
+    );
+    // Die Hauptliste bleibt beim Sender: Nur Segmente gehen über die Edge-Server.
+    let master = get(addr, OUT_HOST, "/video/live.m3u8").await;
+    assert!(!master.body.contains("edge-a1b2c3d4"), "{}", master.body);
+}
+
+#[tokio::test]
+async fn video_offline_answers_404_with_text() {
+    let root = hls_root();
+    video_root(root.path());
+    let addr = balancer(video_table(120), &[], root.path(), Some(KEY)).await;
+    assert_eq!(get(addr, OUT_HOST, "/video/live.m3u8").await.status, 200);
+
+    // Seit mehr als einer Listenlänge (6 Segmente je 4 s) kam nichts: Der Sender überträgt nicht.
+    age_video_lists(root.path(), 25);
+    let stale = get(addr, OUT_HOST, "/video/live.m3u8").await;
+    assert_eq!(stale.status, 404);
+    assert_eq!(
+        stale.body,
+        "Der Sender überträgt gerade kein Bild. Versuch es später noch einmal.\n"
+    );
+    assert_eq!(stale.body, VIDEO_OFFLINE);
+    assert_eq!(stale.content_type, "text/plain; charset=utf-8");
+    assert_eq!(stale.cache_control, "no-store");
+    assert_eq!(stale.cors, "*", "der Player liest auch die Ablehnung");
+    // Wer schon zusieht, behält seine Liste über eine kurze Unterbrechung: Sie läuft danach weiter.
+    let media = get(
+        addr,
+        OUT_HOST,
+        &format!("/video/720p.m3u8?session={SESSION}"),
+    )
+    .await;
+    assert_eq!(media.status, 200);
+    assert_eq!(segment_links(&media.body).len(), 2);
+    age_video_lists(root.path(), 23);
+    assert_eq!(
+        get(addr, OUT_HOST, "/video/live.m3u8").await.status,
+        200,
+        "innerhalb der Listenlänge"
+    );
+
+    // Die Annahme hat den Ordner geleert.
+    std::fs::remove_dir_all(root.path().join("video/visador")).unwrap();
+    for path in ["/video/live.m3u8", "/video/720p.m3u8"] {
+        let answer = get(addr, OUT_HOST, path).await;
+        assert_eq!(answer.status, 404, "{path}");
+        assert_eq!(answer.body, VIDEO_OFFLINE, "{path}");
+    }
+
+    // Andere Fristen aus den Einstellungen gelten: 2 Segmente je 10 s.
+    video_root(root.path());
+    let mut slow = video_table(120);
+    slow.hls_settings.segment_seconds = 10;
+    slow.hls_settings.playlist_segments = 2;
+    let slow_addr = balancer(slow, &[], root.path(), Some(KEY)).await;
+    age_video_lists(root.path(), 19);
+    assert_eq!(
+        get(slow_addr, OUT_HOST, "/video/live.m3u8").await.status,
+        200
+    );
+    age_video_lists(root.path(), 21);
+    assert_eq!(
+        get(slow_addr, OUT_HOST, "/video/live.m3u8").await.status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn video_is_404_without_channel_or_key() {
+    let root = hls_root();
+    video_root(root.path());
+    // Der Sender hat Video ausgeschaltet: Die Tabelle nennt ihn nicht, auch wenn noch Dateien liegen.
+    let off = balancer(table(120), &[], root.path(), Some(KEY)).await;
+    for path in ["/video/live.m3u8", "/video/720p.m3u8"] {
+        let answer = get(off, OUT_HOST, path).await;
+        assert_eq!(answer.status, 404, "{path}");
+        assert_eq!(answer.body, NOT_FOUND, "{path}");
+    }
+    let segment = signed("/video/visador/720p/7.ts", SESSION, now() + 60);
+    assert_eq!(get(off, OUT_HOST, &segment).await.status, 404);
+
+    // Ohne Schlüssel für die Links gibt es weder Listen noch Segmente.
+    let keyless = balancer(video_table(120), &[], root.path(), None).await;
+    assert_eq!(get(keyless, OUT_HOST, "/video/live.m3u8").await.status, 404);
+    assert_eq!(get(keyless, OUT_HOST, &segment).await.status, 404);
+
+    // Listen gibt es nur auf der Adresse des Senders.
+    let on = balancer(video_table(120), &[], root.path(), Some(KEY)).await;
+    assert_eq!(
+        get(on, "wismar.out.radio.example", "/video/live.m3u8")
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        get(on, "stream.radio.example", "/video/live.m3u8")
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        get(on, "wismar.out.radio.example", &segment).await.status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn video_paths_cannot_leave_the_station_folder() {
+    let root = hls_root();
+    video_root(root.path());
+    let addr = balancer(video_table(120), &[], root.path(), Some(KEY)).await;
+    let cases = [
+        "/video/visador/../secret.ts",
+        "/video/visador/720p/../../secret.ts",
+        "/video/visador/720p/..%2F..%2Fsecret.ts",
+        "/video/secret.ts",
+        "/video/visador/720p/8.ts.tmp",
+        "/video/visador/720p/index.m3u8",
+        "/video/visador/master.m3u8",
+        "/video/visador/720p/7.aac",
+        "/video/visador/.online",
+        "/video/visador/720p/x.ts",
+        "/video/visador/720p/7.ts/",
+        "/video/..m3u8",
+        "/video/.online.m3u8",
+        "/video/master.m3u8",
+        "/video/720p/index.m3u8",
+        "/hls/visador/720p/7.ts",
+        "/video/visador/aac-96/5.aac",
+    ];
+    for path in cases {
+        let target = if path.ends_with(".m3u8") {
+            path.to_owned()
+        } else {
+            signed(path, SESSION, now() + 60)
+        };
+        let status = raw_status(addr, OUT_HOST, &target).await;
+        assert!(status == 404 || status == 403, "{path}: {status}");
+        assert_ne!(status, 200, "{path}");
+    }
+    // Eine Qualität, die es im Ordner des Senders nicht gibt.
+    let missing = get(addr, OUT_HOST, "/video/1080p.m3u8").await;
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.body, VIDEO_OFFLINE);
 }

@@ -15,6 +15,9 @@ pub const LINK_EXPIRED: &str = "Der Link ist abgelaufen. Lade die Wiedergabelist
 pub const LINK_INVALID: &str = "Der Link ist ungültig. Lade die Wiedergabeliste neu.\n";
 /// Antwort, solange der Encoder für eine Qualität noch keine Liste geschrieben hat.
 pub const STARTING: &str = "Der HLS-Stream startet gerade. Versuch es gleich noch einmal.\n";
+/// Antwort, wenn ein Sender mit Video gerade kein Bild schickt.
+pub const VIDEO_OFFLINE: &str =
+    "Der Sender überträgt gerade kein Bild. Versuch es später noch einmal.\n";
 
 /// Länge eines Sitzungsschlüssels: 128 Bit als Base64url ohne Füllzeichen.
 pub const SESSION_LENGTH: usize = 22;
@@ -29,11 +32,19 @@ pub const CARRIED_VALUE_MAX: usize = 64;
 pub const SEGMENT_EXTENSION: &str = "aac";
 pub const SEGMENT_CONTENT_TYPE: &str = "audio/aac";
 pub const PLAYLIST_CONTENT_TYPE: &str = "application/vnd.apple.mpegurl";
+/// Segmente mit Bild: MPEG-TS aus der Annahme von Video.
+pub const VIDEO_SEGMENT_EXTENSION: &str = "ts";
+pub const VIDEO_SEGMENT_CONTENT_TYPE: &str = "video/mp2t";
+/// Liste einer Qualität im Ordner der Qualität, so wie die Annahme sie schreibt und die Hauptliste sie nennt.
+pub const VIDEO_MEDIA_FILE: &str = "index.m3u8";
 
-/// Ordner des Volumes und Schlüssel der Signatur (HLS_ROOT, HLS_SIGNING_KEY). Ohne Schlüssel bleibt HLS aus.
+/// Ordner der Volumes und Schlüssel der Signatur (HLS_ROOT, VIDEO_ROOT, HLS_SIGNING_KEY). Ohne Schlüssel bleiben
+/// HLS und Video aus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HlsSettings {
     pub root: PathBuf,
+    /// Volume, in das die Annahme von Video Listen und Segmente schreibt.
+    pub video_root: PathBuf,
     pub key: Option<Vec<u8>>,
 }
 
@@ -41,6 +52,7 @@ impl Default for HlsSettings {
     fn default() -> Self {
         Self {
             root: PathBuf::from(crate::config::DEFAULT_HLS_ROOT),
+            video_root: PathBuf::from(crate::config::DEFAULT_VIDEO_ROOT),
             key: None,
         }
     }
@@ -184,11 +196,10 @@ pub struct SegmentBase {
     pub variant: String,
 }
 
-/// Name eines Segments, wie der Encoder ihn schreibt: Nummer und Endung, etwa `42.aac`.
-pub fn is_segment_file(name: &str) -> bool {
+fn numbered_file(name: &str, wanted: &str) -> bool {
     match name.rsplit_once('.') {
         Some((number, extension)) => {
-            extension == SEGMENT_EXTENSION
+            extension == wanted
                 && (1..=19).contains(&number.len())
                 && number.bytes().all(|b| b.is_ascii_digit())
         }
@@ -196,9 +207,83 @@ pub fn is_segment_file(name: &str) -> bool {
     }
 }
 
+/// Name eines Segments, wie der Encoder ihn schreibt: Nummer und Endung, etwa `42.aac`.
+pub fn is_segment_file(name: &str) -> bool {
+    numbered_file(name, SEGMENT_EXTENSION)
+}
+
+/// Name eines Segments mit Bild, wie die Annahme ihn schreibt: Nummer und Endung, etwa `42.ts`.
+pub fn is_video_segment_file(name: &str) -> bool {
+    numbered_file(name, VIDEO_SEGMENT_EXTENSION)
+}
+
+/// Name einer Qualität oder eines Senders als Teil eines Pfads: Buchstaben, Ziffern, Binde- und Unterstrich.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Pfad eines Segments, über den auch die Signatur rechnet.
 pub fn segment_path(station: &str, variant: &str, file: &str) -> String {
     format!("/hls/{station}/{variant}/{file}")
+}
+
+/// Pfad eines Segments mit Bild. Er beginnt anders als beim Hörfunk: Ein Link gilt nur für die Art, für die er
+/// vergeben wurde.
+pub fn video_segment_path(station: &str, variant: &str, file: &str) -> String {
+    format!("/video/{station}/{variant}/{file}")
+}
+
+/// Qualität, auf die eine Zeile der Hauptliste der Annahme zeigt (`720p/index.m3u8`).
+fn video_master_variant(line: &str) -> Option<&str> {
+    let variant = line.strip_suffix(VIDEO_MEDIA_FILE)?.strip_suffix('/')?;
+    plain_name(variant).then_some(variant)
+}
+
+/// Qualitäten, die die Hauptliste der Annahme nennt, in ihrer Reihenfolge.
+pub fn video_master_variants(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(video_master_variant)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Schreibt die Hauptliste der Annahme für einen Zuschauer um: Auflösung, Bandbreite und Codecs bleiben, wie ffmpeg
+/// sie ermittelt hat; jede Qualität zeigt auf ihre Medienliste beim Verteiler, mit Sitzungsschlüssel und den
+/// Parametern aus `query` (`&src=…`). Eine Zeile, die auf keine Qualität des Senders zeigt, fällt samt ihrer Angabe weg.
+pub fn rewrite_video_master(source: &str, session: &str, query: &str) -> String {
+    let mut out = String::new();
+    let mut pending: Vec<&str> = Vec::new();
+    for line in source.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with('#') {
+            pending.push(line);
+            continue;
+        }
+        let Some(variant) = video_master_variant(line) else {
+            if let Some(index) = pending
+                .iter()
+                .rposition(|tag| tag.starts_with("#EXT-X-STREAM-INF"))
+            {
+                pending.remove(index);
+            }
+            continue;
+        };
+        for tag in pending.drain(..) {
+            out.push_str(tag);
+            out.push('\n');
+        }
+        out.push_str(&format!("{variant}.m3u8?session={session}{query}\n"));
+    }
+    for tag in pending {
+        out.push_str(tag);
+        out.push('\n');
+    }
+    out
 }
 
 /// Schreibt die Medienliste des Encoders für einen Hörer um: Jede Segmentzeile wird zur vollen Adresse mit der
@@ -209,6 +294,31 @@ pub fn rewrite_media_playlist(
     base: &SegmentBase,
     sign: impl Fn(&str) -> String,
 ) -> String {
+    rewrite_segments(source, base, is_segment_file, segment_path, sign)
+}
+
+/// Dasselbe für die Medienliste einer Qualität mit Bild: Segmente heißen `<nummer>.ts`, ihr Pfad beginnt mit `/video/`.
+pub fn rewrite_video_playlist(
+    source: &str,
+    base: &SegmentBase,
+    sign: impl Fn(&str) -> String,
+) -> String {
+    rewrite_segments(
+        source,
+        base,
+        is_video_segment_file,
+        video_segment_path,
+        sign,
+    )
+}
+
+fn rewrite_segments(
+    source: &str,
+    base: &SegmentBase,
+    is_segment: fn(&str) -> bool,
+    path_of: fn(&str, &str, &str) -> String,
+    sign: impl Fn(&str) -> String,
+) -> String {
     let mut out = String::new();
     let mut pending: Vec<&str> = Vec::new();
     let prefix = base.base_url.trim_end_matches('/');
@@ -217,7 +327,7 @@ pub fn rewrite_media_playlist(
             pending.push(line);
             continue;
         }
-        if !is_segment_file(line) {
+        if !is_segment(line) {
             if let Some(index) = pending.iter().rposition(|tag| tag.starts_with("#EXTINF")) {
                 pending.remove(index);
             }
@@ -227,7 +337,7 @@ pub fn rewrite_media_playlist(
             out.push_str(tag);
             out.push('\n');
         }
-        let path = segment_path(&base.station, &base.variant, line);
+        let path = path_of(&base.station, &base.variant, line);
         out.push_str(&format!("{prefix}{path}?{}\n", sign(&path)));
     }
     for tag in pending {

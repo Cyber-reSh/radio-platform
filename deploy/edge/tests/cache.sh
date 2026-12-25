@@ -166,6 +166,26 @@ report $? "fester prüfwert mit ferner frist gilt" "Status $status, $(head -c 12
 refused "fester prüfwert mit vergangener frist ist abgelaufen, nicht ungültig" "$FIXED_EXPIRED" "$EXPIRED_TEXT"
 refused "fester prüfwert mit einem geänderten zeichen ist ungültig" "${FIXED_VALID%d}e" "$INVALID_TEXT"
 
+# Video: Segmente mit Bild laufen über denselben Speicher, unter eigenem Pfad und mit eigener Endung.
+picture=/video/visador/720p/100.ts
+status="$(fetch "$(signed "$picture" "$expires")")"
+[ "$status" = 200 ] && [ "$(cat "$WORK/body")" = "segment:$picture" ] && [ "$(origin_count "$picture")" = 1 ]
+report $? "ein segment mit bild kommt mit gültigem link vom origin" "Status $status, $(head -c 120 "$WORK/body"), $(origin_count "$picture") Abrufe am Origin"
+[ "$(header Content-Type)" = video/mp2t ] && [ "$(header Cache-Control)" = 'public, max-age=24' ] && [ "$(header Access-Control-Allow-Origin)" = '*' ]
+report $? "typ, haltedauer und freigabe des bildsegments stimmen" "$(header Content-Type), $(header Cache-Control), $(header Access-Control-Allow-Origin)"
+status="$(fetch "$(signed "$picture" "$expires" BBECAwQFBgcICQoLDA0ODw)&src=web")"
+[ "$status" = 200 ] && [ "$(origin_count "$picture")" = 1 ]
+report $? "der nächste zuschauer bekommt das bildsegment aus dem speicher" "Status $status, $(origin_count "$picture") Abrufe am Origin"
+refused "bildsegment ohne signatur" "$picture" "$INVALID_TEXT"
+refused "abgelaufener link auf ein bildsegment" "$(signed "$picture" "$(($(now) - 1))")" "$EXPIRED_TEXT"
+refused "die signatur eines hörfunk-segments gilt nicht für bild" "$picture?$(probe link "$KEY" /hls/visador/720p/100.ts "$SESSION" "$expires")" "$INVALID_TEXT"
+refused "tonsegment unter dem pfad für bild" "$(signed /video/visador/720p/100.aac "$expires")" "$INVALID_TEXT"
+refused "bildsegment unter dem pfad für hörfunk" "$(signed /hls/visador/720p/100.ts "$expires")" "$INVALID_TEXT"
+refused "liste für bild über den edge-server" "$(signed /video/visador/720p/index.m3u8 "$expires")" "$INVALID_TEXT"
+refused "halb geschriebenes bildsegment" "$(signed /video/visador/720p/100.ts.tmp "$expires")" "$INVALID_TEXT"
+refused "bildsegment mit umweg im pfad" "/video/visador/x/../720p/100.ts?$(probe link "$KEY" "$picture" "$SESSION" "$expires")" "$INVALID_TEXT"
+refused "adresse neben dem pfad für bild" "/videos/visador/720p/100.ts" "Diese Adresse gibt es auf dem Edge-Server nicht. Prüfe die Adresse oder frag beim Sender nach." 404
+
 # Was der Origin nicht hat, bleibt nicht im Speicher.
 missing=/hls/missing/aac-96/5.aac
 first="$(fetch "$(signed "$missing" "$expires")")"; second="$(fetch "$(signed "$missing" "$expires")")"

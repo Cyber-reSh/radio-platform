@@ -1,11 +1,12 @@
-// Prüft den Link auf ein HLS-Segment nach denselben Regeln wie der Verteiler am Origin (services/balancer/src/hls.rs):
+// Prüft den Link auf ein Segment (Hörfunk über HLS oder Video) nach denselben Regeln wie der Verteiler am Origin (services/balancer/src/hls.rs):
 // HMAC-SHA256 als Hex über "<pfad>\n<session>\n<expires>" mit dem Schlüssel aus HLS_SIGNING_KEY. Zuerst zählt die
 // Signatur, dann die Frist; der Link gilt bis einschließlich der Sekunde in expires.
 // Ergebnis für nginx: ok, expired, invalid oder off (ohne Schlüssel ist HLS auf diesem Server aus).
 import crypto from 'crypto';
 
-// Pfad eines Segments, wie der Encoder es schreibt: /hls/<kürzel>/<qualität>/<nummer>.aac
-var SEGMENT = /^\/hls\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[0-9]{1,19}\.aac$/;
+// Pfad eines Segments, wie der Encoder es schreibt: /hls/<kürzel>/<qualität>/<nummer>.aac; mit Bild, wie die Annahme
+// von Video es schreibt: /video/<kürzel>/<qualität>/<nummer>.ts. Endung und Anfang gehören zusammen.
+var SEGMENT = /^\/(hls\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[0-9]{1,19}\.aac|video\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[0-9]{1,19}\.ts)$/;
 // Sitzungsschlüssel: 128 Bit als Base64url. Frist: Ziffern ohne führende Null, höchstens 15 Stellen.
 var SESSION = /^[A-Za-z0-9_-]{22}$/;
 var EXPIRES = /^(0|[1-9][0-9]{0,14})$/;
