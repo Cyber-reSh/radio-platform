@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["balancer", "control-client", "encoder-agent", "nss", "nss-proto", "standby-feeder"]
+members = ["balancer", "control-client", "eas", "encoder-agent", "nss", "nss-proto", "standby-feeder"]
 
 [workspace.package]
 edition = "2021"
@@ -9,7 +9,9 @@ license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
+async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
 libc = "0.2"
 prost = "0.14"
 protox = "0.10"
@@ -25,6 +27,7 @@ tonic-prost-build = "0.14"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 url = "2"
+wiremock = "0.6"
 
 [profile.release]
 lto = "thin"
