@@ -25,7 +25,17 @@ class SourceEvent
     public const SILENCE_STARTED = 'silence_started';
     /** Es kommt Ton. Der Encoder meldet das auch nach jedem Verbinden mit dem ersten Ton. */
     public const SILENCE_ENDED = 'silence_ended';
-    public const TYPES = [self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR, self::SILENCE_STARTED, self::SILENCE_ENDED];
+    /** Dieselben Meldungen für die Reservequelle; abgelehnte Anmeldungen kommen als REJECTED mit „access“ = „reserve“. */
+    public const RESERVE_CONNECTED = 'reserve_connected';
+    public const RESERVE_DISCONNECTED = 'reserve_disconnected';
+    public const RESERVE_SILENCE_STARTED = 'reserve_silence_started';
+    public const RESERVE_SILENCE_ENDED = 'reserve_silence_ended';
+    /** Wechsel auf Sendung bei Sendern mit Reservequelle; „source“ nennt, was jetzt läuft, dazu kommt dessen Titel. */
+    public const ON_AIR = 'on_air';
+    public const TYPES = [
+        self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR, self::SILENCE_STARTED, self::SILENCE_ENDED,
+        self::RESERVE_CONNECTED, self::RESERVE_DISCONNECTED, self::RESERVE_SILENCE_STARTED, self::RESERVE_SILENCE_ENDED, self::ON_AIR,
+    ];
 
     /** Ein Tag: Mehr kann der Encoder beim Melden nicht gemessen haben, größere Angaben sind Unsinn. */
     private const MAX_MEASURED_SECONDS = 86400;

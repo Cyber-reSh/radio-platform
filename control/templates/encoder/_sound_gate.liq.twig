@@ -1,0 +1,65 @@
+{#- Lässt eine Quelle (input, siehe _input.liq.twig) erst mit dem ersten Ton auf Sendung und meldet Stille. Erwartet ihren dekodierten Ton in „audio“. -#}
+{% autoescape false %}
+{% if input.reserve %}
+# Dieselbe Prüfung für die Reservequelle: Nur mit Ton steht sie bereit. blank.strip liest sie auch, während die Zuspielung
+# läuft; so ist ihr Zustand vor einem Ausfall bekannt, und sie übernimmt mit dem, was sie gerade sendet.
+{% else %}
+# Sendet die Quelle nur Stille, gilt sie nach {{ silence_after }} Sekunden als ausgefallen (blank.strip liest sie dabei weiter).
+# Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton auf Sendung; bis dahin läuft das
+# Ersatzprogramm. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder {{ silence_after }} Sekunden Stille.
+# blank.strip fragt die Schwelle je Frame ab, direkt nachdem es den Pegel dieses Frames gemessen hat. So endet das Warten
+# genau mit dem ersten Frame, der lauter ist. Von vorn beginnt es, sobald die Quelle keine Daten mehr hat: Nach einer
+# Trennung läuft erst ihr Puffer leer, und bei einem schnellen neuen Verbinden geht die Sendung ohne Unterbrechung weiter.
+{% endif %}
+{{ input.p }}awaiting_sound = ref(true)
+{% if not input.reserve %}
+silence_threshold = {{ silence_threshold|liq_float }}
+{% endif %}
+{{ input.p }}frame_levels = ref(fun () -> (null : [float]?))
+def {{ input.p }}current_threshold() =
+  if {{ input.p }}awaiting_sound() then
+    levels = {{ input.p }}frame_levels()
+    levels = levels() ?? []
+    if list.exists(fun (level) -> level > silence_threshold, levels) then
+      {{ input.p }}awaiting_sound := false
+    end
+  end
+  silence_threshold
+end
+{{ input.p }}audible = blank.strip(id="{{ input.programme }}", max_blank={{ silence_after|liq_float }}, threshold={{ input.p }}current_threshold, track_sensitive=false, {{ audio }})
+{{ input.p }}frame_levels := {{ input.p }}audible.dB_levels
+def {{ input.p }}on_air() =
+  if not {{ input.name }}.is_ready() then
+    {{ input.p }}awaiting_sound := true
+  end
+  {{ input.p }}audible.is_ready() and not {{ input.p }}awaiting_sound()
+end
+{% if not input.reserve %}
+# override: on_air fragt die Verfügbarkeit selbst ab. Ohne die Angabe liefe es nur, solange die Quelle Daten hat.
+{% endif %}
+{{ input.p }}program = source.available(id="{{ input.programme }}_ab_ton", override=true, {{ input.p }}audible, {{ input.p }}on_air)
+
+{% if not input.reserve %}
+# Stille und ihr Ende gehen an die Steuerung; daran hängen Alarm und Leitstand. Direkt nach dem Verbinden gilt die Quelle
+# noch als stumm, bis der erste Ton da ist. Deshalb zählt Stille erst, wenn die Quelle {{ silence_after }} Sekunden lang Daten liefert.
+{% endif %}
+def {{ input.p }}check_silence() =
+  if {{ input.name }}.is_ready() then
+    if {{ input.p }}silence_ready_at() < 0. then
+      {{ input.p }}silence_ready_at := time()
+    end
+    if {{ input.p }}awaiting_sound() or {{ input.p }}audible.is_blank() then
+      if {{ input.p }}silence_state() != "silent" and time() - {{ input.p }}silence_ready_at() >= {{ silence_after|liq_float }} then
+        {{ input.p }}silence_state := "silent"
+        log.important(label="{{ input.label }}", "{% if input.reserve %}Von der Reservequelle kommt seit {{ silence_after }} Sekunden nur Stille. Bis wieder Ton kommt, übernimmt sie nicht.{% else %}Von der Quelle kommt seit {{ silence_after }} Sekunden nur Stille. Bis wieder Ton kommt, läuft {{ with_reserve ? 'die Reservequelle oder ' }}das Ersatzprogramm.{% endif %}")
+        keep_event("{{ input.p }}silence_started", [("seconds", "{{ silence_after }}")])
+      end
+    elsif {{ input.p }}silence_state() != "sound" then
+      {{ input.p }}silence_state := "sound"
+      log.important(label="{{ input.label }}", "{{ input.reserve ? 'Von der Reservequelle' : 'Von der Quelle' }} kommt Ton.")
+      keep_event("{{ input.p }}silence_ended", [])
+    end
+  end
+end
+thread.run(every={{ silence_check|liq_float }}, {{ input.p }}check_silence)
+{% endautoescape %}

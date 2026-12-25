@@ -21,6 +21,14 @@ class Station
     public const SOURCE_PULL = 'pull';
     public const PROTOCOL_ICECAST = 'icecast';
     public const PROTOCOL_SHOUTCAST = 'shoutcast';
+    /** Reservequelle: keine, ein zweiter Zugang für ein Sendeprogramm oder eine zweite Adresse zum Abholen. */
+    public const RESERVE_OFF = 'off';
+    public const RESERVE_PUSH = 'push';
+    public const RESERVE_PULL = 'pull';
+    public const RESERVE_MODES = [self::RESERVE_OFF, self::RESERVE_PUSH, self::RESERVE_PULL];
+    /** Einhängepunkte der beiden Zugänge; sie teilen sich Adresse und Port. */
+    public const SOURCE_MOUNT = '/live';
+    public const RESERVE_MOUNT = '/reserve';
     public const CODECS = ['mp3', 'aac', 'other'];
     public const SLUG_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/';
 
@@ -39,6 +47,16 @@ class Station
 
     #[ORM\Column(type: Types::TEXT)]
     private string $sourcePasswordEncrypted = '';
+
+    #[ORM\Column(length: 10, options: ['default' => self::RESERVE_OFF])]
+    private string $reserveMode = self::RESERVE_OFF;
+
+    #[ORM\Column(length: 500, nullable: true)]
+    private ?string $reservePullUrl = null;
+
+    /** Leer, bis die Reserve zum ersten Mal als Zugang eingerichtet wird. */
+    #[ORM\Column(type: Types::TEXT, nullable: true)]
+    private ?string $reservePasswordEncrypted = null;
 
     #[ORM\Column(length: 10)]
     private string $sourceCodec = 'mp3';
@@ -157,6 +175,44 @@ class Station
     public function setSourcePasswordEncrypted(string $encrypted): void
     {
         $this->sourcePasswordEncrypted = $encrypted;
+    }
+
+    public function reserveMode(): string
+    {
+        return $this->reserveMode;
+    }
+
+    /** Ein Zugang ohne Passwort zählt nicht, sonst käme dort jedes Sendeprogramm auf Sendung. */
+    public function hasReserve(): bool
+    {
+        return $this->reserveMode === self::RESERVE_PULL || ($this->reserveMode === self::RESERVE_PUSH && $this->reservePasswordEncrypted !== null);
+    }
+
+    public function reservePullUrl(): ?string
+    {
+        return $this->reservePullUrl;
+    }
+
+    public function configureReserve(string $mode, ?string $pullUrl): void
+    {
+        $this->reserveMode = $mode;
+        $this->reservePullUrl = $mode === self::RESERVE_PULL ? $pullUrl : null;
+    }
+
+    public function reservePasswordEncrypted(): ?string
+    {
+        return $this->reservePasswordEncrypted;
+    }
+
+    public function setReservePasswordEncrypted(string $encrypted): void
+    {
+        $this->reservePasswordEncrypted = $encrypted;
+    }
+
+    /** Verbindet sich ein Sendeprogramm mit der Plattform, sei es als Zuspielung oder als Reserve? */
+    public function acceptsPush(): bool
+    {
+        return $this->sourceMode === self::SOURCE_PUSH || $this->reserveMode === self::RESERVE_PUSH;
     }
 
     public function sourceCodec(): string

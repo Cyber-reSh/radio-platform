@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Live\Application;
 
+use App\Encoder\Application\SourceState;
+
 /**
  * Stand eines Senders aus Icecast, Agent und Ereignissen. `updatedAt` ist die letzte erfolgreiche Abfrage von Icecast.
  */
@@ -39,7 +41,17 @@ final readonly class LiveSnapshot
         public ?string $encoderFallback = null,
         /** Cover des laufenden Titels, sobald die Plattform eins gefunden hat. */
         public ?string $currentCoverUrl = null,
+        /** Was gerade läuft: Zuspielung, Reservequelle oder Ersatzprogramm (SourceState::ON_AIR). */
+        public string $onAir = SourceState::FALLBACK,
+        /** Zustand der Reservequelle (SourceState::RESERVE_*). */
+        public string $reserveState = SourceState::RESERVE_OFF,
     ) {
+    }
+
+    /** Hören die Hörer ein Programm, sei es von der Zuspielung oder von der Reservequelle? */
+    public function hasProgramme(): bool
+    {
+        return $this->sourceConnected || $this->onAir === SourceState::RESERVE;
     }
 
     /** @return array<string, mixed> */
@@ -67,6 +79,8 @@ final readonly class LiveSnapshot
             'last_rejected_address' => $this->lastRejectedAddress,
             'source_silent' => $this->sourceSilent,
             'encoder_fallback' => $this->encoderFallback,
+            'on_air' => $this->onAir,
+            'reserve_state' => $this->reserveState,
         ];
     }
 
@@ -101,6 +115,9 @@ final readonly class LiveSnapshot
             (bool) ($data['source_silent'] ?? false),
             isset($data['encoder_fallback']) && \is_string($data['encoder_fallback']) ? $data['encoder_fallback'] : null,
             isset($data['current_cover_url']) && \is_string($data['current_cover_url']) ? $data['current_cover_url'] : null,
+            // Ein Stand aus einer älteren Version nennt es noch nicht: Dann folgt es aus der Zuspielung.
+            \is_string($data['on_air'] ?? null) ? $data['on_air'] : (($data['source_connected'] ?? false) && !($data['source_silent'] ?? false) ? SourceState::MAIN : SourceState::FALLBACK),
+            \is_string($data['reserve_state'] ?? null) ? $data['reserve_state'] : SourceState::RESERVE_OFF,
         );
     }
 }

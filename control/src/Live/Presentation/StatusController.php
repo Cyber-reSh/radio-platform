@@ -79,7 +79,7 @@ final readonly class StatusController
         $current = $single && $stream !== null ? ($snapshot->listeners[$stream->template()->slug()] ?? 0) : ($snapshot->listenersTotal ?? 0);
         $fields = [
             $current,
-            ($snapshot->sourceConnected ?? false) ? 1 : 0,
+            $snapshot?->hasProgramme() === true ? 1 : 0,
             $snapshot->peakToday ?? 0,
             $this->settings->int('status.max_listeners'),
             $current,
@@ -108,7 +108,7 @@ final readonly class StatusController
             'SERVERTITLE' => $station->name(),
             'SONGTITLE' => $this->currentTitle($station, $snapshot) ?? '',
             'STREAMHITS' => 0,
-            'STREAMSTATUS' => ($snapshot->sourceConnected ?? false) ? 1 : 0,
+            'STREAMSTATUS' => $snapshot?->hasProgramme() === true ? 1 : 0,
             'BACKUPSTATUS' => 0,
             'STREAMLISTED' => 0,
             'STREAMPATH' => $stream === null ? '/' : '/'.$stream->template()->slug(),
@@ -153,7 +153,7 @@ final readonly class StatusController
                 'server_id' => 'radio-platform',
                 'listeners_total' => $snapshot->listenersTotal ?? 0,
                 'listener_peak_today' => $snapshot->peakToday ?? 0,
-                'source_connected' => $snapshot->sourceConnected ?? false,
+                'source_connected' => $snapshot?->hasProgramme() === true,
                 'source' => $sources,
             ],
         ], 200, ['Content-Type' => 'application/json; charset=utf-8'], false);

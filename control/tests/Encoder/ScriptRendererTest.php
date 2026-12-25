@@ -20,6 +20,7 @@ final class ScriptRendererTest extends ApiTestCase
 {
     public const FIXTURE_PASSWORD = 'fixture-source-password';
     private const FIXTURE_RELAY_PASSWORD = 'fixture-relay-password';
+    private const FIXTURE_RESERVE_PASSWORD = 'fixture-reserve-password';
 
     public function testPushScriptUsesHarborPortAndCharsetsFromSettings(): void
     {
@@ -325,6 +326,61 @@ final class ScriptRendererTest extends ApiTestCase
         self::assertSame(4, substr_count($script, '  keep_event("'), 'Verbinden, Trennen, Stille und ihr Ende warten auf die Steuerung.');
     }
 
+    /** Issue 176: Ohne Reservequelle bleibt das Skript, wie es war; niemand bekommt wegen der neuen Funktion einen Neustart. */
+    public function testScriptWithoutReserveHasNoTraceOfIt(): void
+    {
+        $script = $this->render($this->fixtureStation('test', 'Testsender', 8100));
+        self::assertStringNotContainsStringIgnoringCase('reserve', $script);
+        self::assertStringNotContainsString('on_air_now', $script);
+    }
+
+    public function testReserveTakesOverBetweenProgrammeAndFallback(): void
+    {
+        $script = $this->render($this->withReserve($this->fixtureStation('test', 'Testsender', 8100)));
+
+        self::assertStringContainsString('[program, reserve_program, make_fallback("")]', $script);
+        self::assertStringContainsString('  "reserve",'."\n".'  id="reservequelle",'."\n".'  port=8100,'."\n".'  auth=reserve_auth,', $script);
+        self::assertStringContainsString('login.password == "'.self::FIXTURE_RESERVE_PASSWORD.'" and login.user == "source"', $script);
+        self::assertStringContainsString('login.password == "'.self::FIXTURE_PASSWORD.'" and login.user == "source"', $script);
+        // Eine stumme Reserve übernimmt nicht: dieselbe Prüfung wie bei der Zuspielung, mit eigenem Zustand.
+        self::assertStringContainsString('reserve_audible = blank.strip(id="reserve", max_blank=30., threshold=reserve_current_threshold, track_sensitive=false, reserve)', $script);
+        self::assertStringContainsString('reserve_program = source.available(id="reserve_ab_ton", override=true, reserve_audible, reserve_on_air)', $script);
+        foreach (['reserve_connected', 'reserve_disconnected', 'reserve_silence_started', 'reserve_silence_ended', 'on_air'] as $event) {
+            self::assertStringContainsString('keep_event("'.$event.'"', $script);
+        }
+        // Der durchgereichte Stream bekommt die Reserve neu kodiert, vor dem Ersatzprogramm.
+        self::assertStringContainsString('[buffer(id="reserve_puffer", reserve_program), make_fallback("-durchleitung")]', $script);
+        // Titel gehen nur von der Quelle raus, die gerade läuft.
+        self::assertStringNotContainsString('fun (m) -> send_event("metadata", m)', $script);
+    }
+
+    public function testReserveSpeaksIcecastNextToAShoutcastSource(): void
+    {
+        $script = $this->render($this->withReserve($this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST)));
+        self::assertSame(1, substr_count($script, 'icy=true'));
+        self::assertSame(1, substr_count($script, 'icy=false'));
+    }
+
+    public function testPullReserveIsFetchedAndGuarded(): void
+    {
+        $station = $this->withReserve($this->fixtureStation('test', 'Testsender', 8100), 'https://stream.example.org/reserve.mp3');
+        self::assertStringContainsString('reserve = input.http(id="reservequelle", "https://stream.example.org/reserve.mp3")', $this->render($station));
+
+        // Zeigt die Adresse inzwischen ins interne Netz, holt der Encoder sie nicht ab.
+        $station->configureReserve(Station::RESERVE_PULL, 'http://127.0.0.1:8080/');
+        $script = $this->render($station);
+        self::assertStringNotContainsString('127.0.0.1', $script);
+        self::assertStringContainsString('"http://blocked.invalid/"', $script);
+    }
+
+    /** Ein Zugang ohne Passwort nähme jedes Sendeprogramm an. */
+    public function testPushReserveWithoutPasswordStaysClosed(): void
+    {
+        $station = $this->fixtureStation('test', 'Testsender', 8100);
+        $station->configureReserve(Station::RESERVE_PUSH, null);
+        self::assertStringNotContainsString('reserve_auth', $this->render($station));
+    }
+
     public function testGoldenFixturesAreUpToDate(): void
     {
         // Der Encoder-Integrationslauf verbindet absichtlich zu Containern im eigenen Netz (Issue 60).
@@ -338,6 +394,8 @@ final class ScriptRendererTest extends ApiTestCase
             'push-mp3' => $test,
             'shoutcast-latin1' => $this->fixtureStation('shout', 'Shoutsender', 8110, Station::PROTOCOL_SHOUTCAST),
             'pull' => $this->fixtureStation('pull', 'Holsender', 8120, mode: Station::SOURCE_PULL, pullUrl: 'http://icecast:8000/test/mp3'),
+            'reserve-push' => $this->withReserve($this->fixtureStation('reserve', 'Reservesender', 8130)),
+            'reserve-pull' => $this->withReserve($this->fixtureStation('spare', 'Ersatzsender', 8140), 'http://icecast:8000/test/mp3'),
         ];
         $update = getenv('UPDATE_ENCODER_FIXTURES') === '1';
         foreach ($fixtures as $name => $station) {
@@ -368,6 +426,16 @@ final class ScriptRendererTest extends ApiTestCase
         $this->em()->persist(new RelayOutput($station, $aac, 'icecast', 'icecast', 8000, '/relay/aac-high', 'source', $crypto->encrypt(self::FIXTURE_RELAY_PASSWORD), 'Prüf-Icecast'));
         $this->em()->persist(new RelayOutput($station, $mp3, 'shoutcast', 'shoutcast-missing', 8010, null, null, $crypto->encrypt(self::FIXTURE_RELAY_PASSWORD), 'Fehlender Shoutcast'));
         $this->em()->flush();
+    }
+
+    /** Mit `$pullUrl` holt die Plattform die Reservequelle ab, sonst bekommt sie einen eigenen Zugang. */
+    private function withReserve(Station $station, ?string $pullUrl = null): Station
+    {
+        $station->configureReserve($pullUrl === null ? Station::RESERVE_PUSH : Station::RESERVE_PULL, $pullUrl);
+        $station->setReservePasswordEncrypted($this->service(Crypto::class)->encrypt(self::FIXTURE_RESERVE_PASSWORD));
+        $this->em()->flush();
+
+        return $station;
     }
 
     private function render(Station $station): string

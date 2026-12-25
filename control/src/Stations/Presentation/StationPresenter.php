@@ -33,6 +33,8 @@ final readonly class StationPresenter
         return $this->summary($station) + [
             'source_protocol' => $station->sourceProtocol(),
             'pull_url' => $station->pullUrl(),
+            'reserve_mode' => $station->reserveMode(),
+            'reserve_pull_url' => $station->reservePullUrl(),
             'source_codec' => $station->sourceCodec(),
             'source_bitrate' => $station->sourceBitrate(),
             'source_format_mismatch' => $station->sourceFormatMismatch(),

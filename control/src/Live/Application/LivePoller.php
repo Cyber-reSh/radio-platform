@@ -98,7 +98,7 @@ final readonly class LivePoller
                 $encoder['restarts'] ?? $previous->encoderRestarts ?? 0,
                 $updatedAt,
                 ...$this->streamErrors($station, $errorsSince, $errorHours),
-                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null, $fallback, $play !== null ? $this->covers->cached($play->artist(), $play->title()) : null],
+                ...[...$this->rejectedLogins($station, $now->modify(sprintf('-%d hours', $rejectedHours)), $rejectedHours), $this->source->silence($station) !== null, $fallback, $play !== null ? $this->covers->cached($play->artist(), $play->title()) : null, $this->source->onAir($station), $this->source->reserve($station)],
             );
             $item = $this->cache->getItem(self::KEY_PREFIX.$station->slug());
             $item->set($snapshot->toArray());

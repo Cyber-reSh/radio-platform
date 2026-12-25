@@ -6,7 +6,7 @@ bei {{ station }} erreicht die Plattform den Stream der Quelle seit {{ since }} 
 bei {{ station }} ist die Zuspielung vom Sendeprogramm seit {{ since }} getrennt, also seit {{ duration }}.
 {% endif %}
 
-Was die Hörer gerade hören: {% if fallback %}das Ersatzprogramm „{{ fallback }}“{% else %}Stille, weil kein Ersatzprogramm hinterlegt ist{% endif %}.
+{{ include('mail/_hearing.txt.twig') }}
 
 Bitte prüfe:
 {% if pull %}

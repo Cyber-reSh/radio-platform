@@ -20,7 +20,8 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 /**
- * Verarbeitet Meldungen des Encoders: Verbindungen der Quelle, Stille, abgelehnte Anmeldungen und Titelwechsel.
+ * Verarbeitet Meldungen des Encoders: Verbindungen von Zuspielung und Reservequelle, Stille, abgelehnte Anmeldungen,
+ * Titel und Wechsel auf Sendung.
  */
 final readonly class EventHandler
 {
@@ -50,11 +51,14 @@ final readonly class EventHandler
         if (!$station instanceof Station) {
             throw ApiException::notFound(sprintf('Den Sender „%s“ gibt es nicht mehr. Der Encoder holt beim nächsten Abgleich die aktuellen Skripte.', $stationSlug));
         }
-        if ($this->isRepeated($station, $type, $at)) {
+        $fields = self::fields($data);
+        if ($type === SourceEvent::ON_AIR && !\in_array($fields['source'] ?? null, SourceState::ON_AIR, true)) {
+            throw ApiException::invalid('Die Meldung „on_air“ nennt in „source“, was auf Sendung ist: „main“, „reserve“ oder „fallback“.');
+        }
+        if ($this->isRepeated($station, $type, $at, $fields)) {
             return;
         }
-        $fields = self::fields($data);
-        $event = new SourceEvent($station, $type, $at, $type === SourceEvent::CONNECTED ? ['headers' => $fields] : $fields);
+        $event = new SourceEvent($station, $type, $at, \in_array($type, [SourceEvent::CONNECTED, SourceEvent::RESERVE_CONNECTED], true) ? ['headers' => $fields] : $fields);
         $this->em->persist($event);
 
         match ($type) {
@@ -62,6 +66,7 @@ final readonly class EventHandler
             SourceEvent::DISCONNECTED => $this->sourceDisconnected($station, $at),
             SourceEvent::CONNECTED => $this->sourceConnected($station, $fields),
             SourceEvent::SILENCE_STARTED => $this->silenceStarted($station, $event),
+            SourceEvent::ON_AIR => $this->onAirChanged($station, $at, $fields),
             default => null,
         };
         $this->em->flush();
@@ -77,18 +82,24 @@ final readonly class EventHandler
     }
 
     /**
-     * Verbinden, Trennen und Stille schickt der Encoder erneut, wenn er keine Antwort bekam. Hatte die Steuerung die
-     * Meldung schon angenommen, steht sie dann als letzte ihrer Art da und zählt kein zweites Mal.
+     * Verbinden, Trennen, Stille und Wechsel auf Sendung schickt der Encoder erneut, wenn er keine Antwort bekam. Hatte die
+     * Steuerung die Meldung schon angenommen, steht sie dann als letzte ihrer Art da und zählt kein zweites Mal.
+     *
+     * @param array<string, string> $fields
      */
-    private function isRepeated(Station $station, string $type, \DateTimeImmutable $at): bool
+    private function isRepeated(Station $station, string $type, \DateTimeImmutable $at, array $fields): bool
     {
         $last = match ($type) {
             SourceEvent::CONNECTED, SourceEvent::DISCONNECTED => $this->source->lastConnection($station),
             SourceEvent::SILENCE_STARTED, SourceEvent::SILENCE_ENDED => $this->source->lastSoundReport($station),
+            SourceEvent::RESERVE_CONNECTED, SourceEvent::RESERVE_DISCONNECTED => $this->source->lastReserveConnection($station),
+            SourceEvent::RESERVE_SILENCE_STARTED, SourceEvent::RESERVE_SILENCE_ENDED => $this->source->lastReserveSoundReport($station),
+            SourceEvent::ON_AIR => $this->source->lastChange($station),
             default => null,
         };
 
-        return $last?->type() === $type && $last->occurredAt()->getTimestamp() === $at->getTimestamp();
+        return $last?->type() === $type && $last->occurredAt()->getTimestamp() === $at->getTimestamp()
+            && ($type !== SourceEvent::ON_AIR || ($last->data()['source'] ?? null) === $fields['source']);
     }
 
     /**
@@ -106,12 +117,36 @@ final readonly class EventHandler
     /** Beendet den laufenden Titel und prüft nach `alerts.source_down_after_seconds`, ob die Quelle getrennt blieb. */
     private function sourceDisconnected(Station $station, \DateTimeImmutable $at): void
     {
+        // Läuft schon die Reservequelle, gehört der laufende Titel ihr.
+        if ($this->source->onAir($station) !== SourceState::RESERVE) {
+            $this->endPlay($station, $at);
+        }
+        $delay = $this->secondsUntilCheck($at, $this->settings->int('alerts.source_down_after_seconds')) * 1000;
+        $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
+    }
+
+    /**
+     * Mit dem Wechsel kommt der Titel der neuen Quelle; ohne Titel endet der bisherige.
+     *
+     * @param array<string, string> $fields
+     */
+    private function onAirChanged(Station $station, \DateTimeImmutable $at, array $fields): void
+    {
+        unset($fields['source']);
+        if (self::clean($fields['title'] ?? '') === '') {
+            $this->endPlay($station, $at);
+
+            return;
+        }
+        $this->trackChanged($station, $at, $fields);
+    }
+
+    private function endPlay(Station $station, \DateTimeImmutable $at): void
+    {
         $play = $this->openPlay($station);
         if ($play !== null && $play->startedAt() <= $at) {
             $play->end($at);
         }
-        $delay = $this->secondsUntilCheck($at, $this->settings->int('alerts.source_down_after_seconds')) * 1000;
-        $this->bus->dispatch(new CheckSourceDownMessage($station->id()->toRfc4122(), $at->format(\DATE_ATOM)), [new DelayStamp($delay)]);
     }
 
     /** Prüft nach `alerts.silence_after_seconds`, ob es still blieb. Die Zeit, die der Encoder schon gemessen hat, zählt mit. */

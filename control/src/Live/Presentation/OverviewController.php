@@ -59,6 +59,7 @@ final readonly class OverviewController
                 'listeners_total' => $snapshot?->listenersTotal,
                 'peak_today' => $snapshot?->peakToday,
                 'source_connected' => $snapshot?->sourceConnected,
+                'on_air' => $snapshot?->onAir,
                 'encoder_state' => $snapshot?->encoderState,
                 'current_title' => $snapshot?->currentTitle,
                 'current_cover_url' => $snapshot?->currentCoverUrl,

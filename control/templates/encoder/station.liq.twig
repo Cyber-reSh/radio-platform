@@ -129,70 +129,22 @@ def keep_event(kind, data) =
 end
 thread.run(fast=false, delay={{ events_retry|liq_float }}, every={{ events_retry|liq_float }}, deliver_events)
 
-# Beobachtung der Stille, siehe check_silence weiter unten. Nach dem Start und nach jedem Verbinden oder Trennen ist der
-# Zustand „unknown“, damit die Steuerung ihn neu erfährt.
-silence_state = ref("unknown")
-silence_ready_at = ref(-1.)
-def reset_silence() =
-  silence_state := "unknown"
-  silence_ready_at := -1.
-end
-
-{% if mode == 'pull' %}
-# Verbinden und Trennen gehen wie beim Sendeprogramm an die Steuerung; Zustand und Warnungen des Senders hängen daran.
-def source_connected(headers) =
-  log.important(label="quelle", "Die abgeholte Quelle ist verbunden.")
-  reset_silence()
-  keep_event("source_connected", headers)
-end
-
-def source_disconnected() =
-  log.important(label="quelle", "Die abgeholte Quelle ist getrennt.")
-  reset_silence()
-  keep_event("source_disconnected", [])
-end
-
-# Quelle: Die Plattform holt den Stream von der eingetragenen Adresse.
-live = input.http(id="quelle", {{ pull_url|liq }})
-live.on_connect(synchronous=false, source_connected)
-live.on_disconnect(synchronous=false, source_disconnected)
-{% else %}
-# Quelle: Das Sendeprogramm verbindet sich auf Port {{ harbor_port }}{% if icy %} (Shoutcast v1 auf Port {{ harbor_port + 1 }}){% endif %}, Mount /live.
-def source_auth(login) =
-  accepted = login.password == {{ source_password|liq }}{% if not icy %} and login.user == "source"{% endif %}
-
-  if not accepted then
-    send_event("source_rejected", [("user", login.user), ("address", login.address)])
+{% if with_reserve %}
+# Der Sender hat eine Reservequelle. Was auf Sendung ist („main“, „reserve“ oder „fallback“), sieht check_on_air weiter
+# unten nach. Die Steuerung bekommt nur die Titel der Quelle, die gerade läuft; den Titel der anderen merkt sich das
+# Skript bis zum Wechsel.
+on_air_now = ref("unknown")
+live_title = ref(([] : [(string * string)]))
+reserve_title = ref(([] : [(string * string)]))
+def title_changed(name, title, fields) =
+  title := fields
+  if on_air_now() == name then
+    send_event("metadata", fields)
   end
-  accepted
 end
 
-def source_connected(headers) =
-  log.important(label="quelle", "Das Sendeprogramm ist verbunden.")
-  reset_silence()
-  keep_event("source_connected", headers)
-end
-
-def source_disconnected() =
-  log.important(label="quelle", "Das Sendeprogramm hat die Verbindung beendet.")
-  reset_silence()
-  keep_event("source_disconnected", [])
-end
-
-# Shoutcast-Quellen melden sich ohne Mountpoint an; Liquidsoap führt sie unter "/".
-live = input.harbor(
-  {{ icy ? '"/"' : '"live"' }},
-  id="quelle",
-  port={{ harbor_port }},
-  auth=source_auth,
-  icy={{ icy|liq_bool }},
-  icy_metadata_charset={{ icy_charset|liq }},
-  metadata_charset={{ metadata_charset|liq }},
-  timeout={{ source_timeout|liq_float }},
-  on_connect=source_connected,
-  on_disconnect=source_disconnected
-)
 {% endif %}
+{% include 'encoder/_input.liq.twig' with {input: main_input} %}
 
 # Ein kaputtes Paket der Quelle (etwa ein ID3-Kopf mitten im MP3) wirft im Decoder einen Fehler. Ohne eigenen Takt
 # endet Liquidsoap dann mit einem Absturz. Mit dem Takt fängt Liquidsoap den Fehler zwar ab, hängt den Decoder aber
@@ -207,7 +159,11 @@ def stream_error(err) =
 end
 clock.assign_new(id={{ (slug ~ '-takt')|liq }}, on_error=stream_error, [live])
 
+{% if with_reserve %}
+live.on_metadata(synchronous=true, fun (m) -> title_changed("main", live_title, m))
+{% else %}
 live.on_metadata(synchronous=true, fun (m) -> send_event("metadata", m))
+{% endif %}
 
 {% if passthrough %}
 # Mindestens ein Stream reicht die Quelle unverändert durch. Die übrigen Streams kodieren aus der dekodierten Quelle.
@@ -216,58 +172,16 @@ decoded = ffmpeg.decode.audio(live)
 decoded = live
 {% endif %}
 
-# Sendet die Quelle nur Stille, gilt sie nach {{ silence_after }} Sekunden als ausgefallen (blank.strip liest sie dabei weiter).
-# Nach einem Neustart und nach jedem Verbinden kommt sie erst mit dem ersten Ton auf Sendung; bis dahin läuft das
-# Ersatzprogramm. Sonst liefe bei einer stummen Quelle nach jedem Verbinden wieder {{ silence_after }} Sekunden Stille.
-# blank.strip fragt die Schwelle je Frame ab, direkt nachdem es den Pegel dieses Frames gemessen hat. So endet das Warten
-# genau mit dem ersten Frame, der lauter ist. Von vorn beginnt es, sobald die Quelle keine Daten mehr hat: Nach einer
-# Trennung läuft erst ihr Puffer leer, und bei einem schnellen neuen Verbinden geht die Sendung ohne Unterbrechung weiter.
-awaiting_sound = ref(true)
-silence_threshold = {{ silence_threshold|liq_float }}
-frame_levels = ref(fun () -> (null : [float]?))
-def current_threshold() =
-  if awaiting_sound() then
-    levels = frame_levels()
-    levels = levels() ?? []
-    if list.exists(fun (level) -> level > silence_threshold, levels) then
-      awaiting_sound := false
-    end
-  end
-  silence_threshold
-end
-audible = blank.strip(id="programm", max_blank={{ silence_after|liq_float }}, threshold=current_threshold, track_sensitive=false, decoded)
-frame_levels := audible.dB_levels
-def on_air() =
-  if not live.is_ready() then
-    awaiting_sound := true
-  end
-  audible.is_ready() and not awaiting_sound()
-end
-# override: on_air fragt die Verfügbarkeit selbst ab. Ohne die Angabe liefe es nur, solange die Quelle Daten hat.
-program = source.available(id="programm_ab_ton", override=true, audible, on_air)
+{% include 'encoder/_sound_gate.liq.twig' with {input: main_input, audio: 'decoded'} %}
 
-# Stille und ihr Ende gehen an die Steuerung; daran hängen Alarm und Leitstand. Direkt nach dem Verbinden gilt die Quelle
-# noch als stumm, bis der erste Ton da ist. Deshalb zählt Stille erst, wenn die Quelle {{ silence_after }} Sekunden lang Daten liefert.
-def check_silence() =
-  if live.is_ready() then
-    if silence_ready_at() < 0. then
-      silence_ready_at := time()
-    end
-    if awaiting_sound() or audible.is_blank() then
-      if silence_state() != "silent" and time() - silence_ready_at() >= {{ silence_after|liq_float }} then
-        silence_state := "silent"
-        log.important(label="quelle", "Von der Quelle kommt seit {{ silence_after }} Sekunden nur Stille. Bis wieder Ton kommt, läuft das Ersatzprogramm.")
-        keep_event("silence_started", [("seconds", "{{ silence_after }}")])
-      end
-    elsif silence_state() != "sound" then
-      silence_state := "sound"
-      log.important(label="quelle", "Von der Quelle kommt Ton.")
-      keep_event("silence_ended", [])
-    end
-  end
-end
-thread.run(every={{ silence_check|liq_float }}, check_silence)
+{% if with_reserve %}
+{% include 'encoder/_input.liq.twig' with {input: reserve_input} %}
 
+reserve.on_metadata(synchronous=true, fun (m) -> title_changed("reserve", reserve_title, m))
+
+{% include 'encoder/_sound_gate.liq.twig' with {input: reserve_input, audio: 'reserve'} %}
+
+{% endif %}
 # Ersatz: die hochgeladene Datei aus ENCODER_FALLBACK_DIR/{{ slug }}, sonst Stille. Neue Dateien zählen ohne Neustart.
 # Das Skript sieht selbst nach und lädt nur bei einer Änderung neu. playlist() gäbe nach zehn erfolglosen Versuchen für
 # immer auf, und ohne Ersatzprogramm gibt es den Ordner noch nicht (Issue 238).
@@ -297,7 +211,33 @@ def make_fallback(suffix) =
   thread.run(delay={{ fallback_reload|liq_float }}, every={{ fallback_reload|liq_float }}, reload_on_change)
   fallback(id="ersatz" ^ suffix, track_sensitive=false, [fallback_file, blank(id="stille" ^ suffix)])
 end
+{% if with_reserve %}
+main = fallback(id="sendung", track_sensitive=false, [program, reserve_program, make_fallback("")])
+
+# Jeder Wechsel geht mit dem Titel der neuen Quelle an die Steuerung; Leitstand, Alarme und Titelanzeige hängen daran.
+def check_on_air() =
+  selected = main.selected()
+  if null.defined(selected) then
+    playing = source.id(null.get(selected))
+    let (current, title, name) =
+      if playing == source.id(program) then
+        ("main", live_title(), "die Zuspielung")
+      elsif playing == source.id(reserve_program) then
+        ("reserve", reserve_title(), "die Reservequelle")
+      else
+        ("fallback", [], "das Ersatzprogramm oder Stille")
+      end
+    if current != on_air_now() then
+      on_air_now := current
+      log.important(label="sendung", "Auf Sendung ist jetzt #{name}.")
+      keep_event("on_air", list.append(title, [("source", current)]))
+    end
+  end
+end
+thread.run(every={{ silence_check|liq_float }}, check_on_air)
+{% else %}
 main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")])
+{% endif %}
 
 {% include 'encoder/_sound.liq.twig' %}
 
@@ -306,7 +246,12 @@ main = fallback(id="sendung", track_sensitive=false, [program, make_fallback("")
 # Instanz, weil der Encoder einen eigenen Takt führt und eine Quelle nur zu einem Takt gehören kann.
 fallback_encoded = ffmpeg.encode.audio(
   %ffmpeg(%audio(codec="libmp3lame", b="{{ passthrough.bitrate }}k", ar={{ passthrough.samplerate }}, ac=2)),
+{% if with_reserve %}
+  # Der Puffer verbindet die beiden Takte: Die Reservequelle gehört zum Takt der Sendung und gibt es nur einmal.
+  fallback(id="ersatz_mit_reserve", track_sensitive=false, [buffer(id="reserve_puffer", reserve_program), make_fallback("-durchleitung")])
+{% else %}
   make_fallback("-durchleitung")
+{% endif %}
 )
 passthrough = switch(id="durchleitung", track_sensitive=false, [({program.is_ready()}, live), ({true}, fallback_encoded)])
 # Der Encoder des Ersatzes läuft bei jedem Takt des Senders mit (Takt „audio.producer“, passiv), auch während die

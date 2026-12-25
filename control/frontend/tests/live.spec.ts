@@ -35,6 +35,26 @@ describe('LiveTab', () => {
     vi.unstubAllGlobals()
   })
 
+  it('zeigt, was auf Sendung ist und ob die Reservequelle bereitsteht (#176)', async () => {
+    const withReserve = { ...station, reserve_mode: 'push', fallback: { name: 'schleife.mp3', updated_at: null } } as unknown as StationDetail
+    const texts = async (overrides: Partial<NonNullable<LiveResponse['live']>>): Promise<string[]> => {
+      respond(live(overrides))
+      const wrapper = mount(LiveTab, { props: { station: withReserve, manage: true } })
+      await flushPromises()
+      const found = ['live-on-air', 'live-reserve'].map((id) => wrapper.find(`[data-testid="${id}"]`)).map((e) => (e.exists() ? e.text() : ''))
+      const hint = wrapper.find('[data-testid="live-silence-hint"]')
+      wrapper.unmount()
+      return [...found, hint.exists() ? hint.text() : '']
+    }
+    expect(await texts({ on_air: 'main', reserve_state: 'ready' })).toEqual(['Zuspielung', 'steht bereit', ''])
+    expect(await texts({ on_air: 'main', reserve_state: 'silent' })).toEqual(['Zuspielung', 'verbunden, es kommt nur Stille', ''])
+    expect(await texts({ on_air: 'main', reserve_state: 'disconnected' })).toEqual(['Zuspielung', 'Sendeprogramm nicht verbunden', ''])
+    const taken = await texts({ on_air: 'reserve', reserve_state: 'ready', source_silent: true })
+    expect(taken.slice(0, 2)).toEqual(['Reservequelle', 'auf Sendung'])
+    expect(taken[2]).toContain('läuft die Reservequelle')
+    expect((await texts({ on_air: 'fallback', reserve_state: 'off', source_connected: false })).slice(0, 2)).toEqual(['Ersatzprogramm „schleife.mp3“', ''])
+  })
+
   it('zeigt abgelehnte Anmeldungen der Zuspielung mit Anzahl, Zeitraum und letzter Adresse (#59)', async () => {
     respond(live({ rejected_logins: 12, rejected_login_hours: 24, last_rejected_at: '2026-12-21T14:05:00+01:00', last_rejected_address: '203.0.113.9' }))
     const wrapper = mount(LiveTab, { props: { station, manage: true } })

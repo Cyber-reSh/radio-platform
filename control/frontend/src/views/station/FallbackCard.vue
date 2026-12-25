@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { FileAudio, Trash2, Upload } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import { api, uploadTimeout } from '@/api'
@@ -13,6 +13,8 @@ const emit = defineEmits<{ changed: [] }>()
 const input = ref<HTMLInputElement | null>(null)
 const message = ref<string | null>(null)
 const { busy, error, run } = useForm()
+/** Mit Reservequelle kommt das Ersatzprogramm erst nach ihr. */
+const reserve = computed(() => (props.station.reserve_mode ?? 'off') !== 'off')
 /** Was gerade läuft; der Hinweis unter den Knöpfen nennt es. */
 const activity = ref<'upload' | 'remove' | null>(null)
 
@@ -34,7 +36,7 @@ async function upload(): Promise<void> {
 async function remove(): Promise<void> {
   const ok = await confirmAction({
     title: 'Ersatzprogramm entfernen?',
-    lines: ['Fällt die Zuspielung danach aus, hören die Hörer Stille, bis das Sendeprogramm wieder verbunden ist.'],
+    lines: [`${reserve.value ? 'Fallen Zuspielung und Reservequelle danach zugleich' : 'Fällt die Zuspielung danach'} aus, hören die Hörer Stille, bis wieder ein Programm ankommt.`],
     confirmLabel: 'Ersatzprogramm entfernen',
     tone: 'danger',
   })
@@ -51,14 +53,14 @@ async function remove(): Promise<void> {
 <template>
   <section class="rp-stack" aria-labelledby="fallback-title">
     <h3 id="fallback-title" class="rp-section-title">Ersatzprogramm bei Ausfall</h3>
-    <p class="rp-hint">Läuft, wenn das Sendeprogramm getrennt ist oder nur Stille sendet, etwa eine Schleife mit Senderkennung und Musik.</p>
+    <p class="rp-hint">Läuft, wenn das Sendeprogramm getrennt ist oder nur Stille sendet{{ reserve ? ' und auch die Reservequelle fehlt' : '' }}, etwa eine Schleife mit Senderkennung und Musik.</p>
     <ErrorAlert :message="error" />
     <div v-if="message" class="bc-alert bc-alert--ok" role="status"><p>{{ message }}</p></div>
     <p v-if="station.fallback" class="rp-file">
       <FileAudio aria-hidden="true" />
       <span><strong>{{ station.fallback.name }}</strong><br /><span class="rp-hint">hochgeladen {{ formatDateTime(station.fallback.updated_at) }}</span></span>
     </p>
-    <p v-else class="rp-hint">Noch kein Ersatzprogramm. Bei einem Ausfall hören die Hörer Stille.</p>
+    <p v-else class="rp-hint">Noch kein Ersatzprogramm. {{ reserve ? 'Fällt auch die Reservequelle aus, hören die Hörer Stille.' : 'Bei einem Ausfall hören die Hörer Stille.' }}</p>
     <div v-if="manage" class="rp-actions">
       <label class="bc-button bc-button--secondary rp-upload" :aria-disabled="busy">
         <Upload aria-hidden="true" /> {{ station.fallback ? 'Andere Datei hochladen' : 'Datei hochladen' }}

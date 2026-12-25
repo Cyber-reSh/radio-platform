@@ -31,6 +31,7 @@ export const ACTIONS: Record<string, string> = {
   'station.created': 'Sender angelegt',
   'station.updated': 'Sender geändert',
   'station.source_password_changed': 'Quell-Passwort erneuert',
+  'station.reserve_password_changed': 'Passwort der Reservequelle erneuert',
   'station.stream_updated': 'Stream geändert',
   'station.fallback_uploaded': 'Ersatzprogramm hochgeladen',
   'station.fallback_removed': 'Ersatzprogramm entfernt',
