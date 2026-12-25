@@ -495,8 +495,12 @@ Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`
 | Abgelaufene Links zum Zurücksetzen des Passworts | `retention.password_reset_days` | 7 Tage |
 | Abgelaufene Anmeldelinks | `retention.login_link_days` | 7 Tage |
 | Abgelaufene und angenommene Einladungen | `retention.invitation_days` | 30 Tage |
+| Abgelaufene Links aus Monatsmails mit der Adresse des Empfängers | `retention.report_mail_link_days` | 30 Tage |
 | Gefundene Cover | `retention.cover_days` | 180 Tage |
 | Gescheiterte Hintergrundaufgaben | `retention.failed_message_days` | 30 Tage |
+
+Empfänger der Mediadaten bleiben, bis der Sender sie entfernt. Eine abgemeldete Adresse bleibt als gesperrt stehen, damit
+sie niemand wieder einträgt.
 
 Stundenwerte der Statistik und abgeschlossene Mediadaten bleiben; sie enthalten keine einzelnen Hörer. Die Dateien des
 Zugriffsprotokolls entfernt `logrotate` nach `LOG_RETENTION_DAYS`.

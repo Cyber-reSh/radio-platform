@@ -67,11 +67,16 @@ final readonly class StationAccess
     public function manage(string $slug): Station
     {
         $station = $this->view($slug);
-        if (!$this->security->isGranted(StationVoter::MANAGE, $station)) {
+        if (!$this->mayManage($station)) {
             throw ApiException::forbidden('Das darf nur ein Sender-Admin ändern. Frag den Admin deines Senders.');
         }
 
         return $station;
+    }
+
+    public function mayManage(Station $station): bool
+    {
+        return $this->security->isGranted(StationVoter::MANAGE, $station);
     }
 
     public function requireOperator(): void

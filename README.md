@@ -54,6 +54,8 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
 | Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
 | Sendeplan für Hörer | Die Sendungen der nächsten Tage als Seite zum Einbetten und als JSON; der Sender schaltet ihn im Reiter „Sendeplan“ frei |
+| Mediadaten | Der Bericht eines abgeschlossenen Monats für Werbekunden: Hörer, Hörstunden, Zeiten und Regionen, als Seite und als PDF (Reiter „Mediadaten“) |
+| Freigabelink | Zeigt die Mediadaten eines Monats ohne Anmeldung, bis er abläuft oder zurückgezogen wird |
 | Sendemeldung | Alle gespielten Titel eines Zeitraums mit Uhrzeit, Spieldauer und Angaben zum Tonträger, für GEMA und GVL (Reiter „Sendemeldung“) |
 | Mitschnitt | Aufzeichnung des gesendeten Programms zum Nachhören, mit eingestellter Frist (Reiter „Mitschnitt“) |
 | Einbettungscode | Die Zeile HTML, die den Player auf einer Website einbindet; drei Fassungen, siehe „Player einbetten“ |
@@ -122,6 +124,25 @@ Digest. Dependabot schlägt neue Stände als Sammel-Pull-Request je Bereich vor 
 `COMPOSER_IMAGE`, `PHP_IMAGE`, `OCAML_IMAGE`) ersetzt eine Vorgabe beim Bauen durch ein anderes Abbild. Der Wächter
 `tests/guards/opam-switch-path.sh` meldet Pfade, die die OCaml-Version des Basisabbilds fest nennen; der Encoder nimmt
 seinen Pfad aus `opam var prefix` und baut so mit jedem Stand von `ocaml/opam`.
+
+## Mediadaten per Mail
+
+Ein Sender kann seine Mediadaten einmal im Monat an Werbekunden schicken. Im Reiter „Mediadaten“ trägt der Sender-Admin die
+Empfänger ein, wählt den Versandtag und schaltet den Versand ein. „Testmail an mich schicken“ zeigt vorher, was ankommt.
+
+- Die Mail nennt die wichtigsten Zahlen des Vormonats mit der Veränderung zum Monat davor und führt über einen Freigabelink
+  zum ganzen Bericht. Jeder Empfänger bekommt einen eigenen Link; er gilt so lange wie andere Freigabelinks und lässt sich
+  einzeln zurückziehen.
+- Verschickt wird erst, wenn der Monat abgeschlossen ist (`stats.period_close_delay`, Vorgabe 7 Tage). Ein früherer Versandtag
+  verschiebt sich auf den Tag nach dem Abschluss. Wer nach dem Versandtag dazukommt oder den Versand später einschaltet, beginnt
+  mit dem nächsten Monat.
+- Je Empfänger und Monat gibt es genau einen Eintrag. Startet der Worker neu oder kommt ein Auftrag doppelt an, bleibt es bei
+  einer Mail. Nimmt der Mailserver sie nicht an, folgen weitere Versuche (`reports.mail_retries`, `reports.mail_retry_minutes`).
+- Abmelden geht ohne Konto: über den Link am Ende der Mail oder mit einem Klick im Mailprogramm (RFC 8058). Eine abgemeldete
+  Adresse bleibt als gesperrt in der Liste, damit sie niemand versehentlich wieder einträgt. Wieder anmelden kann sich nur die
+  Person selbst, über denselben Link.
+- Uhrzeit, Kennzahlen und Zahl der Empfänger stehen in den Einstellungen (`reports.mail_hour`, `reports.mail_figures`,
+  `reports.mail_max_recipients`).
 
 ## Sendemeldung für GEMA und GVL
 

@@ -25,6 +25,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/password/reset/:token', redirect: (to) => ({ path: '/password/reset', hash: `#${String(to.params.token)}` }), meta: { public: true } },
   { path: '/invite', component: () => import('./views/InvitationView.vue'), meta: { public: true, title: 'Einladung annehmen' } },
   { path: '/invite/:token', redirect: (to) => ({ path: '/invite', hash: `#${String(to.params.token)}` }), meta: { public: true } },
+  { path: '/report-mail', component: () => import('./views/ReportMailView.vue'), meta: { public: true, title: 'Mediadaten per Mail' } },
   { path: '/shared', component: () => import('./views/SharedReportView.vue'), meta: { public: true, title: 'Mediadaten' } },
   { path: '/shared/:token', redirect: (to) => ({ path: '/shared', hash: `#${String(to.params.token)}` }), meta: { public: true } },
   {

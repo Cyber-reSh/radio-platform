@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { FileText, ImageUp, LinkOff, Trash2 } from '@lucide/vue'
+import { FileText, ImageUp, Trash2 } from '@lucide/vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import CopyField from '@/components/CopyField.vue'
 import StatusIcon from '@/components/StatusIcon.vue'
 import FieldError from '@/components/FieldError.vue'
+import ReportMails from '@/views/station/ReportMails.vue'
+import ShareTable from '@/views/station/ShareTable.vue'
 import { api, errorMessage } from '@/api'
 import { formatDateTime } from '@/format'
 import { session } from '@/session'
@@ -38,6 +40,8 @@ const byPeriod = computed(() => periods.value.map((period) => ({
   period,
   versions: (versions.value ?? []).filter((v) => v.period === period).sort((a, b) => b.version - a.version),
 })))
+const ownShares = computed(() => shares.value.filter((item) => !item.by_mail))
+const mailedShares = computed(() => shares.value.filter((item) => item.by_mail))
 const maxKb = computed(() => Math.round((branding.value?.logo_max_bytes ?? 0) / 1024))
 
 async function load(): Promise<void> {
@@ -127,12 +131,6 @@ async function newVersion(): Promise<void> {
   await load()
 }
 
-function shareState(item: ReportShare): { state: 'ok' | 'off'; label: string } {
-  if (item.revoked_at) return { state: 'off', label: `Zurückgezogen am ${formatDateTime(item.revoked_at)}` }
-  if (!item.active) return { state: 'off', label: `Abgelaufen am ${formatDateTime(item.expires_at)}` }
-  return { state: 'ok', label: `Gültig bis ${formatDateTime(item.expires_at)}` }
-}
-
 onMounted(load)
 </script>
 
@@ -188,29 +186,12 @@ onMounted(load)
       <p>Kopier den Link jetzt: Er wird nur dieses eine Mal angezeigt.</p>
       <CopyField :value="created.url" label="Freigabelink" />
     </div>
-    <p v-if="shares.length === 0" class="rp-muted">Noch keine Freigabe angelegt.</p>
-    <div v-else class="bc-table-wrap">
-      <table class="bc-table">
-        <thead><tr><th>Freigabe</th><th class="bc-hide-narrow">Monat</th><th class="bc-hide-narrow">Zustand</th><th><span class="bc-sr">Aktionen</span></th></tr></thead>
-        <tbody>
-          <tr v-for="item in shares" :key="item.id">
-            <td>
-              <span class="bc-row-title">{{ item.label ?? 'Ohne Bezeichnung' }}</span>
-              <span class="bc-row-sub">angelegt von {{ item.created_by }} am {{ formatDateTime(item.created_at) }}<span class="bc-only-narrow"> · {{ periodLabel(item.period) }} · {{ shareState(item).label }}</span></span>
-            </td>
-            <td class="bc-hide-narrow">{{ periodLabel(item.period) }}</td>
-            <td class="bc-hide-narrow"><StatusIcon :state="shareState(item).state" :label="shareState(item).label" show-label /></td>
-            <td>
-              <div v-if="manage && item.active" class="bc-row-actions">
-                <button class="bc-button bc-button--icon bc-button--danger" type="button" :title="`Freigabe ${item.label ?? ''} zurückziehen`" @click="revoke(item)">
-                  <LinkOff aria-hidden="true" /><span class="bc-sr">Freigabe {{ item.label ?? '' }} zurückziehen</span>
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <p v-if="ownShares.length === 0" class="rp-muted">Noch keine Freigabe angelegt.</p>
+    <ShareTable v-else :shares="ownShares" :manage="manage" @revoke="revoke" />
+    <details v-if="mailedShares.length" class="rp-guide" style="margin-top: 16px" data-testid="mailed-shares">
+      <summary>Links aus Monatsmails ({{ mailedShares.length }})</summary>
+      <ShareTable :shares="mailedShares" :manage="manage" @revoke="revoke" />
+    </details>
     <form v-if="manage && periods.length" class="rp-inline-form" style="margin-top: 16px" @submit.prevent="createShare">
       <ErrorAlert title="Link nicht angelegt" :message="share.error.value" />
       <div>
@@ -229,6 +210,8 @@ onMounted(load)
       <button class="bc-button" type="submit" :disabled="share.busy.value">Link anlegen</button>
     </form>
   </section>
+
+  <ReportMails v-if="manage" :station="station" />
 
   <section v-if="manage && branding" class="bc-panel__body rp-tab-part" aria-labelledby="branding-title">
     <h3 id="branding-title" class="rp-subtitle">Logo und Farbe der Mediadaten</h3>

@@ -106,6 +106,22 @@ final class DataRetentionTest extends ApiTestCase
         self::assertSame(['kurz@example.org', 'offen@example.org'], $this->db()->fetchFirstColumn('SELECT email FROM invitations ORDER BY email'));
     }
 
+    /** Links aus Monatsmails tragen die Adresse des Empfängers; von Hand angelegte Freigaben bleiben als Nachweis. */
+    public function testExpiredLinksFromMonthlyMailsDisappear(): void
+    {
+        foreach ([['gültig', -5, true], ['kurz', 10, true], ['lang', 31, true], ['von Hand', 400, false]] as [$label, $expired, $byMail]) {
+            $this->db()->insert('report_shares', [
+                'id' => $this->id(), 'station_id' => $this->station->id()->toRfc4122(), 'period' => '2026-10', 'token_hash' => hash('sha256', $label), 'label' => $label,
+                'created_by' => 'betrieb@example.org', 'created_at' => $this->ago(500), 'expires_at' => $this->ago($expired), 'by_mail' => $byMail ? 'true' : 'false',
+            ]);
+        }
+        $this->clean();
+        self::assertEqualsCanonicalizing(['gültig', 'kurz', 'von Hand'], $this->db()->fetchFirstColumn('SELECT label FROM report_shares'));
+        $this->set('retention.report_mail_link_days', 5);
+        $this->clean();
+        self::assertEqualsCanonicalizing(['gültig', 'von Hand'], $this->db()->fetchFirstColumn('SELECT label FROM report_shares'));
+    }
+
     /** Aus der letzten Mail jeder Art folgt, ob noch eine Entwarnung aussteht. */
     public function testMailLogsKeepTheLatestOfEachKind(): void
     {

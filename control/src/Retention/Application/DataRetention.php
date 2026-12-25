@@ -45,6 +45,7 @@ final readonly class DataRetention
             'Einträge im Protokoll' => $this->execute('DELETE FROM audit_events WHERE created_at < ?', 'retention.audit_days'),
             'Links zum Zurücksetzen' => $this->execute('DELETE FROM password_resets WHERE expires_at < ?', 'retention.password_reset_days'),
             'Anmeldelinks' => $this->execute('DELETE FROM login_links WHERE expires_at < ?', 'retention.login_link_days'),
+            'Links aus Monatsmails' => $this->execute('DELETE FROM report_shares WHERE by_mail AND expires_at < ?', 'retention.report_mail_link_days'),
             'Einladungen' => $this->execute('DELETE FROM invitations WHERE COALESCE(accepted_at, expires_at) < ?', 'retention.invitation_days'),
             'verschickte Alarme' => $this->execute(
                 'DELETE FROM alerts_sent a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM alerts_sent n WHERE n.station_id = a.station_id AND n.kind = a.kind AND n.sent_at > a.sent_at)', 'retention.alert_days')
