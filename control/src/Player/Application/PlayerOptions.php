@@ -68,7 +68,7 @@ final readonly class PlayerOptions
         $o['offset'] = $this->int($o, 'offset', 'Abstand zum Rand', 0, 64);
         $o['volume'] = $this->int($o, 'volume', 'Startlautstärke', 0, 100);
         $o['history_length'] = $this->int($o, 'history_length', 'Länge des Titelverlaufs', 1, $this->settings->int('player.history_max'));
-        foreach (['logo' => 'Logo anzeigen', 'cover' => 'Cover anzeigen', 'history' => 'Titelverlauf anzeigen', 'listeners' => 'Hörerzahl anzeigen', 'show' => 'Sendung anzeigen'] as $key => $label) {
+        foreach (['logo' => 'Logo anzeigen', 'cover' => 'Cover anzeigen', 'history' => 'Titelverlauf anzeigen', 'listeners' => 'Hörerzahl anzeigen', 'show' => 'Sendung anzeigen', 'hls' => 'HLS zuerst'] as $key => $label) {
             if (!\is_bool($o[$key])) {
                 $this->fail($key, \sprintf('„%s“ muss an oder aus sein (true oder false).', $label));
             }
@@ -87,6 +87,10 @@ final readonly class PlayerOptions
         // seine Domain oder sein Stream inzwischen fehlt (Issue 192).
         $changed = static fn (string $key): bool => $current === null || $o[$key] !== ($current[$key] ?? null);
         $o['stream'] = $changed('stream') ? $this->stream($station, $o['stream'], 'stream') : $o['stream'];
+        // HLS liefert der Sender; ein Player, der es schon gewählt hat, spielt ohne es den gewählten Stream.
+        if ($o['hls'] === true && $changed('hls') && !$station->isHlsEnabled()) {
+            $this->fail('hls', 'HLS ist bei diesem Sender ausgeschaltet. Schalte es unter „Allgemein“ ein, dann kann der Player damit beginnen.');
+        }
         $o['fallback_stream'] = $o['fallback_stream'] === '' ? null : $o['fallback_stream'];
         if ($o['fallback_stream'] !== null && $changed('fallback_stream')) {
             $o['fallback_stream'] = $this->stream($station, $o['fallback_stream'], 'fallback_stream');

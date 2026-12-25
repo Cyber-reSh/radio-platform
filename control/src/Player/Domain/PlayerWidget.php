@@ -20,7 +20,7 @@ use Symfony\Component\Uid\Uuid;
 class PlayerWidget
 {
     /** Später dazugekommene Optionen mit ihrer Vorgabe; sie gilt auch für Player, die ohne sie gespeichert sind. */
-    public const ADDED_OPTIONS = ['show' => true];
+    public const ADDED_OPTIONS = ['show' => true, 'hls' => false];
 
     #[ORM\Id]
     #[ORM\Column(type: UuidType::NAME)]

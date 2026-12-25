@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Player\Presentation;
 
+use App\Delivery\Application\HlsDelivery;
 use App\Player\Application\NowPlaying;
 use App\Player\Application\PlayerHosts;
 use App\Player\Application\PlayerScript;
@@ -38,6 +39,7 @@ final readonly class PublicPlayerController
         private NowPlaying $nowPlaying,
         private SettingsRegistry $settings,
         private CacheItemPoolInterface $cache,
+        private HlsDelivery $hls,
     ) {
     }
 
@@ -55,6 +57,17 @@ final readonly class PublicPlayerController
         }
 
         return $this->scriptResponse('public, max-age=31536000, immutable');
+    }
+
+    /** Das Stück mit hls.js; der Player lädt es nur in Browsern ohne eigenes HLS. */
+    #[Route('/player/hls-{version}.js', name: 'player_hls_script', requirements: ['version' => '[0-9a-z.]+'], methods: ['GET'], priority: 10)]
+    public function hlsScript(string $version): Response
+    {
+        if ($version !== $this->script->version()) {
+            return self::cors(new Response(\sprintf("console.error(%s);\n", json_encode(\sprintf('Radio-Player: Das Stück für HLS in Version %s gibt es hier nicht mehr (aktuell: %s). Lade die Seite neu; der Player spielt solange den Icecast-Stream.', $version, $this->script->version()), \JSON_UNESCAPED_UNICODE)), 404, ['Content-Type' => 'text/javascript; charset=utf-8', 'Cache-Control' => 'no-store']));
+        }
+
+        return $this->scriptResponse('public, max-age=31536000, immutable', true);
     }
 
     #[Route('/player/logo', name: 'player_logo', methods: ['GET'], priority: 10)]
@@ -83,6 +96,17 @@ final readonly class PublicPlayerController
         $slugs = array_keys($streams);
         $options = ['host' => $host, 'stream' => $slugs[0] ?? null, 'fallback_stream' => $slugs[1] ?? null] + $player->options();
         $branding = $this->em->getRepository(StationBranding::class)->findOneBy(['station' => $station]);
+        // HLS nennt der Player nur, wenn er es gewählt hat, der Sender es anbietet und die Plattform es ausliefern kann.
+        $hls = null;
+        $integrity = $this->script->hlsIntegrity();
+        if (($player->options()['hls'] ?? false) === true && $station->isHlsEnabled() && $this->hls->available() && $integrity !== null) {
+            $hls = [
+                'url' => $base.'/'.HlsDelivery::MASTER_PATH.'?src='.rawurlencode($player->src()).'&player='.$player->id()->toRfc4122(),
+                'script_url' => $base.'/player/hls-'.$this->script->version().'.js',
+                'script_integrity' => $integrity,
+                'max_errors' => $this->settings->int('player.hls_max_errors'),
+            ];
+        }
 
         return $this->json([
             'id' => $player->id()->toRfc4122(),
@@ -94,6 +118,7 @@ final readonly class PublicPlayerController
             'station' => ['name' => $station->name(), 'logo_url' => $branding?->logo() !== null ? $base.'/player/logo' : null],
             'options' => $options,
             'streams' => $streams === [] ? new \stdClass() : $streams,
+            'hls' => $hls,
             'timing' => [
                 'poll_seconds' => $this->settings->int('player.poll_seconds'),
                 'retry_delays' => array_map('intval', $this->settings->list('player.retry_delays')),
@@ -120,7 +145,7 @@ final readonly class PublicPlayerController
         return new Response($html, 200, [
             'Content-Type' => 'text/html; charset=utf-8',
             'Cache-Control' => 'public, max-age='.$this->settings->int('player.json_cache_seconds'),
-            'Content-Security-Policy' => "default-src 'self'; img-src * data:; media-src *; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors *",
+            'Content-Security-Policy' => "default-src 'self'; img-src * data:; media-src * blob:; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; frame-ancestors *",
         ]);
     }
 
@@ -202,9 +227,9 @@ final readonly class PublicPlayerController
         return $response;
     }
 
-    private function scriptResponse(string $cacheControl): Response
+    private function scriptResponse(string $cacheControl, bool $hls = false): Response
     {
-        $contents = $this->script->contents();
+        $contents = $hls ? $this->script->hlsContents() : $this->script->contents();
         if ($contents === null) {
             return self::cors(new Response("console.error(\"Radio-Player: Die Player-Datei fehlt auf dem Server. Der Betrieb muss das Frontend neu bauen (npm run build).\");\n", 503, ['Content-Type' => 'text/javascript; charset=utf-8', 'Cache-Control' => 'no-store']));
         }

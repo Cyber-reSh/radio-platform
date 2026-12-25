@@ -81,6 +81,8 @@ export interface StationDetail extends StationSummary {
   /** Zweite Quelle für den Ausfall der Zuspielung; „push“ hat einen eigenen Zugang, „pull“ holt die Plattform ab. */
   reserve_mode?: ReserveMode
   reserve_pull_url?: string | null
+  /** HLS mit wechselnder Qualität: Schalter des Senders, ob die Plattform es ausliefern kann, Adresse der Hauptliste. */
+  hls?: { enabled: boolean; available: boolean; url: string }
 }
 
 export type ReserveMode = 'off' | 'push' | 'pull'

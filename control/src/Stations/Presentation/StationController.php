@@ -37,6 +37,7 @@ final readonly class StationController
         private PlatformConfig $platform,
         private ClockInterface $clock,
         private OwnStreams $ownStreams,
+        private \App\Delivery\Application\HlsDelivery $hls,
     ) {
     }
 
@@ -127,6 +128,14 @@ final readonly class StationController
         if ($input->has('ingest_plain_allowed')) {
             $station->setIngestPlainAllowed($input->bool('ingest_plain_allowed', 'Zuspielung ohne TLS erlauben'));
             $changes[] = 'ingest_plain_allowed';
+        }
+        if ($input->has('hls_enabled')) {
+            $hlsEnabled = $input->bool('hls_enabled', 'HLS');
+            if ($hlsEnabled && !$this->hls->available()) {
+                throw ApiException::invalid('HLS ist auf dieser Plattform noch nicht eingerichtet: Der Schlüssel für die Links fehlt. Der Betreiber rollt die Plattform neu aus (deploy.sh erzeugt HLS_SIGNING_KEY in der .env), danach lässt sich HLS einschalten.', ['hls_enabled' => 'Der Schlüssel für HLS fehlt auf der Plattform.']);
+            }
+            $station->setHlsEnabled($hlsEnabled);
+            $changes[] = 'hls_enabled';
         }
         if ($input->has('enabled')) {
             $this->access->requireOperator();

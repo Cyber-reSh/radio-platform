@@ -23,6 +23,7 @@ final class UniqueConflictTest extends ApiTestCase
         'uniq_b9aca4e3b3bc57da', // report_shares.token_hash
         'uniq_80525fffc5b81ece', // stats_listener_keys.period
         'stats_connections_line_idx',
+        'stats_hls_variants_variant_idx', // Namen der HLS-Qualitäten, gemerkt mit ON CONFLICT DO NOTHING
         'report_mails_unique', // legt nur die Planung an
         'uniq_7241eff5f37a13b', // report_recipients.token
     ];

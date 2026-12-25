@@ -52,6 +52,63 @@ final class PublicPlayerControllerTest extends ApiTestCase
         self::assertSame('Visador Radio', $body['station']['name']);
         self::assertNull($body['station']['logo_url']);
         self::assertNull($this->header('Set-Cookie'));
+        self::assertNull($body['hls'], 'Ohne die Option nennt der Player kein HLS');
+        self::assertFalse($body['options']['hls']);
+    }
+
+    public function testHlsIsOfferedWhenPlayerAndStationHaveIt(): void
+    {
+        $id = $this->createPlayer();
+        $this->login($this->em()->getRepository(\App\Accounts\Domain\User::class)->findOneBy([]) ?? self::fail('Konto fehlt'));
+        $this->json('PATCH', '/api/stations/visador', ['hls_enabled' => true]);
+        $this->assertStatus(200);
+        self::assertNull($this->json('GET', '/player/'.$id.'.json', null, self::HOST)['hls'], 'Der Player hat HLS nicht gewählt');
+
+        $this->json('PATCH', '/api/stations/visador/players/'.$id, ['options' => ['hls' => true]]);
+        $this->assertStatus(200);
+        $this->client->request('GET', '/api/logout');
+        $version = trim((string) $this->json('GET', '/api/meta')['version']);
+        $hls = $this->json('GET', '/player/'.$id.'.json', null, self::HOST)['hls'];
+        self::assertSame([
+            'url' => 'https://visador.listen.radio.localhost/hls/live.m3u8?src=hlsports&player='.$id,
+            'script_url' => 'https://visador.listen.radio.localhost/player/hls-'.$version.'.js',
+            'script_integrity' => 'sha384-'.base64_encode(hash_file('sha384', __DIR__.'/../Fixtures/player-hls.js', true)),
+            'max_errors' => 5,
+        ], $hls);
+
+        $this->service(SettingsRegistry::class)->set('player.hls_max_errors', 2, null);
+        self::assertSame(2, $this->json('GET', '/player/'.$id.'.json', null, self::HOST)['hls']['max_errors']);
+        try {
+            $this->service(SettingsRegistry::class)->set('player.hls_max_errors', 0, null);
+            self::fail('0 Fehler wurde angenommen.');
+        } catch (\App\Settings\Application\SettingValidationError $e) {
+            self::assertSame('Der Wert für „Fehler bis zum Wechsel von HLS auf Icecast“ muss zwischen 1 und 50 Fehler liegen.', $e->getMessage());
+        }
+
+        // Schaltet der Sender HLS aus, spielt der Player seinen Stream; die Wahl bleibt gespeichert.
+        $this->login($this->em()->getRepository(\App\Accounts\Domain\User::class)->findOneBy([]) ?? self::fail('Konto fehlt'));
+        $this->json('PATCH', '/api/stations/visador', ['hls_enabled' => false]);
+        $this->client->request('GET', '/api/logout');
+        $body = $this->json('GET', '/player/'.$id.'.json', null, self::HOST);
+        self::assertNull($body['hls']);
+        self::assertTrue($body['options']['hls']);
+    }
+
+    public function testHlsScriptIsServedWithItsVersion(): void
+    {
+        $this->createPlayer();
+        $version = trim((string) $this->json('GET', '/api/meta')['version']);
+        $this->client->request('GET', '/player/hls-'.$version.'.js', [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(200);
+        self::assertSame((string) file_get_contents(__DIR__.'/../Fixtures/player-hls.js'), (string) $this->client->getResponse()->getContent());
+        self::assertStringContainsString('immutable', (string) $this->header('Cache-Control'));
+        self::assertSame('*', $this->header('Access-Control-Allow-Origin'));
+        self::assertStringStartsWith('text/javascript', (string) $this->header('Content-Type'));
+
+        $this->client->request('GET', '/player/hls-0.0.1.js', [], [], ['HTTP_HOST' => 'visador.listen.radio.localhost']);
+        $this->assertStatus(404);
+        self::assertStringContainsString('Das Stück für HLS in Version 0.0.1 gibt es hier nicht mehr', (string) $this->client->getResponse()->getContent());
+        self::assertStringContainsString('no-store', (string) $this->header('Cache-Control'));
     }
 
     public function testTimingFollowsSettings(): void
@@ -175,6 +232,10 @@ final class PublicPlayerControllerTest extends ApiTestCase
         self::assertStringContainsString('data-form="popup"', $html);
         self::assertStringContainsString('<title>Visador Radio · Radio hören</title>', $html);
         self::assertMatchesRegularExpression('~<script src="/player-[0-9a-z.]+\.js" defer>~', $html);
+        // HLS im Popup: Segmente kommen von den Edge-Servern (connect-src), hls.js spielt über eine blob-Adresse.
+        $csp = (string) $this->header('Content-Security-Policy');
+        self::assertStringContainsString("media-src * blob:", $csp);
+        self::assertStringContainsString("connect-src 'self' https:", $csp);
     }
 
     public function testNowPlayingUsesPlayerOptions(): void

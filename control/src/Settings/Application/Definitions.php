@@ -428,6 +428,8 @@ final class Definitions
                 itemPattern: '~^[1-9][0-9]{0,2}$~', itemHint: 'Jeder Eintrag ist eine Zahl von 1 bis 999 (Sekunden).'),
             new SettingDefinition('player.decode_retries', 'Sofortige Neuverbindungen nach Dekodierfehler', SettingDefinition::TYPE_INT, 3,
                 'Meldet der Browser beim Start eines Streams einen Dekodierfehler, verbindet der Player so oft sofort neu, bevor er auf den Ersatz-Stream wechselt. 0 schaltet das ab.', 0, 10, 'Versuche'),
+            new SettingDefinition('player.hls_max_errors', 'Fehler bis zum Wechsel von HLS auf Icecast', SettingDefinition::TYPE_INT, 5,
+                'Nach so vielen Fehlern in Folge spielt ein Player mit HLS den gewählten Icecast-Stream weiter, bis jemand neu startet. Fehlt die Hauptliste, wechselt er sofort.', 1, 50, 'Fehler'),
             new SettingDefinition('player.meter_probe_ms', 'Prüfzeit der Pegelmessung im Browser', SettingDefinition::TYPE_INT, 1500,
                 'Liefert der Browser so lange keine Tondaten, nimmt die Pegelanzeige die Messwerte des Servers.', 500, 10000, 'Millisekunden'),
             new SettingDefinition('player.levels_poll_ms', 'Abstand der Pegelabfrage vom Server', SettingDefinition::TYPE_INT, 500,

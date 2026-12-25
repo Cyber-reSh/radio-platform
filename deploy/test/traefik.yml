@@ -27,6 +27,16 @@ http:
       middlewares: [edge-relay-auth, edge-relay-path]
       observability:
         accessLogs: false
+    # HLS-Segmente für den Zwischenspeicher der Edge-Server: derselbe Zugang wie für die Streams, beantwortet vom
+    # Verteiler.
+    edge-hls-http:
+      rule: Host(`origin.radio.test`) && PathPrefix(`/_edge/hls/`)
+      priority: 1005
+      entryPoints: [web]
+      service: balancer
+      middlewares: [edge-relay-auth, edge-relay-path]
+      observability:
+        accessLogs: false
     edge-fallback-http:
       rule: HostRegexp(`^[a-z0-9-]+\.edge\.radio\.test$`) && !PathPrefix(`/admin`)
       entryPoints: [web]
