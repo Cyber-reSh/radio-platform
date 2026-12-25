@@ -177,7 +177,7 @@ services:
     <<: [*restart, *hardening]
     # Der Start des offiziellen Abbilds legt das Datenverzeichnis an und wechselt zum Benutzer postgres.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-    # Die Datenbank liegt nur im Netz „db“: Erreichbar ist sie für control, worker und migrate.
+    # Die Datenbank liegt nur im Netz „db“: Erreichbar ist sie für control, worker, recorder und migrate.
     networks: [db]
     image: ${POSTGRES_IMAGE:-postgres:17}
     environment:
@@ -219,6 +219,7 @@ services:
       - control-var:/app/var
       - geoip:/geoip
       - backup-state:/backup-state:ro
+      - ${RECORDINGS_PATH:-recordings}:/recordings:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -238,6 +239,27 @@ services:
       - fallback:/fallback
       - geoip:/geoip
       - backup-state:/backup-state:ro
+      - ${RECORDINGS_PATH:-recordings}:/recordings:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Mitschnitt des Programms: holt den Stream der Sender wie ein Hörer bei Icecast ab und legt ihn stündlich in Dateien
+  # ab. Steht der Dienst, läuft die Sendung weiter; der Worker meldet es den Betreibern.
+  recorder:
+    <<: [*restart, *hardening]
+    # Das Programm im Abbild trägt eine Dateifähigkeit; ohne sie im erlaubten Satz ließe es sich nicht starten.
+    cap_add: [NET_BIND_SERVICE]
+    networks: [db, encoding]
+    image: ${IMAGE_REGISTRY:-ghcr.io/cyber-resh}/radio-platform-control:${RADIO_VERSION}
+    command: recorder
+    # Reicht das Signal zum Beenden an PHP weiter, sonst wartet Docker bei jedem Ausrollen die volle Frist ab.
+    init: true
+    environment: *control-env
+    healthcheck:
+      disable: true
+    volumes:
+      - ${RECORDINGS_PATH:-recordings}:/recordings
     depends_on:
       postgres:
         condition: service_healthy
@@ -420,10 +442,10 @@ services:
       - traefik
 
 networks:
-  # Datenbank mit control, worker und migrate; ohne Weg nach außen.
+  # Datenbank mit control, worker, recorder und migrate; ohne Weg nach außen.
   db:
     internal: true
-  # Encoder mit den Diensten, die er braucht oder die ihn erreichen müssen (control, worker, icecast, Verteiler).
+  # Encoder mit den Diensten, die er braucht oder die ihn erreichen müssen (control, worker, icecast, Verteiler), dazu der Mitschnitt (recorder).
   encoding: {}
 
 volumes:
@@ -440,4 +462,6 @@ volumes:
   geoip:
   # Stand der täglichen Sicherung auf einem anderen Server (compose.backup.yaml).
   backup-state:
+  # Mitschnitt des Programms, wenn RECORDINGS_PATH leer ist. Er gehört nicht zur täglichen Sicherung.
+  recordings:
   vector-data:

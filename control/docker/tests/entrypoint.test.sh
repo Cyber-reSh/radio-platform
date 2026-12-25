@@ -54,6 +54,12 @@ for value in oft -5 1000001; do
   report $? "CONTROL_WORKER_MAX_REQUESTS=„$value“ wird erklärt, frankenphp startet nicht" "$out"
 done
 
+# Der Mitschnitt läuft als eigener Befehl; PHP ersetzt die Shell, damit das Signal zum Beenden bei ihm ankommt.
+printf '#!/bin/sh\necho "php $*"\n' > "$WORK/bin/php"; chmod +x "$WORK/bin/php"
+out="$(env -i PATH="$WORK/bin:$PATH" sh "$ENTRYPOINT" recorder 2>&1)"
+[ "$out" = 'php bin/console app:recorder --no-interaction' ]
+report $? "die rolle recorder startet den mitschnitt" "$out"
+
 # Das Caddyfile nimmt die Einstellung an der Stelle auf, an der FrankenPHP sie erwartet.
 tr -d '\n\t ' < "$CADDYFILE" | grep -qF 'frankenphp{{$FRANKENPHP_CONFIG}}'
 report $? "das caddyfile setzt FRANKENPHP_CONFIG in den frankenphp-block"

@@ -1,0 +1,14 @@
+Hallo,
+
+{{ outages|length == 1 ? 'der Mitschnitt eines Senders steht' : 'die Mitschnitte von ' ~ outages|length ~ ' Sendern stehen' }}. Die Sendung läuft davon unabhängig weiter. Für diese Zeit fehlt aber der Nachweis, was gesendet wurde.
+
+{% for outage in outages %}
+- {{ outage.station }}: {{ outage.message }} {{ outage.lastSoundAt ? 'Letzter Ton am ' ~ outage.lastSoundAt|date('d.m.Y') ~ ' um ' ~ outage.lastSoundAt|date('H:i') ~ ' Uhr.' : 'Bisher ist noch kein Ton aufgezeichnet.' }}
+{% endfor %}
+
+„deploy.sh status“ zeigt auf dem Server, ob der Dienst „recorder“ läuft. Den Stand je Sender findest du in der Oberfläche unter „Mitschnitt“.
+
+Bleibt es dabei, erinnere ich dich alle {{ repeat_hours }} Stunden. Läuft alles wieder, bekommst du eine Entwarnung.
+
+Viele Grüße
+{{ platform_name }}

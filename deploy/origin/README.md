@@ -273,6 +273,36 @@ Du brauchst aus dem Tresor `BACKUP_REPOSITORY`, `BACKUP_PASSWORD` und den Zugang
 5. Die DNS-Einträge auf den neuen Server umstellen (Schritt 6 unter „Server vorbereiten“). Hat er eine andere Adresse,
    passen auch `PLATFORM_PUBLIC_IPS` und ähnliche Werte in `.env` nicht mehr; danach noch einmal `./deploy.sh deploy <version>`.
 
+## Mitschnitt des Programms
+
+Der Dienst `recorder` holt die Streams der Sender mit eingeschaltetem Mitschnitt direkt bei Icecast ab und legt sie in
+Stundendateien ab. Er zählt dabei nicht als Hörer. Welche Sender mitschneiden und wie lange die Dateien bleiben, steht in
+der Oberfläche (Reiter „Mitschnitt“ des Senders, Vorgaben unter Einstellungen, „Mitschnitt“).
+
+**Ablage.** Ohne Angabe liegen die Dateien im Docker-Volume `recordings` auf der Platte von Docker. Für einen eigenen
+Ordner, etwa auf einer zweiten Platte, trag ihn in `.env` ein und gib ihn dem Benutzer der Plattform:
+
+```bash
+mkdir -p /mnt/aufnahmen && chown 10002 /mnt/aufnahmen
+# in .env
+RECORDINGS_PATH=/mnt/aufnahmen
+```
+
+Danach `./deploy.sh deploy <aktuelle Version>`. Vorhandene Dateien zieht das Skript nicht um: Halte dafür den Dienst an
+(`docker compose stop recorder`) und kopiere den Inhalt des Volumes mit seinen Rechten in den neuen Ordner.
+
+**Platz.** Ein Stream mit 128 kbit/s braucht 1,4 GB am Tag. Sind weniger als 10 GB frei (`recording.min_free_gb`),
+pausieren alle Mitschnitte und die Betreiber bekommen eine Mail. Je Sender gilt außerdem eine Obergrenze
+(`recording.station_max_gb`, Vorgabe 100 GB); darüber fallen die ältesten Stunden weg.
+
+**Sicherung.** Die tägliche Sicherung lässt die Mitschnitte aus. Was länger bleiben muss, etwa bei einer Beanstandung,
+lädst du herunter.
+
+**Wenn er steht.** Die Streams laufen weiter. Den Grund zeigt `docker compose logs recorder`, den Stand
+`./deploy.sh status`. Beim Ausrollen startet der Dienst neu; Icecast schickt beim Verbinden einige Sekunden nach, so bleibt
+höchstens eine kurze Lücke. Ein Rückweg auf eine Version ohne Mitschnitt startet ohne diesen Dienst, die Dateien bleiben
+liegen.
+
 ## Worker-Betrieb von control
 
 Oberfläche und API laufen im Worker-Betrieb von FrankenPHP: PHP hält die Anwendung zwischen den Anfragen geladen.
@@ -386,8 +416,8 @@ Die Dienste liegen in drei Netzen, damit ein Dienst nur erreicht, was er braucht
 | Netz | Dienste | Zweck |
 |---|---|---|
 | `default` | traefik, control, worker, migrate, icecast, balancer, vector | Oberfläche, Streams, Protokollversand, Laden der GeoIP-Daten |
-| `db` | postgres, control, worker, migrate | Datenbank, ohne Weg nach außen |
-| `encoding` | encoder, control, worker, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
+| `db` | postgres, control, worker, recorder, migrate | Datenbank, ohne Weg nach außen |
+| `encoding` | encoder, control, worker, recorder, icecast, balancer | Der Encoder verarbeitet fremde Audiodaten und liegt nur hier |
 
 Der Encoder erreicht damit control und icecast, aber weder die Datenbank noch Traefik. `logrotate` hat kein Netz.
 Jeder Dienst gibt alle Fähigkeiten ab (`cap_drop: ALL`) und darf keine neuen Rechte erlangen (`no-new-privileges`).
@@ -456,6 +486,7 @@ Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`
 | Gespielte Titel | `retention.track_play_days` | 760 Tage |
 | Einzelne Verbindungen der Hörer, ohne IP-Adresse | `retention.connection_days` | 90 Tage |
 | Sitzungen der Hörer | `retention.session_months` | 25 Monate |
+| Mitschnitt des Programms | im Reiter „Mitschnitt“ des Senders, sonst `recording.default_days` | 42 Tage |
 | Protokoll der Oberfläche | `retention.audit_days` | 730 Tage |
 | Verschickte Alarme | `retention.alert_days` | 365 Tage |
 | Abgelaufene Links zum Zurücksetzen des Passworts | `retention.password_reset_days` | 7 Tage |

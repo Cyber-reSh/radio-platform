@@ -15,6 +15,7 @@ Aktuelle Version: <!--version-->0.42.0<!--/version-->
 | Origin | `icecast/` | Icecast nimmt die Streams von Liquidsoap an und liefert sie aus; der `standby-feeder` hält die Hörer über einen Neustart des Encoders |
 | Dienste | `services/` | Rust: `balancer` (Verteiler), `encoder-agent`, `standby-feeder` (Überbrückung), später `eas` und `nss` |
 | Sicherung | `backup/` | restic sichert Datenbank, Ersatzdateien und Einstellungen täglich verschlüsselt auf einen anderen Server (S3 oder SFTP) |
+| Mitschnitt | `control/` (Dienst `recorder`) | Zeichnet das Programm der Sender auf und löscht es nach der eingestellten Frist |
 | Betrieb | `deploy/` | Docker Compose für Entwicklung, Tests und den Server |
 
 Entwurf: [docs/superpowers/specs/2026-12-16-radio-platform-design.md](docs/superpowers/specs/2026-12-16-radio-platform-design.md)
@@ -53,6 +54,7 @@ Einrichten des Servers, Ausrollen, Sicherung und Rückweg: [deploy/origin/README
 | An fremde Server senden | Die Plattform schickt einen Hörer-Stream zusätzlich an einen anderen Icecast- oder Shoutcast-Server |
 | Player | Fertiger Radioplayer für die Website eines Senders, angelegt im Reiter „Player“, mit eigener Kennung für die Statistik |
 | Sendemeldung | Alle gespielten Titel eines Zeitraums mit Uhrzeit, Spieldauer und Angaben zum Tonträger, für GEMA und GVL (Reiter „Sendemeldung“) |
+| Mitschnitt | Aufzeichnung des gesendeten Programms zum Nachhören, mit eingestellter Frist (Reiter „Mitschnitt“) |
 | Einbettungscode | Die Zeile HTML, die den Player auf einer Website einbindet; drei Fassungen, siehe „Player einbetten“ |
 
 Nach dem Anlegen eines Senders führt eine Einrichtungsliste auf der Senderseite durch die Schritte bis zum ersten Hörer.
@@ -134,6 +136,21 @@ und fehlen dann in der Meldung.
 
 Die Sendezeit rechnet die Plattform aus den Verbindungen der Zuspielung. Sie bleiben 200 Tage gespeichert, das reicht für
 ein Quartal und die drei Monate danach. Ältere Zeiträume zeigt der Reiter mit dem Hinweis „unvollständig“.
+
+## Mitschnitt des Programms
+
+Im Reiter „Mitschnitt“ schaltet die Verwaltung eines Senders die Aufzeichnung ein, wählt den Stream und die Frist in Tagen.
+Danach lässt sich jede Stunde im Browser nachhören, zu einer Uhrzeit springen und ein Ausschnitt als Datei herunterladen.
+Aufgezeichnet wird, was die Hörer bekommen, ohne neue Kodierung. Lücken stehen in der Liste des Tages.
+
+Die Vorgabe sind sechs Wochen. So lange bewahren Rundfunkveranstalter in Hamburg und Schleswig-Holstein ihre Sendungen auf,
+in Mecklenburg-Vorpommern drei Monate. Wird eine Sendung beanstandet, muss ihre Aufzeichnung bis zur Klärung bleiben: Lade
+sie dann herunter, denn auf der Plattform verschwindet sie nach der Frist.
+
+Ein Stream mit 128 kbit/s braucht 1,4 GB am Tag, sechs Wochen also rund 58 GB. Der Reiter rechnet das vor dem Einschalten
+aus. Wird der Platz auf dem Server knapp, pausieren die Mitschnitte und die Betreiber bekommen eine Mail; die Sendung läuft
+weiter. Dieselbe Mail kommt, wenn trotz eingeschaltetem Mitschnitt kein neuer Ton auf der Platte landet. Wo die Dateien
+liegen, steht in [deploy/origin/README.md](deploy/origin/README.md) unter „Mitschnitt des Programms“.
 
 ## Prüfen
 

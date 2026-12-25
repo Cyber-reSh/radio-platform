@@ -86,6 +86,14 @@ function listeners(value: number | null): string {
 
   <IngestPanel v-if="overview.data?.ingest" :ingest="overview.data.ingest" />
 
+  <section v-if="overview.data?.recording" class="bc-panel" data-testid="overview-recording">
+    <div class="bc-panel__head">
+      <h2 class="bc-panel__title">Mitschnitt des Programms</h2>
+      <StatusIcon :state="overview.data.recording.state" :label="overview.data.recording.label" show-label />
+    </div>
+    <p class="bc-panel__body rp-overview-text">{{ overview.data.recording.message }}</p>
+  </section>
+
   <section v-if="overview.data?.backup" class="bc-panel" data-testid="overview-backup">
     <div class="bc-panel__head">
       <h2 class="bc-panel__title">Sicherung auf einem anderen Server</h2>

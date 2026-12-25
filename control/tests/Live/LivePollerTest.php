@@ -6,6 +6,9 @@ namespace App\Tests\Live;
 
 use App\Encoder\Domain\SourceEvent;
 use App\Live\Application\StationHealth;
+use App\Recordings\Application\RecorderReport;
+use App\Recordings\Application\RecorderStatus;
+use App\Recordings\Application\StationRecordingReport;
 use App\Settings\Application\SettingsRegistry;
 
 final class LivePollerTest extends LiveTestCase
@@ -35,6 +38,34 @@ final class LivePollerTest extends LiveTestCase
         self::assertSame(11, $wismar?->listenersTotal);
         self::assertSame('stopped', $wismar->encoderState, 'Ein Sender, den der Agent nicht kennt, gilt als gestoppt.');
         self::assertFalse($wismar->sourceConnected);
+    }
+
+    /** Der Mitschnitt holt den Stream wie ein Hörer ab; in den Hörerzahlen hat er nichts zu suchen. */
+    public function testOwnRecordingIsNoListener(): void
+    {
+        $visador = $this->createStation('visador');
+        $file = sys_get_temp_dir().'/recorder-status-'.bin2hex(random_bytes(6)).'.json';
+        $status = new RecorderStatus($file, $this->service(SettingsRegistry::class));
+        $report = fn (string $mount): RecorderReport => new RecorderReport($this->clock->now(), false, null, [
+            $visador->id()->toRfc4122() => new StationRecordingReport(StationRecordingReport::RECORDING, 'x', $mount, $this->clock->now()),
+        ]);
+        try {
+            $status->write($report('/visador/mp3'));
+            $this->poller([$this->icecastFixture()], recorder: $status)->poll();
+            $live = $this->poller([])->snapshot('visador');
+            self::assertEquals(['mp3' => 6, 'aac-high' => 3], array_intersect_key($live->listeners ?? [], ['mp3' => 1, 'aac-high' => 1]));
+
+            $status->write($report('/visador/aac-low'));
+            $this->poller([$this->icecastFixture()], recorder: $status)->poll();
+            self::assertSame(0, $this->poller([])->snapshot('visador')?->listeners['aac-low'], 'Unter null geht es nicht.');
+
+            $this->clock->sleep(3600);
+            $status->write(new RecorderReport($this->clock->now()->modify('-1 hour'), false, null, $report('/visador/mp3')->stations));
+            $this->poller([$this->icecastFixture()], recorder: $status)->poll();
+            self::assertSame(7, $this->poller([])->snapshot('visador')?->listeners['mp3'], 'Ein stehengebliebener Dienst hört nicht mehr zu.');
+        } finally {
+            @unlink($file);
+        }
     }
 
     /** Verbunden und stumm ist ein eigener Zustand; getrennt zählt die letzte Meldung über Stille nicht. */

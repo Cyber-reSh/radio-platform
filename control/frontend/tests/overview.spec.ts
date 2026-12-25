@@ -66,6 +66,14 @@ describe('Leitstand', () => {
     expect(panel.find('.rp-status--error').exists()).toBe(true)
   })
 
+  it('zeigt Betreibern einen gestörten Mitschnitt', async () => {
+    respond({ ...response([station()]), recording: { state: 'error', label: 'Mitschnitt steht', message: 'Bei Visador Radio kommt seit 14:05 Uhr kein Ton an.' } })
+    const panel = (await mountHome()).get('[data-testid="overview-recording"]')
+    expect(panel.text()).toContain('Mitschnitt steht')
+    expect(panel.text()).toContain('seit 14:05 Uhr')
+    expect(panel.find('.rp-status--error').exists()).toBe(true)
+  })
+
   it('zeigt Betreibern je Knoten den letzten Empfang der Hörerdaten', async () => {
     const nodes = [
       { name: 'origin', state: 'ok' as const, last_received_at: '2026-12-24T11:58:00+00:00' },

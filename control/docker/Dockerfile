@@ -1,5 +1,5 @@
 # Abbild von control: FrankenPHP (Caddy mit PHP 8.4) liefert Oberfläche, API und statische Dateien aus einem Prozess.
-# Dasselbe Abbild läuft als Worker (`worker`) und für Migrationen (`migrate`), siehe docker/entrypoint.sh.
+# Dasselbe Abbild läuft als Worker (`worker`), als Mitschnitt (`recorder`) und für Migrationen (`migrate`), siehe docker/entrypoint.sh.
 # Bauen aus der Wurzel des Repositorys: docker build -f control/docker/Dockerfile .
 
 # Basisabbilder mit festem Stand (Tag und Digest). Dependabot pflegt die FROM-Zeilen der Stufen „…-pinned“; ein
@@ -35,6 +35,8 @@ ENV APP_ENV=prod \
     APP_DEBUG=0 \
     FFMPEG_BIN=/usr/bin/ffmpeg \
     FALLBACK_DIR=/fallback \
+    RECORDINGS_DIR=/recordings \
+    RECORDINGS_SENDFILE=1 \
     SETUP_CODE_PATH=/app/var/setup-code \
     APP_CACHE_DIR=/app/cache \
     PHP_TIMEZONE=Europe/Berlin \
@@ -55,13 +57,13 @@ COPY --from=frontend /build/public/player ./public/player
 # check-platform-reqs bricht den Bau ab, wenn dem Abbild eine PHP-Erweiterung aus composer.json fehlt.
 # Der Zwischenspeicher liegt unter /app/cache im Abbild, nicht im Volume für /app/var: Jede Version bringt ihren eigenen mit.
 RUN rm -rf frontend tests var .env.local .env.test phpunit.dist.xml phpstan.dist.neon bin/dev-router.php \
- && mkdir -p var/log cache /fallback /geoip \
+ && mkdir -p var/log cache /fallback /geoip /recordings \
  && composer check-platform-reqs --no-dev --no-interaction \
  && composer dump-autoload --no-dev --classmap-authoritative --no-interaction \
  && APP_SECRET=build-only php bin/console cache:warmup --no-optional-warmers \
  && chmod 0755 /usr/local/bin/control-entrypoint \
  && useradd --system --uid 10002 --home-dir /app --shell /usr/sbin/nologin control \
- && chown -R control:control var cache /fallback /geoip /data /config
+ && chown -R control:control var cache /fallback /geoip /recordings /data /config
 USER control
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]

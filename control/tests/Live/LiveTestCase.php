@@ -10,6 +10,7 @@ use App\Encoder\Domain\SourceEvent;
 use App\Encoder\Domain\TrackPlay;
 use App\Live\Application\LivePoller;
 use App\Player\Application\CoverLookup;
+use App\Recordings\Application\RecorderStatus;
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\PlatformConfig;
 use App\Stations\Domain\Station;
@@ -43,7 +44,7 @@ abstract class LiveTestCase extends ApiTestCase
      * @param list<string|\Throwable> $icecast Antworten von Icecast der Reihe nach (JSON oder Fehler)
      * @param list<string|\Throwable> $agent Antworten des Agents der Reihe nach
      */
-    protected function poller(array $icecast, array $agent = ['[]']): LivePoller
+    protected function poller(array $icecast, array $agent = ['[]'], ?RecorderStatus $recorder = null): LivePoller
     {
         $icecastQueue = $icecast;
         $agentQueue = $agent;
@@ -61,7 +62,7 @@ abstract class LiveTestCase extends ApiTestCase
         /** @var SettingsRegistry $settings */
         $settings = $this->service(SettingsRegistry::class);
 
-        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class), $this->service(SourceDownCheck::class), $this->service(CoverLookup::class));
+        return new LivePoller($this->em(), $client, $this->cache(), $platform, $this->clock, new NullLogger(), $settings, $this->service(SourceState::class), $this->service(SourceDownCheck::class), $this->service(CoverLookup::class), $recorder ?? new RecorderStatus('', $settings));
     }
 
     protected function icecastFixture(): string
