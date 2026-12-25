@@ -1,0 +1,23 @@
+Hallo,
+
+hier sind die Mediadaten von {{ station }} für {{ period }}.
+
+{% for figure in figures %}
+{{ figure.label }}: {{ figure.value }}{% if figure.previous_month %} ({{ figure.previous_month }} zum Vormonat){% endif %}
+
+{% endfor %}
+
+Der ganze Bericht mit Erklärungen, auch als PDF:
+{{ url }}
+
+Der Link gilt bis {{ expires_at|date('d.m.Y, H:i', 'Europe/Berlin') }} Uhr.
+
+{% if unsubscribe_url %}
+Du bekommst diese Mail einmal im Monat, weil {{ station }} deine Adresse dafür eingetragen hat. Hier meldest du dich ab:
+{{ unsubscribe_url }}
+{% else %}
+Das ist ein Testversand. Bei den eingetragenen Empfängern steht an dieser Stelle ein Link zum Abmelden.
+{% endif %}
+
+Viele Grüße
+{{ station }}

@@ -50,6 +50,7 @@ export interface ReportShare {
   id: string
   period: string
   label: string | null
+  by_mail: boolean
   created_by: string
   created_at: string
   expires_at: string

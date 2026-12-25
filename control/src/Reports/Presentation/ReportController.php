@@ -154,8 +154,10 @@ final readonly class ReportController
     public function shares(string $slug): JsonResponse
     {
         $station = $this->access->view($slug);
+        // Links aus Monatsmails nennen die Adresse des Empfängers; die sieht nur der Sender-Admin.
+        $filter = ['station' => $station] + ($this->access->mayManage($station) ? [] : ['byMail' => false]);
         /** @var list<ReportShare> $shares */
-        $shares = $this->em->getRepository(ReportShare::class)->findBy(['station' => $station], ['createdAt' => 'DESC']);
+        $shares = $this->em->getRepository(ReportShare::class)->findBy($filter, ['createdAt' => 'DESC']);
         $now = $this->clock->now();
 
         return new JsonResponse(['shares' => array_map(static fn (ReportShare $s): array => $s->toArray($now), $shares)]);

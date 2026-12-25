@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const STATION_TABS = ['', 'stats', 'programme', 'reports', 'source', 'streams', 'sound', 'addresses', 'players', 'team', 'general']
-const PUBLIC_ROUTES = ['/login', '/login/link', '/password/forgot', '/password/reset', '/invite', '/shared']
+const PUBLIC_ROUTES = ['/login', '/login/link', '/password/forgot', '/password/reset', '/invite', '/shared', '/report-mail']
 
 export function fail(code, message) {
   console.error(message)

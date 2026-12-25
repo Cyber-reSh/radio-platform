@@ -45,6 +45,9 @@ security:
         # Token in der Kopfzeile X-Link-Token statt im Pfad.
         - { path: ^/api/invitation(/accept)?$, roles: PUBLIC_ACCESS, methods: [GET, POST] }
         - { path: '^/api/shared(/report\.pdf|/logo)?$', roles: PUBLIC_ACCESS, methods: [GET] }
+        - { path: ^/api/report-mail$, roles: PUBLIC_ACCESS, methods: [GET, PUT] }
+        # Abmelden mit einem Klick im Mailprogramm: Der Mailanbieter schickt nur die Adresse.
+        - { path: '^/api/report-mail/unsubscribe/[a-f0-9]{64}$', roles: PUBLIC_ACCESS, methods: [POST] }
         - { path: ^/api/, roles: ROLE_USER }
 
 when@test:

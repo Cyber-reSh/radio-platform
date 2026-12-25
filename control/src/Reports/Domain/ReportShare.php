@@ -42,6 +42,9 @@ class ReportShare
         private \DateTimeImmutable $createdAt,
         #[ORM\Column(length: 200, nullable: true)]
         private ?string $label = null,
+        /** Der Link steht in einer Monatsmail; `label` nennt dann den Empfänger. */
+        #[ORM\Column(options: ['default' => false])]
+        private bool $byMail = false,
     ) {
         $this->id = Uuid::v7();
     }
@@ -83,6 +86,7 @@ class ReportShare
             'id' => $this->id->toRfc4122(),
             'period' => $this->period,
             'label' => $this->label,
+            'by_mail' => $this->byMail,
             'created_by' => $this->createdBy,
             'created_at' => $this->createdAt->format(\DATE_ATOM),
             'expires_at' => $this->expiresAt->format(\DATE_ATOM),

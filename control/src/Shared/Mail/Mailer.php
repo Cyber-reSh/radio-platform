@@ -22,14 +22,22 @@ final readonly class Mailer
     /**
      * @param list<string>|string  $to
      * @param array<string, mixed> $context
+     * @param array<string, string> $headers   weitere Kopfzeilen
+     * @param ?string $messageId feste Kennung, an der Mailprogramme eine wiederholte Mail erkennen
      */
-    public function send(array|string $to, string $subject, string $template, array $context): bool
+    public function send(array|string $to, string $subject, string $template, array $context, array $headers = [], ?string $messageId = null): bool
     {
         $email = (new TemplatedEmail())
             ->to(...(array) $to)
             ->subject($subject)
             ->textTemplate('mail/'.$template.'.txt.twig')
             ->context($context + ['platform_name' => $this->settings->string('platform.name')]);
+        foreach ($headers as $name => $value) {
+            $email->getHeaders()->addTextHeader($name, $value);
+        }
+        if ($messageId !== null) {
+            $email->getHeaders()->addIdHeader('Message-ID', $messageId);
+        }
         try {
             $this->mailer->send($email);
 
