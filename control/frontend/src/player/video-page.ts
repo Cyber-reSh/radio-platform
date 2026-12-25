@@ -96,7 +96,8 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
       show(UNSUPPORTED_TEXT)
       return
     }
-    hls = new Library({})
+    // Ohne Metadaten-Spur: hls.js lädt für sie eine data:-Adresse, die die Seite nicht freigibt. Das Bild braucht sie nicht.
+    hls = new Library({ enableID3MetadataCues: false, enableEmsgMetadataCues: false, enableDateRangeMetadataCues: false })
     hls.on(HLS_ERROR, (_event: string, data: HlsErrorData) => {
       if (!data.fatal) return
       // Ein Fehler im Bild lässt sich oft im laufenden Betrieb beheben; alles andere beginnt mit der Nachfrage neu.

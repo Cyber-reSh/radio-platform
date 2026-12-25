@@ -14,7 +14,8 @@ class FakeHls implements HlsLike {
   recovered = 0
   destroyed = false
   private listeners: Record<string, Array<(event: string, data: HlsErrorData) => void>> = {}
-  constructor() { FakeHls.instances.push(this) }
+  readonly config: Record<string, unknown>
+  constructor(config: Record<string, unknown> = {}) { this.config = config; FakeHls.instances.push(this) }
   loadSource(url: string): void { this.source = url }
   attachMedia(media: HTMLMediaElement): void { this.media = media }
   startLoad(): void {}
@@ -116,6 +117,9 @@ describe('Seite mit dem Bild eines Senders', () => {
     startVideoPage(el, env.deps)
     await settle()
     const hls = FakeHls.instances[0]
+    // Ohne Metadaten-Spur: hls.js lädt für sie eine data:-Adresse, die die Seite nicht freigibt. Der Worker bleibt an;
+    // ihn erlaubt die Seite selbst (worker-src blob:).
+    expect(hls.config).toEqual({ enableID3MetadataCues: false, enableEmsgMetadataCues: false, enableDateRangeMetadataCues: false })
     hls.emit('hlsError', { fatal: false, type: 'networkError' })
     expect(env.fetched).toHaveLength(1)
     hls.emit('hlsError', { fatal: true, type: 'mediaError' })
