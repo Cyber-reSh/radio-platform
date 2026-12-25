@@ -87,7 +87,7 @@ async function newPassword(): Promise<void> {
           <FieldError for-id="reserve-url" :message="fields.reserve_pull_url" />
           <p class="rp-hint">Die Plattform hört diesen Stream dauerhaft mit, auch solange die Zuspielung läuft. Nimm einen Stream, der unabhängig von deiner Zuspielung sendet.</p>
         </div>
-        <p v-if="form.reserve_mode === 'push' && !access" class="rp-hint">Nach dem Speichern stehen hier die Zugangsdaten für das zweite Sendeprogramm.</p>
+        <p v-if="form.reserve_mode === 'push' && !access" class="rp-hint">{{ station.reserve_mode === 'push' ? 'Lade die Zugangsdaten für das zweite Sendeprogramm …' : 'Nach dem Speichern stehen hier die Zugangsdaten für das zweite Sendeprogramm.' }}</p>
         <div v-if="manage" class="rp-actions"><button class="bc-button" type="submit" :disabled="busy || !changed">Reservequelle speichern</button></div>
       </form>
 

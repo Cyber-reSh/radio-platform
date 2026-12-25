@@ -37,6 +37,12 @@ class SourceEvent
         self::RESERVE_CONNECTED, self::RESERVE_DISCONNECTED, self::RESERVE_SILENCE_STARTED, self::RESERVE_SILENCE_ENDED, self::ON_AIR,
     ];
 
+    /** Meldungen, aus denen folgt, ob ein Programm auf Sendung war. Sie bleiben länger gespeichert als die übrigen. */
+    public const STATE_TYPES = [
+        self::CONNECTED, self::DISCONNECTED, self::SILENCE_STARTED, self::SILENCE_ENDED,
+        self::RESERVE_CONNECTED, self::RESERVE_DISCONNECTED, self::RESERVE_SILENCE_STARTED, self::RESERVE_SILENCE_ENDED,
+    ];
+
     /** Ein Tag: Mehr kann der Encoder beim Melden nicht gemessen haben, größere Angaben sind Unsinn. */
     private const MAX_MEASURED_SECONDS = 86400;
 

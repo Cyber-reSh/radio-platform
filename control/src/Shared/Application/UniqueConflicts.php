@@ -29,6 +29,7 @@ final class UniqueConflicts
         'second_factors_user_key' => ['second_factor_active', 'Der zweite Faktor ist für dein Konto schon eingeschaltet. Lade die Seite neu, dann siehst du den aktuellen Stand.'],
         'memberships_user_station_key' => ['already_member', 'Diese Person gehört schon zum Team des Senders. Lade die Seite neu, um die aktuelle Liste zu sehen.'],
         'stats_report_versions_unique' => ['version_exists', 'Im selben Moment ist schon eine neue Fassung dieses Monats entstanden. Lade die Seite neu, um sie zu sehen.'],
+        'track_details_station_track_key' => ['saved_meanwhile', 'Die Angaben zu diesem Titel wurden im selben Moment schon einmal gespeichert. Lade die Seite neu und prüfe sie.'],
         'uniq_3ec1151721bdb235' => ['saved_meanwhile', 'Der Klang dieses Senders wurde im selben Moment schon einmal gespeichert. Lade die Seite neu und prüfe die Werte.'],
         'uniq_6c373ec921bdb235' => ['saved_meanwhile', 'Die Gestaltung der Mediadaten wurde im selben Moment schon einmal gespeichert. Lade die Seite neu und prüfe die Angaben.'],
     ];

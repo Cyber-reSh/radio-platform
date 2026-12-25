@@ -257,6 +257,14 @@ a.bc-user__name:hover { text-decoration: underline; text-underline-offset: 3px; 
 .rp-stats__definitions ul { margin: 8px 0; padding-left: 1.2em; }
 .rp-stats__definitions li + li { margin-top: 4px; }
 .rp-stats__downloads .bc-button svg { width: 16px; height: 16px; }
+
+/* Sendemeldung ------------------------------------------------------------------------------------------------------- */
+.rp-usage__search { max-width: 28rem; margin: 12px 0; }
+.rp-usage__form { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); padding: 6px 0; }
+.rp-usage__form > .rp-hint { margin: 0; }
+.rp-usage__fields { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.rp-usage__fields > div { min-width: 0; }
+
 .rp-segment { display: flex; flex-wrap: wrap; gap: 6px; }
 .rp-segment button {
   min-height: 36px; padding: 6px 12px; border: 1px solid var(--bc-rule); border-radius: var(--bc-radius-sm);

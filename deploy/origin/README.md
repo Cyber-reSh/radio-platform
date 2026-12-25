@@ -451,7 +451,8 @@ Vorgaben. Was gelöscht wurde, steht als eine Zeile im Log des Dienstes `worker`
 | Daten | Einstellung | Vorgabe |
 |---|---|---|
 | IP-Adressen abgelehnter Anmeldungen der Zuspielung | `retention.source_address_days` | 7 Tage |
-| Ereignisse der Zuspielung | `retention.source_event_days` | 90 Tage |
+| Ablehnungen, Störungen und Titelmeldungen der Zuspielung | `retention.source_event_days` | 90 Tage |
+| Verbindungen und Stille der Zuspielung, daraus rechnet die Sendemeldung die Sendezeit | `retention.source_state_days` | 200 Tage |
 | Gespielte Titel | `retention.track_play_days` | 760 Tage |
 | Einzelne Verbindungen der Hörer, ohne IP-Adresse | `retention.connection_days` | 90 Tage |
 | Sitzungen der Hörer | `retention.session_months` | 25 Monate |

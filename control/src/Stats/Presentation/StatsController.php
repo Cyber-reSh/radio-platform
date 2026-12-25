@@ -6,6 +6,8 @@ namespace App\Stats\Presentation;
 
 use App\Settings\Application\SettingsRegistry;
 use App\Shared\Application\ApiException;
+use App\Shared\Presentation\Csv;
+use App\Shared\Presentation\DateRangeQuery;
 use App\Stations\Application\StationAccess;
 use App\Stations\Domain\Station;
 use App\Stats\Application\KpiQuery;
@@ -215,35 +217,19 @@ final readonly class StatsController
         if ($columns === []) {
             $columns = ['sessions', 'listening_seconds'];
         }
-        $lines = [implode(';', array_map(static fn (string $c): string => self::cell(self::CSV_COLUMNS[$c]), $columns))];
-        foreach ($rows as $row) {
-            $lines[] = implode(';', array_map(static fn (string $c): string => self::cell(self::csvValue($c, $row[$c] ?? null)), $columns));
-        }
         $name = \sprintf('statistik-%s-%s-%s-%s.csv', $station->slug(), $filter->from->format('Y-m-d'), $filter->to->modify('-1 day')->format('Y-m-d'), $suffix);
 
-        return new Response("\u{FEFF}".implode("\r\n", $lines)."\r\n", 200, [
-            'Content-Type' => 'text/csv; charset=utf-8',
-            'Content-Disposition' => 'attachment; filename="'.$name.'"',
-            'Cache-Control' => 'no-store',
-        ]);
+        return Csv::response(
+            array_map(static fn (string $c): string => self::CSV_COLUMNS[$c], $columns),
+            array_map(static fn (array $row): array => array_map(static fn (string $c): string => self::csvValue($c, $row[$c] ?? null), $columns), $rows),
+            $name,
+        );
     }
 
     /** @return array{StatsFilter, string} */
     private function filter(Station $station, Request $request): array
     {
-        $zone = new \DateTimeZone(date_default_timezone_get());
-        $today = $this->clock->now()->setTimezone($zone)->setTime(0, 0);
-        $from = self::date($request->query->getString('from'), 'from') ?? $today->modify('first day of this month');
-        $to = self::date($request->query->getString('to'), 'to') ?? $today;
-        if ($to < $from) {
-            throw ApiException::invalid('Das Ende des Zeitraums liegt vor seinem Beginn. Tausch „von“ und „bis“.', ['to' => 'Muss am oder nach dem Beginn liegen.']);
-        }
-        $days = (int) $from->diff($to)->days + 1;
-        $max = $this->settings->int('stats.max_query_days');
-        if ($days > $max) {
-            throw ApiException::invalid(\sprintf('Der Zeitraum umfasst %d Tage, erlaubt sind höchstens %d (Einstellung „stats.max_query_days“). Wähle einen kürzeren Zeitraum.', $days, $max), ['from' => 'Zeitraum zu lang.']);
-        }
-
+        $range = DateRangeQuery::read($request, $this->clock->now(), $this->settings->int('stats.max_query_days'), 'stats.max_query_days');
         $group = $request->query->getString('group', 'day');
         if (!\in_array($group, KpiQuery::GROUPS, true)) {
             throw ApiException::invalid(\sprintf('Die Gruppierung „%s“ gibt es nicht. Möglich sind: %s.', $group, implode(', ', KpiQuery::GROUPS)), ['group' => 'Unbekannte Gruppierung.']);
@@ -266,20 +252,7 @@ final readonly class StatsController
             throw ApiException::invalid('Der Verbreitungsweg enthält unerlaubte Zeichen. Erlaubt sind Kleinbuchstaben, Ziffern, - und _.', ['channel' => 'Ungültiger Verbreitungsweg.']);
         }
 
-        return [new StatsFilter($station->id()->toRfc4122(), $from, $to->modify('+1 day'), $streamId, $channel === '' ? null : $channel), $group];
-    }
-
-    private static function date(string $value, string $field): ?\DateTimeImmutable
-    {
-        if ($value === '') {
-            return null;
-        }
-        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, new \DateTimeZone(date_default_timezone_get()));
-        if ($date === false || $date->format('Y-m-d') !== $value) {
-            throw ApiException::invalid(\sprintf('„%s“ ist kein gültiges Datum. Gib das Datum als JJJJ-MM-TT an, etwa 2026-12-01.', $value), [$field => 'Datum als JJJJ-MM-TT.']);
-        }
-
-        return $date;
+        return [new StatsFilter($station->id()->toRfc4122(), $range->from, $range->to, $streamId, $channel === '' ? null : $channel), $group];
     }
 
     private static function csvValue(string $column, string|int|float|null $value): string
@@ -300,18 +273,5 @@ final readonly class StatsController
             'country', 'region', 'city', 'channel', 'stream', 'player', 'device', 'artist', 'title' => $value === '' ? 'unbekannt' : (string) $value,
             default => (string) $value,
         };
-    }
-
-    /** Ein Feld für Tabellenprogramme: in Anführungszeichen, wenn nötig; Formelzeichen am Anfang werden entschärft. */
-    private static function cell(string $value): string
-    {
-        if ($value !== '' && str_contains('=+-@', $value[0]) && !is_numeric(str_replace(',', '.', $value))) {
-            $value = "'".$value;
-        }
-        if (strpbrk($value, ";\"\r\n") !== false) {
-            return '"'.str_replace('"', '""', $value).'"';
-        }
-
-        return $value;
     }
 }
