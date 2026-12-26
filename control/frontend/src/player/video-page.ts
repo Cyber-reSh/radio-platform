@@ -79,7 +79,12 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     check = null
     hls?.destroy()
     hls = null
-    video.removeAttribute('src')
+    // Erst load() gibt die alte Adresse frei: Ohne es spielt ein Browser mit eigenem HLS sie im Hintergrund weiter und
+    // fragt ihre Liste ab, auch während die Seite sagt, dass der Sender nicht überträgt.
+    if (video.hasAttribute('src')) {
+      video.removeAttribute('src')
+      video.load()
+    }
   }
   const retry = (text: string): void => {
     release()

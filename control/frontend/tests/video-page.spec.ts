@@ -68,10 +68,14 @@ async function settle(): Promise<void> {
 }
 
 let canPlay = ''
+/** Je Aufruf von load(): Stand der Adresse am Videoelement in diesem Augenblick. */
+let loads: Array<string | null> = []
 beforeEach(() => {
   FakeHls.instances = []
   FakeHls.supported = true
   canPlay = ''
+  loads = []
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) { loads.push(this.getAttribute('src')) })
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(() => canPlay as CanPlayTypeResult)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {})
 })
@@ -332,6 +336,38 @@ describe('Seite mit dem Bild eines Senders', () => {
     expect(FakeHls.instances).toHaveLength(2)
     expect(status.textContent).toBe(RESTART_TEXT)
     expect(env.waits).toEqual([25, 25])
+  })
+
+  it('gibt das Bild im Browser frei, damit er die Listen nicht weiter abfragt', async () => {
+    // Ohne load() spielt ein Browser mit eigenem HLS die alte Adresse im Hintergrund weiter und fragt ihre Liste ab.
+    canPlay = 'maybe'
+    const env = environment([200, 404])
+    const el = stage()
+    const stop = startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    expect(loads).toEqual([])
+    video.dispatchEvent(new Event('error'))
+    await settle()
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(loads).toEqual([null])
+    stop()
+    expect(loads).toEqual([null])
+
+    // Läuft das Bild beim Anhalten noch, gibt die Seite es ebenfalls frei. Mit hls.js räumt hls.js selbst auf.
+    const playing = environment([200])
+    const second = stage()
+    const stopPlaying = startVideoPage(second, playing.deps)
+    await settle()
+    stopPlaying()
+    canPlay = ''
+    const viaLibrary = environment([200])
+    const third = stage()
+    const stopLibrary = startVideoPage(third, viaLibrary.deps)
+    await settle()
+    stopLibrary()
+    expect(FakeHls.instances[0].destroyed).toBe(true)
+    expect(loads).toEqual([null, null])
   })
 
   it('hört nach dem Anhalten auf nachzufragen', async () => {
