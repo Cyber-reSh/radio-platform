@@ -3,6 +3,7 @@
 // Sender überträgt, das Bild starten und nach einem Abbruch von selbst wieder nachfragen. Solange das Bild läuft,
 // prüft die Seite im Abstand der Pause, ob es weiterläuft: Ein stehendes Bild beginnt wieder mit der Nachfrage.
 // Bricht ein Bild ab, bevor es einmal weitergelaufen ist, wartet die Seite die Pause ab, bevor sie es neu startet.
+// Das Bild spielt hls.js; nur Browser der genannten Hersteller (Vorgabe Apple) spielen mit ihrem eigenen HLS.
 import { HLS_ERROR, HLS_MEDIA_ERROR, NATIVE_HLS_TYPE, loadHlsLibrary } from './hls'
 import type { HlsErrorData, HlsLike, HlsStatic } from './hls'
 
@@ -12,6 +13,8 @@ export const RESTART_TEXT = 'Das Bild ließ sich gerade nicht starten. Die Seite
 export const UNSUPPORTED_TEXT = 'Dieser Browser kann das Bild nicht abspielen. Öffne die Seite in einem aktuellen Browser.'
 /** Pause bis zum nächsten Versuch, wenn die Seite keine brauchbare nennt. */
 export const DEFAULT_RETRY_SECONDS = 15
+/** Hersteller, deren Browser mit eigenem HLS spielen, wenn die Seite keine Liste nennt. */
+export const DEFAULT_NATIVE_VENDORS = ['Apple']
 const RETRY_MIN_SECONDS = 5
 const RETRY_MAX_SECONDS = 300
 
@@ -20,6 +23,8 @@ export interface VideoPageConfig {
   hlsScript: string
   hlsIntegrity: string
   retrySeconds: number
+  /** Browser, deren Herstellerangabe einen dieser Einträge enthält, spielen mit ihrem eigenen HLS. */
+  nativeVendors: string[]
 }
 
 export interface VideoPageDeps {
@@ -29,6 +34,8 @@ export interface VideoPageDeps {
   cancel: (handle: unknown) => void
   every: (run: () => void, seconds: number) => unknown
   cancelEvery: (handle: unknown) => void
+  /** Herstellerangabe des Browsers (navigator.vendor). */
+  vendor: () => string
 }
 
 /** Liest die Angaben der Seite; null, wenn die Hauptliste fehlt. */
@@ -36,11 +43,13 @@ export function readConfig(stage: HTMLElement): VideoPageConfig | null {
   const source = stage.dataset.source ?? ''
   if (!source) return null
   const retry = Number(stage.dataset.retrySeconds)
+  const vendors = stage.dataset.nativeVendors
   return {
     source,
     hlsScript: stage.dataset.hlsScript ?? '',
     hlsIntegrity: stage.dataset.hlsIntegrity ?? '',
     retrySeconds: Number.isInteger(retry) && retry >= RETRY_MIN_SECONDS && retry <= RETRY_MAX_SECONDS ? retry : DEFAULT_RETRY_SECONDS,
+    nativeVendors: vendors === undefined ? DEFAULT_NATIVE_VENDORS : vendors.split('|').filter((entry) => entry !== ''),
   }
 }
 
@@ -51,6 +60,7 @@ const browserDeps: VideoPageDeps = {
   cancel: (handle) => window.clearTimeout(handle as number),
   every: (run, seconds) => window.setInterval(run, seconds * 1000),
   cancelEvery: (handle) => window.clearInterval(handle as number),
+  vendor: () => navigator.vendor ?? '',
 }
 
 /**
@@ -107,24 +117,38 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
       seen = video.currentTime
     }, config.retrySeconds)
   }
+  const playNative = (): void => {
+    video.src = config.source
+    void video.play().catch(() => {})
+    watch()
+  }
+  // Safari spielt HLS selbst am besten. Chrome kann es seit Version 142 auch, meldet aber das Ende einer Übertragung
+  // nicht und bricht bei einer frischen Liste mit zwei Segmenten ab; dort und überall sonst spielt hls.js, wenn es
+  // läuft. Das HLS des Browsers bleibt der Weg für alle, bei denen hls.js fehlt.
   const play = async (): Promise<void> => {
     fresh = true
     show(null)
-    if (video.canPlayType(NATIVE_HLS_TYPE) !== '') {
-      video.src = config.source
-      void video.play().catch(() => {})
-      watch()
+    const native = video.canPlayType(NATIVE_HLS_TYPE) !== ''
+    const vendor = deps.vendor()
+    if (native && config.nativeVendors.some((entry) => vendor.includes(entry))) {
+      playNative()
       return
     }
-    let Library: HlsStatic
+    let Library: HlsStatic | null = null
     try {
       Library = await deps.library(config)
     } catch {
-      retry(LOAD_ERROR_TEXT)
-      return
+      if (!native) {
+        retry(LOAD_ERROR_TEXT)
+        return
+      }
     }
     if (stopped) return
-    if (!Library.isSupported()) {
+    if (!Library?.isSupported()) {
+      if (native) {
+        playNative()
+        return
+      }
       release()
       show(UNSUPPORTED_TEXT)
       return
@@ -143,8 +167,8 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     watch()
   }
   // `aborted` heißt: Ein Bild brach ab oder blieb stehen. Lief es seit seinem Start noch nie weiter, obwohl der Sender
-  // überträgt, startet es erst nach der Pause neu. Sonst begänne die Seite mehrmals je Sekunde von vorn, etwa solange
-  // die Liste einer frischen Übertragung erst ein Segment nennt.
+  // überträgt, startet es erst nach der Pause neu. Sonst begänne die Seite mehrmals je Sekunde von vorn, solange der
+  // Fehler anhält (gemessen mit dem HLS von Chrome an einer frischen Liste mit zwei Segmenten).
   async function probe(aborted = false): Promise<void> {
     if (stopped) return
     const paced = aborted && fresh

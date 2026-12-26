@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_RETRY_SECONDS, LOAD_ERROR_TEXT, OFFLINE_TEXT, RESTART_TEXT, UNSUPPORTED_TEXT, readConfig, startVideoPage } from '../src/player/video-page'
+import { DEFAULT_NATIVE_VENDORS, DEFAULT_RETRY_SECONDS, LOAD_ERROR_TEXT, OFFLINE_TEXT, RESTART_TEXT, UNSUPPORTED_TEXT, readConfig, startVideoPage } from '../src/player/video-page'
 import type { VideoPageDeps } from '../src/player/video-page'
 import type { HlsErrorData, HlsLike, HlsStatic } from '../src/player/hls'
 
@@ -25,8 +25,9 @@ class FakeHls implements HlsLike {
   emit(event: string, data: HlsErrorData = {}): void { for (const l of this.listeners[event] ?? []) l(event, data) }
 }
 
-function stage(retry = '20'): HTMLElement {
-  document.body.innerHTML = `<main id="stage" data-source="${SOURCE}" data-hls-script="https://visador.out.radio.test/player/hls-1.0.0.js" data-hls-integrity="sha384-abc" data-retry-seconds="${retry}"><video></video><p role="status" hidden></p></main>`
+function stage(retry = '20', vendors: string | null = 'Apple'): HTMLElement {
+  const native = vendors === null ? '' : ` data-native-vendors="${vendors}"`
+  document.body.innerHTML = `<main id="stage" data-source="${SOURCE}" data-hls-script="https://visador.out.radio.test/player/hls-1.0.0.js" data-hls-integrity="sha384-abc" data-retry-seconds="${retry}"${native}><video></video><p role="status" hidden></p></main>`
   return document.getElementById('stage') as HTMLElement
 }
 
@@ -50,6 +51,7 @@ function environment(answers: Array<number | 'network'>): { deps: VideoPageDeps;
     cancel: () => {},
     every: (run, seconds) => { checks.push(seconds); check = { handle: checks.length, run }; return checks.length },
     cancelEvery: (handle) => { if (check?.handle === handle) check = null },
+    vendor: () => vendor,
   }
   const tick = async (): Promise<void> => { check?.run(); await settle() }
   const elapse = async (): Promise<void> => { const run = pending; pending = null; run?.(); await settle() }
@@ -68,12 +70,15 @@ async function settle(): Promise<void> {
 }
 
 let canPlay = ''
+/** Herstellerangabe des Browsers: Chrome nennt Google, Safari und alle Browser auf dem iPhone nennen Apple. */
+let vendor = 'Google Inc.'
 /** Je Aufruf von load(): Stand der Adresse am Videoelement in diesem Augenblick. */
 let loads: Array<string | null> = []
 beforeEach(() => {
   FakeHls.instances = []
   FakeHls.supported = true
   canPlay = ''
+  vendor = 'Google Inc.'
   loads = []
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) { loads.push(this.getAttribute('src')) })
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(() => canPlay as CanPlayTypeResult)
@@ -83,7 +88,10 @@ afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('Seite mit dem Bild eines Senders', () => {
   it('liest ihre Angaben und fällt bei einer unbrauchbaren Pause auf die Vorgabe zurück', () => {
-    expect(readConfig(stage('40'))).toEqual({ source: SOURCE, hlsScript: 'https://visador.out.radio.test/player/hls-1.0.0.js', hlsIntegrity: 'sha384-abc', retrySeconds: 40 })
+    expect(readConfig(stage('40'))).toEqual({ source: SOURCE, hlsScript: 'https://visador.out.radio.test/player/hls-1.0.0.js', hlsIntegrity: 'sha384-abc', retrySeconds: 40, nativeVendors: ['Apple'] })
+    expect(readConfig(stage('20', 'Apple|Samsung'))?.nativeVendors).toEqual(['Apple', 'Samsung'])
+    expect(readConfig(stage('20', ''))?.nativeVendors).toEqual([])
+    expect(readConfig(stage('20', null))?.nativeVendors).toEqual(DEFAULT_NATIVE_VENDORS)
     for (const bad of ['', '4', '301', 'bald', '7.5']) expect(readConfig(stage(bad))?.retrySeconds).toBe(DEFAULT_RETRY_SECONDS)
     const empty = document.createElement('main')
     expect(readConfig(empty)).toBeNull()
@@ -118,6 +126,7 @@ describe('Seite mit dem Bild eines Senders', () => {
 
   it('spielt in Browsern mit eigenem HLS ohne hls.js', async () => {
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200])
     const el = stage()
     startVideoPage(el, env.deps)
@@ -125,6 +134,57 @@ describe('Seite mit dem Bild eines Senders', () => {
     expect((el.querySelector('video') as HTMLVideoElement).getAttribute('src')).toBe(SOURCE)
     expect(env.library).not.toHaveBeenCalled()
     expect(FakeHls.instances).toHaveLength(0)
+  })
+
+  it('nutzt hls.js, wenn der Browser es kann, auch wenn er HLS selbst abspielt', async () => {
+    // Chrome spielt HLS seit Version 142 selbst, meldet aber das Ende einer Übertragung nicht und bricht bei einer
+    // frischen Liste mit zwei Segmenten ab. Nur die genannten Hersteller spielen mit ihrem eigenen HLS.
+    canPlay = 'maybe'
+    const env = environment([200])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    expect(FakeHls.instances).toHaveLength(1)
+    expect(FakeHls.instances[0].media).toBe(video)
+    expect(video.hasAttribute('src')).toBe(false)
+
+    // Die Liste der Hersteller kommt von der Seite: Steht Google darin, spielt Chrome selbst.
+    const listed = environment([200])
+    const second = stage('20', 'Apple|Google')
+    startVideoPage(second, listed.deps)
+    await settle()
+    expect((second.querySelector('video') as HTMLVideoElement).getAttribute('src')).toBe(SOURCE)
+    expect(listed.library).not.toHaveBeenCalled()
+    expect(FakeHls.instances).toHaveLength(1)
+
+    // Eine leere Liste lässt auch Safari hls.js nutzen.
+    vendor = 'Apple Computer, Inc.'
+    const none = environment([200])
+    const third = stage('20', '')
+    startVideoPage(third, none.deps)
+    await settle()
+    expect(FakeHls.instances).toHaveLength(2)
+  })
+
+  it('spielt mit dem HLS des Browsers, wenn hls.js dort nicht läuft oder nicht lädt', async () => {
+    canPlay = 'maybe'
+    FakeHls.supported = false
+    const env = environment([200])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    expect((el.querySelector('video') as HTMLVideoElement).getAttribute('src')).toBe(SOURCE)
+    expect((el.querySelector('[role="status"]') as HTMLElement).hidden).toBe(true)
+    expect(FakeHls.instances).toHaveLength(0)
+
+    const broken = environment([200])
+    broken.library.mockRejectedValueOnce(new Error('hls'))
+    const second = stage()
+    startVideoPage(second, broken.deps)
+    await settle()
+    expect((second.querySelector('video') as HTMLVideoElement).getAttribute('src')).toBe(SOURCE)
+    expect(broken.waits).toEqual([])
   })
 
   it('behebt Fehler im Bild im laufenden Betrieb und fragt bei einem Abbruch neu nach', async () => {
@@ -164,6 +224,8 @@ describe('Seite mit dem Bild eines Senders', () => {
   })
 
   it('sagt es, wenn der Browser das Bild nicht abspielen kann, und wenn hls.js nicht lädt', async () => {
+    // Die Herstellerangabe allein reicht nicht: Ohne eigenes HLS im Browser bleibt nur hls.js.
+    vendor = 'Apple Computer, Inc.'
     FakeHls.supported = false
     const env = environment([200])
     const el = stage()
@@ -185,6 +247,7 @@ describe('Seite mit dem Bild eines Senders', () => {
   it('fragt neu nach, wenn das Bild stehen bleibt, und sagt dann, dass der Sender nicht überträgt', async () => {
     // Browser mit eigenem HLS melden das Ende einer Übertragung nicht: Das Bild friert ein, die Liste ist weg.
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 404])
     const el = stage()
     startVideoPage(el, env.deps)
@@ -216,6 +279,7 @@ describe('Seite mit dem Bild eines Senders', () => {
 
   it('lässt ein angehaltenes und ein beendetes Bild in Ruhe', async () => {
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 200])
     const el = stage('30')
     startVideoPage(el, env.deps)
@@ -253,6 +317,7 @@ describe('Seite mit dem Bild eines Senders', () => {
     // Chrome bricht mit eigenem HLS ab, solange die Liste einer frischen Übertragung erst ein Segment nennt. Ohne
     // Pause begann die Seite mehrmals je Sekunde von vorn.
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 200, 200])
     const el = stage()
     startVideoPage(el, env.deps)
@@ -275,6 +340,7 @@ describe('Seite mit dem Bild eines Senders', () => {
 
   it('sagt gleich nach einem Abbruch, dass der Sender nicht mehr überträgt', async () => {
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 404])
     const el = stage()
     startVideoPage(el, env.deps)
@@ -288,6 +354,7 @@ describe('Seite mit dem Bild eines Senders', () => {
 
   it('startet ein Bild, das schon lief, nach einem Abbruch sofort neu', async () => {
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 200, 200])
     const el = stage()
     startVideoPage(el, env.deps)
@@ -341,6 +408,7 @@ describe('Seite mit dem Bild eines Senders', () => {
   it('gibt das Bild im Browser frei, damit er die Listen nicht weiter abfragt', async () => {
     // Ohne load() spielt ein Browser mit eigenem HLS die alte Adresse im Hintergrund weiter und fragt ihre Liste ab.
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const env = environment([200, 404])
     const el = stage()
     const stop = startVideoPage(el, env.deps)
@@ -382,6 +450,7 @@ describe('Seite mit dem Bild eines Senders', () => {
 
     // Auch die Prüfung auf ein stehendes Bild endet mit dem Anhalten.
     canPlay = 'maybe'
+    vendor = 'Apple Computer, Inc.'
     const playing = environment([200, 200])
     const second = stage()
     const stopPlaying = startVideoPage(second, playing.deps)

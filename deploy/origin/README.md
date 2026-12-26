@@ -599,7 +599,10 @@ mit dem Grund.
   bekommt der Hörfunk den Vorrang, und das Bild gerät ins Stocken. Was ein Server trägt, steht unter „Rechenlast“.
 - **Einstellungen:** Qualitäten (`video.ladder`), Bitrate des Tons (`video.audio_kbps`), Gründlichkeit
   (`video.preset`), höchste Bildrate (`video.max_fps`), Spitzenbitrate und Ausgleichspuffer stehen unter
-  Einstellungen → „Video“; ein Sender kann für seinen Kanal eine eigene Leiter eintragen. Länge und Zahl der Segmente
+  Einstellungen → „Video“; ein Sender kann für seinen Kanal eine eigene Leiter eintragen. Für die öffentliche Seite
+  mit dem Bild stehen dort die Pause bis zur nächsten Nachfrage (`video.page_retry_seconds`) und die Hersteller, deren
+  Browser mit ihrem eigenen HLS spielen (`video.page_native_vendors`, Vorgabe Apple); alle anderen Browser nutzen
+  hls.js. Länge und Zahl der Segmente
   gelten wie beim Hörfunk (`hls.segment_seconds`, `hls.playlist_segments`, `hls.spare_segments`). Änderungen gelten
   ab der nächsten Verbindung eines Sendeprogramms.
 
