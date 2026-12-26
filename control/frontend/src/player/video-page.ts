@@ -2,11 +2,13 @@
 // Hauptliste, das Stück mit hls.js und die Pause bis zum nächsten Versuch; hier steht der Ablauf: nachfragen, ob der
 // Sender überträgt, das Bild starten und nach einem Abbruch von selbst wieder nachfragen. Solange das Bild läuft,
 // prüft die Seite im Abstand der Pause, ob es weiterläuft: Ein stehendes Bild beginnt wieder mit der Nachfrage.
+// Bricht ein Bild ab, bevor es einmal weitergelaufen ist, wartet die Seite die Pause ab, bevor sie es neu startet.
 import { HLS_ERROR, HLS_MEDIA_ERROR, NATIVE_HLS_TYPE, loadHlsLibrary } from './hls'
 import type { HlsErrorData, HlsLike, HlsStatic } from './hls'
 
 export const OFFLINE_TEXT = 'Der Sender überträgt gerade kein Bild. Die Seite fragt von selbst wieder nach.'
 export const LOAD_ERROR_TEXT = 'Das Bild lässt sich gerade nicht laden. Prüfe deine Internetverbindung; die Seite versucht es von selbst wieder.'
+export const RESTART_TEXT = 'Das Bild ließ sich gerade nicht starten. Die Seite versucht es von selbst wieder.'
 export const UNSUPPORTED_TEXT = 'Dieser Browser kann das Bild nicht abspielen. Öffne die Seite in einem aktuellen Browser.'
 /** Pause bis zum nächsten Versuch, wenn die Seite keine brauchbare nennt. */
 export const DEFAULT_RETRY_SECONDS = 15
@@ -63,6 +65,8 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
   let hls: HlsLike | null = null
   let timer: unknown = null
   let check: unknown = null
+  // Wahr, bis die Prüfung das Bild seit dem letzten Start einmal hat weiterlaufen sehen.
+  let fresh = true
   let stopped = false
 
   const show = (text: string | null): void => {
@@ -90,11 +94,16 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     let seen: number | null = null
     deps.cancelEvery(check)
     check = deps.every(() => {
-      if (!video.paused && !video.ended && video.currentTime === seen) void probe()
-      else seen = video.currentTime
+      if (!video.paused && !video.ended && video.currentTime === seen) {
+        void probe(true)
+        return
+      }
+      if (seen !== null && video.currentTime !== seen) fresh = false
+      seen = video.currentTime
     }, config.retrySeconds)
   }
   const play = async (): Promise<void> => {
+    fresh = true
     show(null)
     if (video.canPlayType(NATIVE_HLS_TYPE) !== '') {
       video.src = config.source
@@ -121,15 +130,19 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
       if (!data.fatal) return
       // Ein Fehler im Bild lässt sich oft im laufenden Betrieb beheben; alles andere beginnt mit der Nachfrage neu.
       if (data.type === HLS_MEDIA_ERROR) hls?.recoverMediaError()
-      else void probe()
+      else void probe(true)
     })
     hls.loadSource(config.source)
     hls.attachMedia(video)
     void video.play().catch(() => {})
     watch()
   }
-  async function probe(): Promise<void> {
+  // `aborted` heißt: Ein Bild brach ab oder blieb stehen. Lief es seit seinem Start noch nie weiter, obwohl der Sender
+  // überträgt, startet es erst nach der Pause neu. Sonst begänne die Seite mehrmals je Sekunde von vorn, etwa solange
+  // die Liste einer frischen Übertragung erst ein Segment nennt.
+  async function probe(aborted = false): Promise<void> {
     if (stopped) return
+    const paced = aborted && fresh
     release()
     let answer: { ok: boolean; status: number }
     try {
@@ -139,13 +152,14 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
       return
     }
     if (stopped) return
-    if (answer.ok) await play()
-    else retry(answer.status === 404 ? OFFLINE_TEXT : LOAD_ERROR_TEXT)
+    if (!answer.ok) retry(answer.status === 404 ? OFFLINE_TEXT : LOAD_ERROR_TEXT)
+    else if (paced) retry(RESTART_TEXT)
+    else await play()
   }
 
   // Safari und iOS spielen HLS selbst und melden einen Abbruch am Element.
   video.addEventListener('error', () => {
-    if (!hls && video.hasAttribute('src')) void probe()
+    if (!hls && video.hasAttribute('src')) void probe(true)
   })
   void probe()
 

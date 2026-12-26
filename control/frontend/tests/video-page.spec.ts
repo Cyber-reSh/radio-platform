@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_RETRY_SECONDS, LOAD_ERROR_TEXT, OFFLINE_TEXT, UNSUPPORTED_TEXT, readConfig, startVideoPage } from '../src/player/video-page'
+import { DEFAULT_RETRY_SECONDS, LOAD_ERROR_TEXT, OFFLINE_TEXT, RESTART_TEXT, UNSUPPORTED_TEXT, readConfig, startVideoPage } from '../src/player/video-page'
 import type { VideoPageDeps } from '../src/player/video-page'
 import type { HlsErrorData, HlsLike, HlsStatic } from '../src/player/hls'
 
@@ -231,14 +231,107 @@ describe('Seite mit dem Bild eines Senders', () => {
     const el = stage()
     startVideoPage(el, env.deps)
     await settle()
-    playback(el.querySelector('video') as HTMLVideoElement, { time: 4 })
+    const state = { time: 4 }
+    playback(el.querySelector('video') as HTMLVideoElement, state)
     await env.tick()
+    state.time = 8
+    await env.tick()
+    // Das Bild lief schon; jetzt steht es zwei Prüfungen lang.
     await env.tick()
     expect(FakeHls.instances).toHaveLength(2)
     expect(FakeHls.instances[0].destroyed).toBe(true)
     expect(FakeHls.instances[1].source).toBe(SOURCE)
     expect((el.querySelector('[role="status"]') as HTMLElement).hidden).toBe(true)
     expect(env.checks).toEqual([20, 20])
+  })
+
+  it('wartet die Pause ab, wenn das Bild gleich nach dem Start abbricht, obwohl der Sender überträgt', async () => {
+    // Chrome bricht mit eigenem HLS ab, solange die Liste einer frischen Übertragung erst ein Segment nennt. Ohne
+    // Pause begann die Seite mehrmals je Sekunde von vorn.
+    canPlay = 'maybe'
+    const env = environment([200, 200, 200])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    const status = el.querySelector('[role="status"]') as HTMLElement
+    video.dispatchEvent(new Event('error'))
+    await settle()
+    expect(env.fetched).toHaveLength(2)
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(status.textContent).toBe(RESTART_TEXT)
+    expect(status.hidden).toBe(false)
+    expect(env.waits).toEqual([20])
+
+    await env.elapse()
+    expect(env.fetched).toHaveLength(3)
+    expect(video.getAttribute('src')).toBe(SOURCE)
+    expect(status.hidden).toBe(true)
+  })
+
+  it('sagt gleich nach einem Abbruch, dass der Sender nicht mehr überträgt', async () => {
+    canPlay = 'maybe'
+    const env = environment([200, 404])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    video.dispatchEvent(new Event('error'))
+    await settle()
+    expect((el.querySelector('[role="status"]') as HTMLElement).textContent).toBe(OFFLINE_TEXT)
+    expect(env.waits).toEqual([20])
+  })
+
+  it('startet ein Bild, das schon lief, nach einem Abbruch sofort neu', async () => {
+    canPlay = 'maybe'
+    const env = environment([200, 200, 200])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    const state = { time: 2 }
+    playback(video, state)
+    await env.tick()
+    state.time = 20
+    await env.tick()
+    video.dispatchEvent(new Event('error'))
+    await settle()
+    expect(env.fetched).toHaveLength(2)
+    expect(video.getAttribute('src')).toBe(SOURCE)
+    expect((el.querySelector('[role="status"]') as HTMLElement).hidden).toBe(true)
+    expect(env.waits).toEqual([])
+
+    // Das neu gestartete Bild muss erst wieder weiterlaufen: Bricht es gleich ab, gilt die Pause.
+    video.dispatchEvent(new Event('error'))
+    await settle()
+    expect(env.fetched).toHaveLength(3)
+    expect((el.querySelector('[role="status"]') as HTMLElement).textContent).toBe(RESTART_TEXT)
+    expect(env.waits).toEqual([20])
+  })
+
+  it('wartet die Pause auch ab, wenn hls.js gleich nach dem Start aufgibt oder das Bild nie anläuft', async () => {
+    const env = environment([200, 200, 200, 200])
+    const el = stage('25')
+    startVideoPage(el, env.deps)
+    await settle()
+    const status = el.querySelector('[role="status"]') as HTMLElement
+    FakeHls.instances[0].emit('hlsError', { fatal: true, type: 'networkError', details: 'levelLoadError' })
+    await settle()
+    expect(FakeHls.instances[0].destroyed).toBe(true)
+    expect(FakeHls.instances).toHaveLength(1)
+    expect(status.textContent).toBe(RESTART_TEXT)
+    expect(env.waits).toEqual([25])
+
+    // Nach der Pause startet das Bild, läuft aber nie an: Die Prüfung sieht zweimal dieselbe Stelle.
+    await env.elapse()
+    expect(FakeHls.instances).toHaveLength(2)
+    playback(el.querySelector('video') as HTMLVideoElement, { time: 0 })
+    await env.tick()
+    await env.tick()
+    expect(FakeHls.instances[1].destroyed).toBe(true)
+    expect(FakeHls.instances).toHaveLength(2)
+    expect(status.textContent).toBe(RESTART_TEXT)
+    expect(env.waits).toEqual([25, 25])
   })
 
   it('hört nach dem Anhalten auf nachzufragen', async () => {
