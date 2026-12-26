@@ -56,7 +56,8 @@ final readonly class VideoPageController
         $base = 'https://'.mb_strtolower($request->getHost());
         $html = $head.'<main id="stage" data-source="'.$e($base.'/'.VideoIngest::MASTER_PATH.'?src='.(preg_match(self::SOURCE_PATTERN, $source) === 1 ? $source : self::DEFAULT_SOURCE)).'"'
             .' data-hls-script="'.$e($base.'/player/hls-'.$this->script->version().'.js').'" data-hls-integrity="'.$e($integrity).'"'
-            .' data-retry-seconds="'.$this->settings->int('video.page_retry_seconds').'">'
+            .' data-retry-seconds="'.$this->settings->int('video.page_retry_seconds').'"'
+            .' data-native-vendors="'.$e(implode('|', $this->settings->list('video.page_native_vendors'))).'">'
             .'<video controls playsinline muted autoplay aria-label="'.$e('Live-Bild von '.$station->name()).'"></video><p role="status" hidden></p></main>'
             .'<noscript><p>Für das Bild braucht dein Browser JavaScript.</p></noscript>'
             .'<script src="/player/video-'.$e($this->script->version()).'.js" defer></script></body></html>';

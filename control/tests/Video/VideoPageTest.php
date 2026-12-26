@@ -49,6 +49,7 @@ final class VideoPageTest extends ApiTestCase
         self::assertStringContainsString('data-hls-script="https://visador.listen.radio.localhost/player/hls-'.$version.'.js"', $html);
         self::assertStringContainsString('data-hls-integrity="sha384-'.base64_encode((string) hash_file('sha384', __DIR__.'/../Fixtures/player-hls.js', true)).'"', $html);
         self::assertStringContainsString('data-retry-seconds="15"', $html);
+        self::assertStringContainsString('data-native-vendors="Apple"', $html);
         self::assertStringContainsString('<script src="/player/video-'.$version.'.js" defer></script>', $html);
         self::assertStringContainsString('<video controls playsinline muted autoplay', $html);
         // Einbetten in fremde Seiten ist erlaubt, eigenes Skript kommt nur von dieser Adresse, und es gibt kein Cookie.
@@ -65,6 +66,21 @@ final class VideoPageTest extends ApiTestCase
 
         $this->service(SettingsRegistry::class)->set('video.page_retry_seconds', 40, null);
         self::assertStringContainsString('data-retry-seconds="40"', $this->page());
+
+        // Welche Browser mit ihrem eigenen HLS spielen, kommt aus den Einstellungen; der Trenner kommt in keinem Eintrag vor.
+        $settings = $this->service(SettingsRegistry::class);
+        $settings->set('video.page_native_vendors', ['Apple', 'Samsung Electronics'], null);
+        self::assertStringContainsString('data-native-vendors="Apple|Samsung Electronics"', $this->page());
+        $settings->set('video.page_native_vendors', [], null);
+        self::assertStringContainsString('data-native-vendors=""', $this->page());
+        foreach (['Apple|Google', '"><script>'] as $bad) {
+            try {
+                $settings->set('video.page_native_vendors', [$bad], null);
+                self::fail(sprintf('video.page_native_vendors nahm „%s“ an.', $bad));
+            } catch (\App\Settings\Application\SettingValidationError $error) {
+                self::assertStringContainsString('Teil des Herstellernamens', $error->getMessage());
+            }
+        }
     }
 
     public function testStationWithoutVideoExplainsItself(): void
