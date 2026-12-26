@@ -214,6 +214,16 @@ report $? "edge: ein angemeldeter abruf eines hls-segments erreicht den verteile
 out="$(edge '/_edge/hls/visador/aac-96/5.aac?session=s&expires=1&signature=x')"
 ! grep -q 'port=' <<< "$out" && grep -q '401' <<< "$out"
 report $? "edge: ohne anmeldung gibt es kein hls-segment" "$out"
+# Segmente mit Bild nehmen denselben Weg.
+out="$(edge '/_edge/video/visador/720p/5.ts?session=s&expires=1&signature=x' "$edge_login")"
+[ "$out" = "port=8080 path=/video/visador/720p/5.ts?session=s&expires=1&signature=x" ]
+report $? "edge: ein angemeldeter abruf eines bildsegments erreicht den verteiler" "$out"
+out="$(edge '/_edge/video/visador/720p/5.ts?session=s&expires=1&signature=x')"
+! grep -q 'port=' <<< "$out" && grep -q '401' <<< "$out"
+report $? "edge: ohne anmeldung gibt es kein bildsegment" "$out"
+out="$(edge '/_edge/videos/visador/720p/5.ts' "$edge_login")"
+[ "$out" = "port=8000 path=/videos/visador/720p/5.ts" ]
+report $? "edge: ein pfad neben dem für bild bleibt beim icecast" "$out"
 block="$(router_block edge-hls)"
 grep -q '^      service: balancer$' <<< "$block" && grep -q 'middlewares: \[edge-relay-auth, edge-relay-path\]' <<< "$block" && grep -q 'accessLogs: false' <<< "$block"
 report $? "edge: der weg für hls-segmente führt zum verteiler, mit anmeldung und ohne zugriffsprotokoll" "$block"

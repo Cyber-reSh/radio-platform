@@ -1,0 +1,140 @@
+// Seite mit dem Bild eines Senders (/player/video auf seiner Hörer-Adresse). Die Seite nennt in data-Attributen die
+// Hauptliste, das Stück mit hls.js und die Pause bis zum nächsten Versuch; hier steht der Ablauf: nachfragen, ob der
+// Sender überträgt, das Bild starten und nach einem Abbruch von selbst wieder nachfragen.
+import { HLS_ERROR, HLS_MEDIA_ERROR, NATIVE_HLS_TYPE, loadHlsLibrary } from './hls'
+import type { HlsErrorData, HlsLike, HlsStatic } from './hls'
+
+export const OFFLINE_TEXT = 'Der Sender überträgt gerade kein Bild. Die Seite fragt von selbst wieder nach.'
+export const LOAD_ERROR_TEXT = 'Das Bild lässt sich gerade nicht laden. Prüfe deine Internetverbindung; die Seite versucht es von selbst wieder.'
+export const UNSUPPORTED_TEXT = 'Dieser Browser kann das Bild nicht abspielen. Öffne die Seite in einem aktuellen Browser.'
+/** Pause bis zum nächsten Versuch, wenn die Seite keine brauchbare nennt. */
+export const DEFAULT_RETRY_SECONDS = 15
+const RETRY_MIN_SECONDS = 5
+const RETRY_MAX_SECONDS = 300
+
+export interface VideoPageConfig {
+  source: string
+  hlsScript: string
+  hlsIntegrity: string
+  retrySeconds: number
+}
+
+export interface VideoPageDeps {
+  fetch: (url: string) => Promise<{ ok: boolean; status: number }>
+  library: (config: VideoPageConfig) => Promise<HlsStatic>
+  later: (run: () => void, seconds: number) => unknown
+  cancel: (handle: unknown) => void
+}
+
+/** Liest die Angaben der Seite; null, wenn die Hauptliste fehlt. */
+export function readConfig(stage: HTMLElement): VideoPageConfig | null {
+  const source = stage.dataset.source ?? ''
+  if (!source) return null
+  const retry = Number(stage.dataset.retrySeconds)
+  return {
+    source,
+    hlsScript: stage.dataset.hlsScript ?? '',
+    hlsIntegrity: stage.dataset.hlsIntegrity ?? '',
+    retrySeconds: Number.isInteger(retry) && retry >= RETRY_MIN_SECONDS && retry <= RETRY_MAX_SECONDS ? retry : DEFAULT_RETRY_SECONDS,
+  }
+}
+
+const browserDeps: VideoPageDeps = {
+  fetch: (url) => fetch(url, { cache: 'no-store' }),
+  library: (config) => loadHlsLibrary({ url: config.source, script_url: config.hlsScript, script_integrity: config.hlsIntegrity, max_errors: 0 }),
+  later: (run, seconds) => window.setTimeout(run, seconds * 1000),
+  cancel: (handle) => window.clearTimeout(handle as number),
+}
+
+/**
+ * Startet die Seite: Solange der Sender kein Bild schickt, steht der Grund da, und die Seite fragt nach der Pause
+ * erneut. Läuft das Bild und bricht ab, beginnt sie wieder mit der Nachfrage. Gibt eine Funktion zum Anhalten zurück.
+ */
+export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browserDeps): () => void {
+  const video = stage.querySelector('video')
+  const status = stage.querySelector<HTMLElement>('[role="status"]')
+  const config = readConfig(stage)
+  if (!video || !status || !config) return () => {}
+  let hls: HlsLike | null = null
+  let timer: unknown = null
+  let stopped = false
+
+  const show = (text: string | null): void => {
+    status.textContent = text ?? ''
+    status.hidden = text === null
+    video.hidden = text !== null
+  }
+  const release = (): void => {
+    hls?.destroy()
+    hls = null
+    video.removeAttribute('src')
+  }
+  const retry = (text: string): void => {
+    release()
+    show(text)
+    if (stopped) return
+    deps.cancel(timer)
+    timer = deps.later(() => void probe(), config.retrySeconds)
+  }
+  const play = async (): Promise<void> => {
+    show(null)
+    if (video.canPlayType(NATIVE_HLS_TYPE) !== '') {
+      video.src = config.source
+      void video.play().catch(() => {})
+      return
+    }
+    let Library: HlsStatic
+    try {
+      Library = await deps.library(config)
+    } catch {
+      retry(LOAD_ERROR_TEXT)
+      return
+    }
+    if (stopped) return
+    if (!Library.isSupported()) {
+      release()
+      show(UNSUPPORTED_TEXT)
+      return
+    }
+    // Ohne Metadaten-Spur: hls.js lädt für sie eine data:-Adresse, die die Seite nicht freigibt. Das Bild braucht sie nicht.
+    hls = new Library({ enableID3MetadataCues: false, enableEmsgMetadataCues: false, enableDateRangeMetadataCues: false })
+    hls.on(HLS_ERROR, (_event: string, data: HlsErrorData) => {
+      if (!data.fatal) return
+      // Ein Fehler im Bild lässt sich oft im laufenden Betrieb beheben; alles andere beginnt mit der Nachfrage neu.
+      if (data.type === HLS_MEDIA_ERROR) hls?.recoverMediaError()
+      else void probe()
+    })
+    hls.loadSource(config.source)
+    hls.attachMedia(video)
+    void video.play().catch(() => {})
+  }
+  async function probe(): Promise<void> {
+    if (stopped) return
+    release()
+    let answer: { ok: boolean; status: number }
+    try {
+      answer = await deps.fetch(config!.source)
+    } catch {
+      retry(LOAD_ERROR_TEXT)
+      return
+    }
+    if (stopped) return
+    if (answer.ok) await play()
+    else retry(answer.status === 404 ? OFFLINE_TEXT : LOAD_ERROR_TEXT)
+  }
+
+  // Safari und iOS spielen HLS selbst und melden einen Abbruch am Element.
+  video.addEventListener('error', () => {
+    if (!hls && video.hasAttribute('src')) void probe()
+  })
+  void probe()
+
+  return () => {
+    stopped = true
+    deps.cancel(timer)
+    release()
+  }
+}
+
+const stage = typeof document === 'undefined' ? null : document.getElementById('stage')
+if (stage) startVideoPage(stage)

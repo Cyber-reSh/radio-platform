@@ -85,6 +85,24 @@ EDGE_DOMAIN_VALUE="$(setting EDGE_DOMAIN "")"
 edges_active() { [ -n "$EDGE_DOMAIN_VALUE" ] && [ -z "${EDGES_SKIPPED[$1]:-}" ]; }
 if [ -n "$EDGE_DOMAIN_VALUE" ]; then BASE_SERVICES+=(consul); PUBLISHED_SERVICES+=(eas edge-certificate); fi
 
+# Video: Die Annahme per RTMP und SRT (compose.video.yaml) gehört dazu, sobald VIDEO_ENABLED=1 gesetzt ist.
+VIDEO_FILE="$DIR/compose.video.yaml"
+VIDEO_ENABLED_VALUE="$(setting VIDEO_ENABLED 0)"
+[[ "$VIDEO_ENABLED_VALUE" =~ ^[01]$ ]] \
+  || fail "VIDEO_ENABLED muss 0 (keine Annahme von Video) oder 1 sein, ist aber „$VIDEO_ENABLED_VALUE“."
+# Vorgaben der Ports wie in compose.video.yaml und kürzeste Länge des Tokens wie in control.
+VIDEO_RTMP_PORT_DEFAULT=1935
+VIDEO_SRT_PORT_DEFAULT=8890
+INTERNAL_TOKEN_VIDEO_MIN=16
+# Vorgaben für Speicher, Rechenanteil und Aufräumen der Kodierung wie in compose.video.yaml.
+VIDEO_VOLUME_MB_DEFAULT=512
+VIDEO_CPU_SHARES_DEFAULT=256
+VIDEO_OFFLINE_KEEP_SECONDS_DEFAULT=300
+VIDEO_CONTROL_TIMEOUT_SECONDS_DEFAULT=5
+VIDEO_FFMPEG_LOG_LEVEL_DEFAULT=warning
+video_active() { [ "$VIDEO_ENABLED_VALUE" = 1 ]; }
+! video_active || BASE_SERVICES+=(video-ingest)
+
 # Abbild von Icecast je Version als Digest (leer: Compose nimmt das Tag der Version). Gefüllt von pin_icecast.
 declare -A ICECAST_PINS=()
 # Label, in dem images.yml die Kennung des Inhalts ablegt, aus dem ein Abbild entstand (bin/content-id).
@@ -95,6 +113,7 @@ compose() {
   local -a pin=() files=(-f "$DIR/compose.yaml" -f "$PORTS_FILE")
   ! backup_active "$version" || files+=(-f "$BACKUP_FILE")
   ! edges_active "$version" || files+=(-f "$EDGES_FILE")
+  ! video_active || files+=(-f "$VIDEO_FILE")
   [ -z "${ICECAST_PINS[$version]:-}" ] || pin=(RADIO_ICECAST_IMAGE="${ICECAST_PINS[$version]}")
   env RADIO_VERSION="$version" "${pin[@]}" docker compose --project-directory "$DIR" --env-file "$ENV_FILE" \
     "${files[@]}" "$@"
@@ -217,6 +236,15 @@ up() {
   compose "$version" up -d "${scale[@]}" "$@"
 }
 
+# Auch die Annahme von Video gehört nicht zu den Diensten, ohne die nichts sendet.
+check_video() {
+  local version="$1" lines
+  video_active || return 0
+  lines="$(compose "$version" ps --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true)"
+  grep -Eq '^video-ingest running' <<< "$lines" \
+    || say "Hinweis: Die Annahme von Video (Dienst „video-ingest“) läuft nicht. Die Streams sind davon nicht betroffen; den Grund zeigt „docker logs radio-platform-video-ingest-1“."
+}
+
 # Der Mitschnitt gehört nicht zu den Diensten, ohne die nichts sendet: Fehlt er, bleibt die neue Version trotzdem aktiv.
 check_recorder() {
   local version="$1" lines
@@ -278,6 +306,53 @@ ensure_hls_key() {
   [ -z "$(tail -c 1 "$ENV_FILE")" ] || printf '\n' >> "$ENV_FILE"
   printf 'HLS_SIGNING_KEY=%s\n' "$key" >> "$ENV_FILE"
   say "HLS_SIGNING_KEY fehlte. deploy.sh hat einen Schlüssel erzeugt und in $ENV_FILE eingetragen."
+}
+
+# Annahme von Video: Ports, unter denen Sender sie erreichen, und das Token, mit dem sie sich bei control ausweist.
+# Das Token steht in der Adresse, die MediaMTX aufruft; deshalb sind nur Zeichen erlaubt, die dort nichts bedeuten.
+check_video_settings() {
+  local name port range start end token LC_ALL=C
+  video_active || return 0
+  for name in VIDEO_RTMP_PORT VIDEO_SRT_PORT; do
+    port="$(setting "$name" "$([ "$name" = VIDEO_RTMP_PORT ] && echo "$VIDEO_RTMP_PORT_DEFAULT" || echo "$VIDEO_SRT_PORT_DEFAULT")")"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
+      || fail "$name muss ein Port von 1 bis 65535 sein, ist aber „$port“."
+  done
+  local entry min max meaning value
+  while IFS='|' read -r name min max meaning; do
+    entry="${name}_DEFAULT"; value="$(setting "$name" "${!entry}")"
+    [[ "$value" =~ ^[0-9]{1,6}$ ]] && [ "$value" -ge "$min" ] && [ "$value" -le "$max" ] \
+      || fail "$name muss eine ganze Zahl von $min bis $max sein ($meaning), ist aber „$value“."
+  done <<'EOF'
+VIDEO_VOLUME_MB|64|65536|MB für Listen und Segmente im Arbeitsspeicher
+VIDEO_CPU_SHARES|2|4096|Gewicht der Rechenzeit, andere Dienste zählen 1024
+VIDEO_OFFLINE_KEEP_SECONDS|30|86400|Sekunden, nach denen ein Sender ohne Bild seinen Speicher freigibt
+VIDEO_CONTROL_TIMEOUT_SECONDS|1|60|Sekunden, die die Annahme auf control wartet
+EOF
+  value="$(setting VIDEO_FFMPEG_LOG_LEVEL "$VIDEO_FFMPEG_LOG_LEVEL_DEFAULT")"
+  case "$value" in error|warning|info) ;; *) fail "VIDEO_FFMPEG_LOG_LEVEL muss error, warning oder info sein, ist aber „$value“." ;; esac
+  # RTMP läuft über TCP wie Traefik, Verteiler und die Sendeprogramme; SRT nutzt UDP und stößt mit ihnen nicht zusammen.
+  port="$(setting VIDEO_RTMP_PORT "$VIDEO_RTMP_PORT_DEFAULT")"
+  case "$port" in 80|443|8080) fail "Port $port aus VIDEO_RTMP_PORT ist schon belegt (Traefik oder Verteiler). Wähle einen anderen, etwa $VIDEO_RTMP_PORT_DEFAULT." ;; esac
+  range="$(setting ENCODER_PORT_RANGE 8100-8299)"; start="${range%-*}"; end="${range#*-}"
+  if [[ "$start" =~ ^[0-9]+$ ]] && [[ "$end" =~ ^[0-9]+$ ]] && [ "$port" -ge "$start" ] && [ "$port" -le "$end" ]; then
+    fail "Port $port aus VIDEO_RTMP_PORT liegt im Bereich der Sendeprogramme ($range). Ändere einen der beiden Werte."
+  fi
+  token="$(setting INTERNAL_TOKEN_VIDEO "")"
+  if [ -n "$token" ]; then
+    [ "${#token}" -ge "$INTERNAL_TOKEN_VIDEO_MIN" ] && [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] \
+      || fail "INTERNAL_TOKEN_VIDEO muss mindestens $INTERNAL_TOKEN_VIDEO_MIN Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich haben. Erzeuge es mit „openssl rand -hex 24“ und trage es in $ENV_FILE ein oder lass die Zeile leer, dann erzeugt deploy.sh es."
+    return 0
+  fi
+  [ -w "$ENV_FILE" ] \
+    || fail "INTERNAL_TOKEN_VIDEO fehlt, und $ENV_FILE lässt sich nicht beschreiben. Erzeuge das Token mit „openssl rand -hex 24“ und trage es dort ein."
+  token="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ "$token" =~ ^[0-9a-f]{48}$ ]] \
+    || fail "Für INTERNAL_TOKEN_VIDEO ließ sich kein Zufall lesen (/dev/urandom). Erzeuge das Token mit „openssl rand -hex 24“ und trage es in $ENV_FILE ein."
+  sed -i '/^INTERNAL_TOKEN_VIDEO=[[:space:]]*$/d' "$ENV_FILE"
+  [ -z "$(tail -c 1 "$ENV_FILE")" ] || printf '\n' >> "$ENV_FILE"
+  printf 'INTERNAL_TOKEN_VIDEO=%s\n' "$token" >> "$ENV_FILE"
+  say "INTERNAL_TOKEN_VIDEO fehlte. deploy.sh hat ein Token erzeugt und in $ENV_FILE eingetragen."
 }
 
 # Einstellungen der Statistik: Zugriffsprotokoll, Rotation und Lieferung an control.
@@ -445,6 +520,7 @@ render() {
   check_stats_settings
   check_control_settings
   ensure_hls_key
+  check_video_settings
   check_backup_settings
   check_edge_settings
   check_recording_settings
@@ -767,6 +843,7 @@ deploy() {
   remember current-version "$version"
   prune "$version"
   check_recorder "$version"
+  check_video "$version"
   say "Version $version läuft."
 }
 

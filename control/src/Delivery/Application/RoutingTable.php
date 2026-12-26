@@ -21,11 +21,12 @@ final readonly class RoutingTable
         private PlatformConfig $platform,
         private \App\Encoder\Application\HlsLadder $hlsLadder,
         private \App\Settings\Application\SettingsRegistry $settings,
+        private \App\Video\Application\VideoIngest $videoIngest,
     ) {
     }
 
     /**
-     * @return array{version: string, origin_url: string, platform_host: string, streams: list<array<string, string|bool>>, hosts: list<array<string, string>>, aliases: list<array<string, mixed>>, out_domain: string, ingest_domains: list<string>, ingest: list<array{station: string, port: int}>}
+     * @return array{version: string, origin_url: string, platform_host: string, streams: list<array<string, string|bool>>, hosts: list<array<string, string>>, aliases: list<array<string, mixed>>, out_domain: string, ingest_domains: list<string>, ingest: list<array{station: string, port: int}>, video: list<string>}
      */
     public function build(): array
     {
@@ -95,6 +96,19 @@ final readonly class RoutingTable
         }
         usort($aliases, static fn (array $a, array $b): int => [$a['host'] ?? '', $a['port'] ?? 0, $a['path']] <=> [$b['host'] ?? '', $b['port'] ?? 0, $b['path']]);
 
+        // Sender mit eingeschaltetem Video. Ihre Qualitäten nennt die Hauptliste, die die Annahme schreibt.
+        $video = [];
+        if ($this->videoIngest->available()) {
+            /** @var list<\App\Video\Domain\VideoChannel> $channels */
+            $channels = $this->em->getRepository(\App\Video\Domain\VideoChannel::class)->findBy(['enabled' => true]);
+            foreach ($channels as $channel) {
+                if (isset($enabled[$channel->station()->slug()])) {
+                    $video[] = $channel->station()->slug();
+                }
+            }
+            sort($video);
+        }
+
         $content = [
             'origin_url' => rtrim($this->platform->originPublicUrl, '/'),
             'platform_host' => mb_strtolower($this->platform->platformHost),
@@ -105,6 +119,7 @@ final readonly class RoutingTable
             'ingest_domains' => array_values(array_filter([$this->platform->ingestDomain, $this->platform->ingestLegacyPort === null ? null : $this->platform->ingestLegacyDomain])),
             'ingest' => $ingest,
             'hls' => $hls,
+            'video' => $video,
             'hls_settings' => [
                 'link_ttl_seconds' => $this->settings->int('hls.link_ttl_seconds'),
                 'segment_seconds' => $this->settings->int('hls.segment_seconds'),

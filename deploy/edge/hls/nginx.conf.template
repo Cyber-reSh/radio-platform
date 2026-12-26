@@ -1,4 +1,4 @@
-# Zwischenspeicher für HLS-Segmente auf einem Edge-Server. entrypoint.sh prüft die Einstellungen und setzt sie hier ein.
+# Zwischenspeicher für Segmente (HLS im Hörfunk und Video) auf einem Edge-Server. entrypoint.sh prüft die Einstellungen und setzt sie hier ein.
 # Jeder Abruf trägt einen signierten Link des Verteilers; hls.js prüft ihn, bevor der Speicher oder der Origin gefragt
 # wird. Ein Segment wird einmal am Origin geholt, auch wenn es viele Hörer gleichzeitig abrufen, und liegt danach für
 # die Dauer bereit, die der Origin nennt.
@@ -47,7 +47,8 @@ http {
             return 204;
         }
 
-        location /hls/ {
+        # Hörfunk unter /hls/, Bild unter /video/; welche Pfade darunter gelten, prüft hls.js.
+        location ~ ^/(hls|video)/ {
             # Der Origin setzt die Kopfzeile selbst; hier steht sie einmal, auch auf Ablehnungen.
             proxy_hide_header Access-Control-Allow-Origin;
             add_header Access-Control-Allow-Origin "*" always;

@@ -14,6 +14,7 @@ export const SETTING_GROUPS: Record<string, string> = {
   edges: 'Edge-Server',
   sound: 'Klang',
   hls: 'HLS mit wechselnder Qualität',
+  video: 'Video',
   planning: 'Geplante Umstellungen',
   stats: 'Statistik',
   recording: 'Mitschnitt',

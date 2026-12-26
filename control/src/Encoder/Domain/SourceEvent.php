@@ -32,6 +32,10 @@ class SourceEvent
     public const RESERVE_SILENCE_ENDED = 'reserve_silence_ended';
     /** Wechsel auf Sendung bei Sendern mit Reservequelle; „source“ nennt, was jetzt läuft, dazu kommt dessen Titel. */
     public const ON_AIR = 'on_air';
+    /** Bild und Ton kommen an der Annahme von Video an; „protocol“ nennt den Weg (rtmp, srt). Beides meldet die Annahme. */
+    public const VIDEO_CONNECTED = 'video_connected';
+    public const VIDEO_DISCONNECTED = 'video_disconnected';
+    /** Meldungen des Encoders. */
     public const TYPES = [
         self::CONNECTED, self::DISCONNECTED, self::REJECTED, self::METADATA, self::STREAM_ERROR, self::SILENCE_STARTED, self::SILENCE_ENDED,
         self::RESERVE_CONNECTED, self::RESERVE_DISCONNECTED, self::RESERVE_SILENCE_STARTED, self::RESERVE_SILENCE_ENDED, self::ON_AIR,

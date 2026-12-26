@@ -114,6 +114,37 @@ final class RoutingTableTest extends ApiTestCase
         self::assertSame([], $this->json('GET', '/api/internal/routing', null, self::BALANCER)['hls'], 'Ein abgeschalteter Sender liefert kein HLS.');
     }
 
+    public function testRoutingListsStationsWithVideo(): void
+    {
+        $this->createStation('visador');
+        $this->createStation('wismar', 'wismar.fm');
+        $this->createStation('radi8', 'radi8.example');
+        $before = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame([], $before['video'], 'Ohne eingeschaltetes Video bleibt die Liste leer.');
+
+        $now = new \DateTimeImmutable('2026-12-25T10:00:00Z');
+        foreach (['wismar' => true, 'visador' => true, 'radi8' => false] as $slug => $enabled) {
+            $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => $slug]);
+            self::assertInstanceOf(Station::class, $station);
+            $channel = new \App\Video\Domain\VideoChannel($station, $now);
+            $channel->setEnabled($enabled, $now);
+            $this->em()->persist($channel);
+        }
+        $this->em()->flush();
+        $body = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        $this->assertStatus(200);
+        self::assertSame(['visador', 'wismar'], $body['video'], 'Nur Sender mit eingeschaltetem Video, nach Kürzel sortiert.');
+        self::assertNotSame($before['version'], $body['version']);
+
+        $station = $this->em()->getRepository(Station::class)->findOneBy(['slug' => 'visador']);
+        self::assertInstanceOf(Station::class, $station);
+        $station->setEnabled(false);
+        $this->em()->flush();
+        $off = $this->json('GET', '/api/internal/routing', null, self::BALANCER);
+        self::assertSame(['wismar'], $off['video'], 'Ein abgeschalteter Sender liefert kein Video.');
+        self::assertNotSame($body['version'], $off['version']);
+    }
+
     public function testRoutingRequiresBalancerToken(): void
     {
         $this->json('GET', '/api/internal/routing');

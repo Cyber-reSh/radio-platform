@@ -16,7 +16,7 @@ use Psr\Clock\ClockInterface;
 final readonly class AccessLogProcessor
 {
     private const INSERT_CHUNK = 500;
-    private const COLUMNS = ['node', 'line_hash', 'station_id', 'stream_id', 'started_at', 'ended_at', 'listener_key', 'country', 'region', 'city', 'asn', 'user_agent', 'site', 'channel', 'player', 'device', 'excluded_reason', 'hls_session', 'hls_variant', 'created_at'];
+    private const COLUMNS = ['node', 'line_hash', 'station_id', 'stream_id', 'started_at', 'ended_at', 'listener_key', 'country', 'region', 'city', 'asn', 'user_agent', 'site', 'channel', 'player', 'device', 'excluded_reason', 'hls_session', 'hls_variant', 'video', 'created_at'];
 
     public function __construct(
         private Connection $db,
@@ -71,7 +71,7 @@ final readonly class AccessLogProcessor
                     $geo->country, $geo->region, $geo->city, $geo->asn, $access->userAgent, $class->site,
                     $class->channel, $class->player, $class->device, $class->excludedReason,
                     // Der Schlüssel aus dem Link steht nur als Prüfsumme in der Statistik.
-                    $variant === null ? null : hash('sha256', $access->query['session']), $variant, $now,
+                    $variant === null ? null : hash('sha256', $access->query['session']), $variant, isset($target['video']) ? 'true' : 'false', $now,
                 ];
             }
             $ids = [];

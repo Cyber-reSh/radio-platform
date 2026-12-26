@@ -45,6 +45,12 @@ so lange bereit, wie der Origin es nennt.
 Nach einem neuen `HLS_SIGNING_KEY` am Origin gelten die Links erst wieder, wenn die Edge-Server neu gestartet sind
 (`sh /opt/edge/setup.sh start`) oder durch neue ersetzt wurden.
 
+Segmente mit Bild (Video) laufen über denselben Speicher: Der Link beginnt mit `/video/`, das Segment endet auf
+`.ts`, und Prüfung, Antworten und Haltedauer sind dieselben. Bild braucht deutlich mehr Platz als Ton: Ein Sender mit
+720p und 480p belegt bei den Vorgaben etwa 60 MB, solange Zuschauer ihn abrufen. Reicht `HLS_CACHE_MAX_MB` nicht für
+alle Sender, weichen zuerst die Segmente, die am längsten niemand abgerufen hat; für mehrere Sender mit Bild lohnt ein
+größerer Wert samt `HLS_CACHE_TMPFS_MB`.
+
 ## Einrichten auf dem Origin
 
 1. **Domain wählen**, unter der die Edge-Server ihre Namen bekommen, etwa `edge.radio.example`. Sie liegt in einer Zone
@@ -148,7 +154,7 @@ Server, die danach starten.
 | `NSS_INTERVAL_MS` | 1000 | Abstand zwischen zwei Messungen |
 | `NSS_MAX_MOUNTS` | 500 | Zahl der Streams, deren Hörer der Server einzeln meldet (1 bis 5000); die Gesamtzahl zählt immer alle |
 | `ICECAST_BURST_SIZE`, `ICECAST_QUEUE_SIZE` | 131072, 524288 | Puffer je Hörer in Bytes |
-| `HLS_CACHE_MAX_MB` | 256 | Platz für HLS-Segmente im Arbeitsspeicher (16 bis 1048576); ein Sender mit drei Qualitäten belegt etwa 2 MB. `HLS_CACHE_TMPFS_MB` (Vorgabe 320) muss etwas größer sein |
+| `HLS_CACHE_MAX_MB` | 256 | Platz für HLS-Segmente im Arbeitsspeicher (16 bis 1048576); ein Sender mit drei Qualitäten Hörfunk belegt etwa 2 MB, ein Sender mit Bild in 720p und 480p etwa 60 MB. `HLS_CACHE_TMPFS_MB` (Vorgabe 320) muss etwas größer sein |
 | `HLS_CACHE_INACTIVE_SECONDS` | 120 | Sekunden, nach denen ein nicht mehr abgerufenes Segment weicht (10 bis 86400) |
 | `HLS_CACHE_LOCK_SECONDS` | 5 | Sekunden, die gleichzeitige Abrufe desselben Segments auf den ersten warten (1 bis 60) |
 | `HLS_CACHE_UPSTREAM_TIMEOUT_SECONDS` | 10 | Sekunden Wartezeit auf den Origin (1 bis 120) |
@@ -210,6 +216,8 @@ Fehler nennt der Befehl die Ursache, etwa einen Messdienst, der nicht läuft.
   für viele gleichzeitige Hörer, abgelaufene und gefälschte Links, dieselben Prüfwerte wie im Test des Verteilers.
 - `deploy/edge/tests/scale.sh`: Lasttest mit drei Edge-Servern, echtem Consul und einer Attrappe der Hetzner-API;
   Ablauf und der Lauf in der Hetzner Cloud stehen in `deploy/edge/tests/scale.md`.
+- `deploy/edge/tests/video.sh`: Video über zwei Edge-Server mit Testbild und Zuschauern aus dem Lastgenerator;
+  Ablauf in `deploy/edge/tests/scale.md`.
 - `deploy/origin/tests/traefik.test.sh`: die Wege für Edge-Server am Origin (Abruf mit Passwort, Liste der Streams,
   Rückfall für Namen abgebauter Server).
 - `deploy/origin/tests/deploy.test.sh` und `compose.test.sh`: Einstellungen, Start und Härtung der Dienste am Origin.

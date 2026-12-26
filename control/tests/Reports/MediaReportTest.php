@@ -54,6 +54,49 @@ final class MediaReportTest extends ApiTestCase
         self::assertStringContainsString('DB-IP', $report['attribution']);
     }
 
+    public function testVideoSectionStandsOnlyInMonthsWithPicture(): void
+    {
+        $this->login($this->createUser());
+        $report = $this->json('GET', '/api/stations/visador/reports/2026-11');
+        self::assertArrayNotHasKey('video', array_column($report['sections'], null, 'key'), 'Ohne Bild im Monat nennen die Mediadaten kein Video.');
+        $figures = array_column($report['figures'], 'value', 'key');
+
+        // Der Monat bekommt Zuschauer: 14 Sitzungen von 9 Zuschauern, 5,5 Stunden, im Schnitt 27:30, höchstens 4 zugleich.
+        $video = ['totals' => ['sessions' => 14, 'viewers' => 9, 'watch_seconds' => 19800, 'average_duration_seconds' => 1650, 'peak_concurrent' => 4],
+            'qualities' => [['quality' => '720p', 'segments' => 3100, 'share_percent' => 77.5], ['quality' => '480p', 'segments' => 900, 'share_percent' => 22.5]]];
+        $this->service(\Doctrine\DBAL\Connection::class)->executeStatement("UPDATE stats_report_versions SET figures = figures || jsonb_build_object('video', ?::jsonb)", [json_encode($video, \JSON_THROW_ON_ERROR)]);
+        $this->service(\Doctrine\ORM\EntityManagerInterface::class)->clear();
+        $report = $this->json('GET', '/api/stations/visador/reports/2026-11');
+        $section = array_column($report['sections'], null, 'key')['video'];
+        self::assertSame('Video', $section['title']);
+        self::assertSame(['Zuschauer von Video', 'Wert'], $section['columns']);
+        self::assertSame([
+            ['Zuschauer', '9'],
+            ['Sitzungen', '14'],
+            ['Sehstunden', '5,5'],
+            ['Durchschnittliche Sehdauer', '27 Min. 30 Sek.'],
+            ['Gleichzeitige Zuschauer in der Spitze', '4'],
+            ['Anteil der Qualität 720p', '77,5 %'],
+            ['Anteil der Qualität 480p', '22,5 %'],
+        ], $section['rows']);
+        self::assertNull($section['chart']);
+        self::assertStringContainsString('gehen in keine Zahl des Hörfunks ein', $section['definition']);
+        self::assertStringContainsString('ab 60 Sekunden', $section['definition']);
+        self::assertSame($figures, array_column($report['figures'], 'value', 'key'), 'Die Kennzahlen des Hörfunks bleiben, wie sie waren.');
+
+        // Gesendet, aber niemand sah zu: Der Abschnitt sagt das, statt zu fehlen.
+        $video['totals'] = ['sessions' => 0, 'viewers' => 0, 'watch_seconds' => 0, 'average_duration_seconds' => 0, 'peak_concurrent' => 0];
+        $video['qualities'] = [];
+        $this->service(\Doctrine\DBAL\Connection::class)->executeStatement("UPDATE stats_report_versions SET figures = figures || jsonb_build_object('video', ?::jsonb)", [json_encode($video, \JSON_THROW_ON_ERROR)]);
+        $this->service(\Doctrine\ORM\EntityManagerInterface::class)->clear();
+        $report = $this->json('GET', '/api/stations/visador/reports/2026-11');
+        self::assertSame([['Zuschauer', '0'], ['Sitzungen', '0'], ['Sehstunden', '0,0'], ['Durchschnittliche Sehdauer', '0 Min. 00 Sek.'], ['Gleichzeitige Zuschauer in der Spitze', '0']], array_column($report['sections'], null, 'key')['video']['rows']);
+
+        // Das PDF trägt den Abschnitt mit.
+        $this->client->request('GET', '/api/stations/visador/reports/2026-11/report.pdf');
+        $this->assertStatus(200);
+    }
+
     /** Die Testdaten beginnen am 12.11. um 8 Uhr: Davor bleibt der Bericht leer, statt null Hörer zu behaupten (Issue 206). */
     public function testDaysBeforeTheRecordingStayEmpty(): void
     {

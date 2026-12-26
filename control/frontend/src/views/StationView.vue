@@ -20,6 +20,7 @@ import GeneralTab from './station/GeneralTab.vue'
 import AlertChannels from './station/AlertChannels.vue'
 import SoundTab from './station/SoundTab.vue'
 import StatsTab from './station/StatsTab.vue'
+import VideoTab from './station/VideoTab.vue'
 import ProgrammeTab from './station/ProgrammeTab.vue'
 import ReportsTab from './station/ReportsTab.vue'
 import UsageReportTab from './station/UsageReportTab.vue'
@@ -52,6 +53,7 @@ const tabs = computed<StationTab[]>(() => [
   { key: 'sound', label: 'Klang', group: 'setup', parts: [SoundTab] },
   { key: 'addresses', label: 'Adressen', group: 'setup', parts: [HostsTab, MigrationTab] },
   { key: 'players', label: 'Player', group: 'setup', parts: [PlayersTab] },
+  { key: 'video', label: 'Video', group: 'setup', parts: [VideoTab] },
   ...(manage.value ? [{ key: 'team', label: 'Team', group: 'setup' as const, parts: [TeamTab] }] : []),
   { key: 'general', label: 'Allgemein', group: 'setup', parts: manage.value ? [GeneralTab, AlertChannels] : [GeneralTab] },
 ])

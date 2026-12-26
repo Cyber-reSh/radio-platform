@@ -1,0 +1,39 @@
+# Annahme von Video: MediaMTX nimmt Bild und Ton der Sender per RTMP und SRT an. Bei jeder Anmeldung fragt es control,
+# ob der Streamschlüssel zum Pfad live/<kürzel> gehört (authMethod http). Die Adresse dafür samt Token setzt
+# compose.video.yaml über MTX_AUTHHTTPADDRESS, damit das Token in keiner Datei steht. Jede Zeile hier lässt sich
+# ebenso über eine Umgebungsvariable MTX_<NAME> ändern. Was hier fehlt, behält die Vorgabe von MediaMTX.
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: http
+
+# Angenommen wird über RTMP und SRT. Die Ports im Container stehen fest; nach außen legt compose.video.yaml sie auf
+# VIDEO_RTMP_PORT und VIDEO_SRT_PORT.
+rtmp: true
+rtmpAddress: :1935
+srt: true
+srtAddress: :8890
+
+# RTSP hört nur auf der eigenen Adresse des Containers: Darüber liest die Kodierung (ingest.sh) das ankommende Bild.
+# control lässt Lesen nur von dort zu.
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+
+# Wege, die diese Plattform nicht nutzt, bleiben zu. Zuschauer bekommen das Bild über den Verteiler.
+hls: false
+webrtc: false
+moq: false
+api: false
+metrics: false
+pprof: false
+playback: false
+
+paths:
+  # Nur Pfade der Form live/<kürzel>. Alles andere lehnt MediaMTX ab, ohne control zu fragen.
+  "~^live/[a-z0-9][a-z0-9-]*$":
+    # Solange Bild ankommt, kodiert ffmpeg es in die Qualitäten des Senders. MediaMTX beendet den Befehl, sobald das
+    # Bild wegbleibt, und startet ihn neu, falls er vorher endet.
+    runOnOnline: sh /opt/video/ingest.sh online
+    runOnOnlineRestart: true
+    runOnOffline: sh /opt/video/ingest.sh offline

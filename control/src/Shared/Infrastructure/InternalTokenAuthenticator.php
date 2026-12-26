@@ -18,6 +18,8 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
 
 /**
  * Meldet interne Dienste über „Authorization: Bearer <Token>“ an. Jede Anfrage unter /api/internal/ braucht ein Token.
+ * Dienste, die keine eigenen Kopfzeilen setzen können (MediaMTX), schicken Name und Token als „Authorization: Basic“;
+ * der Name muss dann der des Dienstes sein, dem das Token gehört.
  */
 final class InternalTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
@@ -34,12 +36,16 @@ final class InternalTokenAuthenticator extends AbstractAuthenticator implements 
     public function authenticate(Request $request): Passport
     {
         $header = (string) $request->headers->get('Authorization', '');
-        if (!str_starts_with($header, 'Bearer ')) {
+        $service = null;
+        if (str_starts_with($header, 'Basic ')) {
+            [$service, $given] = explode(':', (string) base64_decode(substr($header, 6), true), 2) + [1 => ''];
+        } elseif (str_starts_with($header, 'Bearer ')) {
+            $given = substr($header, 7);
+        } else {
             throw new CustomUserMessageAuthenticationException('Es fehlt das Token im Kopf „Authorization: Bearer …“.');
         }
-        $given = substr($header, 7);
         foreach ($this->tokens as $name => $token) {
-            if (\strlen($token) >= 16 && hash_equals($token, $given)) {
+            if (\strlen($token) >= 16 && hash_equals($token, $given) && ($service === null || $service === $name)) {
                 return new SelfValidatingPassport(new UserBadge('internal:'.$name, static fn () => new InternalClient($name)));
             }
         }

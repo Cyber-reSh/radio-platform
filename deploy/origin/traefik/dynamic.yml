@@ -155,10 +155,10 @@ http:
         domains:
           - main: '{{ env "PLATFORM_DOMAIN" }}'
             sans: ['*.{{ env "PLATFORM_DOMAIN" }}']
-    # HLS-Segmente für den Zwischenspeicher der Edge-Server: derselbe Zugang wie für die Streams, beantwortet vom
-    # Verteiler. Der prüft den signierten Link des Hörers, den der Edge-Server mitschickt.
+    # Segmente (HLS und Video) für den Zwischenspeicher der Edge-Server: derselbe Zugang wie für die Streams,
+    # beantwortet vom Verteiler. Der prüft den signierten Link des Hörers, den der Edge-Server mitschickt.
     edge-hls:
-      rule: Host(`{{ env "ORIGIN_HOST" }}`) && PathPrefix(`/_edge/hls/`)
+      rule: Host(`{{ env "ORIGIN_HOST" }}`) && (PathPrefix(`/_edge/hls/`) || PathPrefix(`/_edge/video/`))
       priority: 1005
       entryPoints: [websecure]
       service: balancer

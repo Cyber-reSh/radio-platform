@@ -96,7 +96,7 @@ services:
     depends_on:
       - traefik
 
-  # Zwischenspeicher für HLS: prüft den signierten Link jedes Abrufs, holt ein Segment einmal über Traefik am Origin und
+  # Zwischenspeicher für HLS und Video: prüft den signierten Link jedes Abrufs, holt ein Segment einmal über Traefik am Origin und
   # liefert es danach allen Hörern von diesem Server. Ohne HLS_SIGNING_KEY bleibt HLS hier aus.
   hls-cache:
     <<: [*restart, *hardening]
@@ -108,7 +108,8 @@ services:
       HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
       # Der Weg zum Origin führt wie bei den Streams über Traefik auf diesem Server.
       HLS_CACHE_UPSTREAM: http://traefik:8001
-      # Platz für Segmente im Arbeitsspeicher (MB). Ein Sender mit drei Qualitäten belegt etwa 2 MB.
+      # Platz für Segmente im Arbeitsspeicher (MB). Ein Sender mit drei Qualitäten Hörfunk belegt etwa 2 MB, ein Sender
+      # mit Bild in 720p und 480p etwa 60 MB.
       HLS_CACHE_MAX_MB: ${HLS_CACHE_MAX_MB:-256}
       HLS_CACHE_KEYS_MB: ${HLS_CACHE_KEYS_MB:-16}
       # Ein Segment, das so lange niemand abruft, weicht.

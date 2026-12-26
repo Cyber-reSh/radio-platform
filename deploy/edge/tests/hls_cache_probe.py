@@ -64,7 +64,7 @@ def origin(port, delay_ms, max_age):
                 self.answer(404, "Diesen Stream gibt es nicht.\n", [("Cache-Control", "no-store"), ("Content-Type", "text/plain; charset=utf-8")])
                 return
             self.answer(200, f"segment:{path}", [
-                ("Content-Type", "audio/aac"),
+                ("Content-Type", "video/mp2t" if path.endswith(".ts") else "audio/aac"),
                 ("Cache-Control", f"public, max-age={max_age}"),
                 ("Access-Control-Allow-Origin", "*"),
             ])

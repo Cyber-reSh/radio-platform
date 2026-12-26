@@ -18,6 +18,7 @@ COPY control/frontend/package.json control/frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY control/frontend/ ./
 RUN mkdir -p /build/public && npx vite build && npx vite build --config vite.player.config.ts && npx vite build --config vite.player-hls.config.ts \
+ && npx vite build --config vite.player-video.config.ts \
  && node scripts/size-player.mjs
 
 FROM ${COMPOSER_IMAGE} AS composer

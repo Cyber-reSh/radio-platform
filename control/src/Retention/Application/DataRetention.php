@@ -54,6 +54,10 @@ final readonly class DataRetention
                 + $this->execute('DELETE FROM recording_alerts a WHERE sent_at < ? AND EXISTS (SELECT 1 FROM recording_alerts n WHERE n.sent_at > a.sent_at)', 'retention.alert_days'),
             'einzelne Verbindungen' => $this->execute('DELETE FROM stats_connections WHERE ended_at < ?', 'retention.connection_days'),
             'gescheiterte Aufgaben' => $this->failedMessages(),
+            // Sitzungen der Zuschauer bleiben so viele ganze Monate wie die der Hörer.
+            'Sitzungen der Zuschauer' => (int) $this->db->executeStatement('DELETE FROM stats_video_sessions WHERE ended_at < ?', [
+                $this->clock->now()->modify('first day of this month')->setTime(0, 0)->modify(\sprintf('-%d months', $this->settings->int('retention.session_months')))->format('Y-m-d H:i:sP'),
+            ]),
             'Monate mit Hörsitzungen' => \count($this->partitions->dropBefore($this->clock->now()->modify('first day of this month')->modify(\sprintf('-%d months', $this->settings->int('retention.session_months'))))),
         ];
         $removed = array_filter($removed);

@@ -52,6 +52,7 @@ services:
         arguments:
             $scriptPath: '%env(resolve:PLAYER_SCRIPT_PATH)%'
             $hlsScriptPath: '%env(resolve:PLAYER_HLS_SCRIPT_PATH)%'
+            $videoScriptPath: '%env(resolve:PLAYER_VIDEO_SCRIPT_PATH)%'
 
     App\Delivery\Application\HlsDelivery:
         arguments:
@@ -100,6 +101,14 @@ services:
                 balancer: '%env(INTERNAL_TOKEN_BALANCER)%'
                 traefik: '%env(INTERNAL_TOKEN_TRAEFIK)%'
                 eas: '%env(INTERNAL_TOKEN_EAS)%'
+                video: '%env(INTERNAL_TOKEN_VIDEO)%'
+
+    App\Video\Application\VideoIngest:
+        arguments:
+            $enabled: '%env(VIDEO_ENABLED)%'
+            $token: '%env(INTERNAL_TOKEN_VIDEO)%'
+            $rtmpPort: '%env(VIDEO_RTMP_PORT)%'
+            $srtPort: '%env(VIDEO_SRT_PORT)%'
 
     App\Edges\Application\ConsulKv: '@App\Edges\Infrastructure\ConsulKvWriter'
 

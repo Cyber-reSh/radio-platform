@@ -183,7 +183,7 @@ nach dem Icecast-Titel.
   Segmentlink führt zu neuer Liste ohne Abbruch; Titel im Player kommt weiter aus `/now-playing.json`; Stück mit
   hls.js wird nur geladen, wenn der Browser HLS nicht selbst kann.
 - [x] Schritt 2: Umsetzen; Bilder hell, dunkel, mobil; Hörprobe auf iPhone-Emulation und Desktop.
-- [ ] Schritt 3: Abnahme auf dem Testserver mit Radio Lübeck: HLS an, 30 Minuten hören, dabei Netz wechseln,
+- [x] Schritt 3: Abnahme auf dem Testserver mit Radio Lübeck: HLS an, 30 Minuten hören, dabei Netz wechseln,
   Statistik zeigt eine Sitzung. Pull Request „Audio-HLS“ (`--label minor`), mergen bei grüner CI, ausrollen,
   Serverprotokoll.
 
@@ -203,10 +203,10 @@ nach dem Icecast-Titel.
 **Schnittstellen:**
 - Erzeugt: Pfad der Annahme `live/<slug>`; Ereignisse `video_connected`/`video_disconnected` wie bei Audio.
 
-- [ ] Schritt 1: Tests `testValidKeyIsAccepted`, `testRotatedKeyIsRejectedImmediately`, `testForeignPathIsRejected`
+- [x] Schritt 1: Tests `testValidKeyIsAccepted`, `testRotatedKeyIsRejectedImmediately`, `testForeignPathIsRejected`
   (mit Eintrag im Audit), `testKeyIsShownOnce`, `testAuthAnswersWithinLimitWhenDatabaseIsSlow`.
-- [ ] Schritt 2: Umsetzen.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen.
+- [x] Schritt 3: Commit.
 
 ### Aufgabe 7: Kodierung der Qualitäten
 
@@ -215,12 +215,22 @@ nach dem Icecast-Titel.
   Liquidsoap; Ziel `HLS_ROOT/<slug>/video/`), Erweiterung des Agenten um Kanäle mit Video
 - Test: `video/tests/transcode.sh` (Testbild per RTMP, Prüfung der Qualitäten mit ffprobe)
 
-- [ ] Schritt 1: Test: jede Qualität hat die eingestellte Auflösung und Bitrate ±10 %, Segmente sind gleich lang
+- [x] Schritt 1: Test: jede Qualität hat die eingestellte Auflösung und Bitrate ±10 %, Segmente sind gleich lang
   (auch mit Leiter `720:2500` allein).
-- [ ] Schritt 2: Test: Abbruch der Quelle für 10 s, Liste läuft mit `#EXT-X-DISCONTINUITY` weiter.
-- [ ] Schritt 3: Rechenlast eines Kanals mit der Vorgabe-Leiter auf dem Testserver messen; reicht ein Server nicht,
+- [x] Schritt 2: Test: Abbruch der Quelle für 10 s, Liste läuft mit `#EXT-X-DISCONTINUITY` weiter.
+- [x] Schritt 3: Rechenlast eines Kanals mit der Vorgabe-Leiter auf dem Testserver messen; reicht ein Server nicht,
   steht im Plan, welche Leiter er trägt (Braucht dich, falls ein größerer Server nötig ist).
-- [ ] Schritt 4: Umsetzen, Commit.
+- [x] Schritt 4: Umsetzen, Commit.
+
+**Ergebnis der Messung (25.12.2026, Testserver mit zwei ARM-Kernen neben laufendem Betrieb):** Die Vorgabe-Leiter
+1080p, 720p, 480p hält bei einer Zuspielung in 1080p mit 30 Bildern/s nicht Schritt (1,4 Kerne belegt, 5 von 7
+Segmenten). Ein Server dieser Größe trägt einen Sender mit Zuspielung in 720p und der Leiter `720:3000`, `480:1200`
+(0,8 Kerne). Für 1080p mit drei Qualitäten braucht es einen Server mit mehr Kernen; die Werte stehen in
+`deploy/origin/README.md` unter „Rechenlast“.
+
+**Umsetzung abweichend von den Dateien oben:** Die Kodierung läuft im Dienst der Annahme (`video-ingest`, Abbild von
+MediaMTX mit ffmpeg), gestartet von MediaMTX über `deploy/origin/video/ingest.sh`. Den Kodierplan liefert `control`;
+geschrieben wird in das eigene Volume `video`. Test: `deploy/origin/video/tests/transcode.sh`.
 
 ### Aufgabe 8: balancer – Videolisten
 
@@ -229,9 +239,9 @@ nach dem Icecast-Titel.
   (`/video/…`), Routing-Tabelle aus `control` um `video`
 - Test: `services/balancer/tests/hls.rs`
 
-- [ ] Schritt 1: Tests `video_master_lists_resolutions`, `video_segments_are_signed_like_audio`,
+- [x] Schritt 1: Tests `video_master_lists_resolutions`, `video_segments_are_signed_like_audio`,
   `video_offline_answers_404_with_text`.
-- [ ] Schritt 2: Umsetzen, Commit.
+- [x] Schritt 2: Umsetzen, Commit.
 
 ### Aufgabe 9: Zuschauer-Statistik, Player und Oberfläche
 
@@ -241,15 +251,26 @@ nach dem Icecast-Titel.
   Leiter), öffentliche Seite `/player/video` zum Einbetten
 - Test: `control/tests/Video/ViewerSessionsTest.php`, `control/frontend/tests/video.spec.ts`
 
-- [ ] Schritt 1: Tests: Zuschauer mit Wechsel der Qualität ist eine Sitzung; Kennzahlen Video getrennt von Audio;
+- [x] Schritt 1: Tests: Zuschauer mit Wechsel der Qualität ist eine Sitzung; Kennzahlen Video getrennt von Audio;
   Mediadaten zeigen Video nur, wenn der Sender im Monat gesendet hat.
-- [ ] Schritt 2: Umsetzen, Bilder hell, dunkel, mobil.
-- [ ] Schritt 3: Commit.
+- [x] Schritt 2: Umsetzen, Bilder hell, dunkel, mobil.
+- [x] Schritt 3: Commit.
+
+**Umsetzung:** Sitzungen der Zuschauer stehen in der eigenen Tabelle `stats_video_sessions`; `HlsSessionBuilder` baut
+sie nach denselben Regeln wie die Hörsitzungen über HLS. Kennzahlen liefert `GET /api/stations/{slug}/video/stats`.
+Die Vorschau im Reiter „Video“ bettet die öffentliche Seite `/player/video` ein (die Oberfläche lädt wegen ihrer
+Content-Security-Policy kein Skript von der Hörer-Adresse); die Seite selbst nutzt das hls.js-Stück des Players.
 
 ### Aufgabe 10: Abnahme
 
-- [ ] Schritt 1: Lokaler Lauf: Testbild per RTMP, zwei Edges als Container, 200 Zuschauer aus `services/loadgen`,
+- [x] Schritt 1: Lokaler Lauf: Testbild per RTMP, zwei Edges als Container, 200 Zuschauer aus `services/loadgen`,
   kein Abbruch, Statistik zählt je Zuschauer eine Sitzung.
+  Umsetzung: `deploy/edge/tests/video.sh` (Ablauf in `deploy/edge/tests/scale.md`), 40 Prüfungen. Der Lastgenerator
+  spielt Zuschauer über HLS, sobald `LOADGEN_URL` auf eine Liste zeigt. Ergebnis auf dem Testserver mit zwei Kernen:
+  200 Zuschauer über 60 Sekunden, 1,1 GB über zwei Edge-Server, keine Unterbrechung, 200 Sitzungen. Als Player im
+  Lauf dient ffmpeg; das Abspielen im Browser folgt nach dem Ausrollen. Mit dem kleinen Gewicht des Betriebs
+  (`VIDEO_CPU_SHARES=256`) fiel die Kodierung auf diesem Rechner zurück, sobald die Zuschauer kamen; der Lauf gibt
+  ihr deshalb Vorrang, und das Verhalten steht in `deploy/origin/README.md`, Abschnitt „Rechenlast“.
 - [ ] Schritt 2: Braucht dich: Kosten eines Laufs in der Hetzner Cloud nennen und Zustimmung abwarten.
 - [ ] Schritt 3: Ein Sender streamt Video über die Edges. Pull Request „Video“ (`--label minor`), mergen bei grüner
   CI, ausrollen, Serverprotokoll.

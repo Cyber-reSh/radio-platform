@@ -28,6 +28,9 @@ pub struct RoutingTable {
     /// Fristen für HLS aus den Einstellungen von control.
     #[serde(default)]
     pub hls_settings: HlsTiming,
+    /// Sender, die Video eingeschaltet haben. Ihre Qualitäten stehen in der Hauptliste, die die Annahme schreibt.
+    #[serde(default)]
+    pub video: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +165,21 @@ pub enum Target {
         variant: String,
         file: String,
     },
+    /// Hauptliste eines Senders mit Video (`/video/live.m3u8` auf seiner Adresse).
+    VideoMaster {
+        station: String,
+    },
+    /// Medienliste einer Qualität mit Bild (`/video/<qualität>.m3u8` auf der Adresse des Senders).
+    VideoMedia {
+        station: String,
+        variant: String,
+    },
+    /// Segment mit Bild (`/video/<kürzel>/<qualität>/<datei>`), auf denselben Hosts wie ein Segment des Hörfunks.
+    VideoSegment {
+        station: String,
+        variant: String,
+        file: String,
+    },
 }
 
 /// Hauptliste eines Senders mit HLS, unter `/hls/` auf seiner Adresse.
@@ -236,6 +254,56 @@ impl RoutingTable {
             .map(|h| h.variants.as_slice())
     }
 
+    /// Ob ein Sender Video eingeschaltet hat.
+    pub fn has_video(&self, station: &str) -> bool {
+        self.video.iter().any(|s| s == station)
+    }
+
+    /// Ob Segmente eines Senders unter diesem Host abrufbar sind: auf seiner Adresse, dem Plattform-Host und dem Host
+    /// des Origin, über den die Edge-Server sie holen.
+    fn serves_segments(&self, host: &str, own: Option<&str>, station: &str) -> bool {
+        let on_platform =
+            !self.platform_host.is_empty() && host == self.platform_host.to_ascii_lowercase();
+        let on_origin = self.origin_host().is_some_and(|origin| origin == host);
+        on_platform || on_origin || own == Some(station)
+    }
+
+    /// Adressen für Video unter `/video/`, nach denselben Regeln wie [`Self::hls_target`]. Welche Qualitäten es gibt,
+    /// steht im Ordner des Senders; hier zählt, dass jeder Teil ein einfacher Name ist.
+    fn video_target(&self, host: &str, path: &str) -> Option<Target> {
+        let rest = path.split('?').next()?.strip_prefix("/video/")?;
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (host, _) = normalize(host, "/");
+        let own = self.listener_station(&host);
+        match parts.as_slice() {
+            [file] => {
+                let station = own.filter(|station| self.has_video(station))?;
+                if *file == HLS_MASTER_FILE {
+                    return Some(Target::VideoMaster {
+                        station: station.to_owned(),
+                    });
+                }
+                let variant = file.strip_suffix(".m3u8")?;
+                crate::hls::plain_name(variant).then(|| Target::VideoMedia {
+                    station: station.to_owned(),
+                    variant: variant.to_owned(),
+                })
+            }
+            [station, variant, file] => {
+                let allowed = self.has_video(station)
+                    && self.serves_segments(&host, own, station)
+                    && crate::hls::plain_name(variant)
+                    && crate::hls::is_video_segment_file(file);
+                allowed.then(|| Target::VideoSegment {
+                    station: (*station).to_owned(),
+                    variant: (*variant).to_owned(),
+                    file: (*file).to_owned(),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// HLS-Adressen. Hier zählt der Pfad genau so, wie er ankommt, ohne Dekodierung und ohne Kürzen: Jeder Teil muss
     /// ein bekannter Name sein, damit nichts aus dem Ordner eines Senders führt. Listen gibt es nur auf der Adresse
     /// eines Senders, Segmente dort, auf dem Plattform-Host und auf dem Host des Origin, über den die Edge-Server
@@ -264,11 +332,7 @@ impl RoutingTable {
                     })
             }
             [station, variant, file] => {
-                let on_platform = !self.platform_host.is_empty()
-                    && host == self.platform_host.to_ascii_lowercase();
-                let on_origin = self.origin_host().is_some_and(|origin| origin == host);
-                if !(on_platform || on_origin || own == Some(*station))
-                    || !crate::hls::is_segment_file(file)
+                if !self.serves_segments(&host, own, station) || !crate::hls::is_segment_file(file)
                 {
                     return None;
                 }
@@ -414,6 +478,9 @@ pub fn resolve_request(
     query: &str,
 ) -> Option<Target> {
     if let Some(target) = table.hls_target(host, path) {
+        return Some(target);
+    }
+    if let Some(target) = table.video_target(host, path) {
         return Some(target);
     }
     if let Some(station) = table.out_station(host) {

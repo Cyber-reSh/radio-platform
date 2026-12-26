@@ -78,6 +78,11 @@ x-control-env: &control-env
   EDGE_ENV: ${EDGE_ENV:-}
   # Derselbe Schlüssel wie beim Verteiler: Edge-Server bekommen ihn mit ihren Einstellungen und prüfen damit HLS-Links.
   HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
+  # Annahme von Video (compose.video.yaml): Mit dem Token weist sich MediaMTX aus, die Ports nennt control den Sendern.
+  INTERNAL_TOKEN_VIDEO: ${INTERNAL_TOKEN_VIDEO:-}
+  VIDEO_ENABLED: ${VIDEO_ENABLED:-0}
+  VIDEO_RTMP_PORT: ${VIDEO_RTMP_PORT:-1935}
+  VIDEO_SRT_PORT: ${VIDEO_SRT_PORT:-8890}
   EDGE_CERTIFICATE_FILE: /edge-cert/edge.pem
 
 # Härtung für jeden Dienst: keine Rechte über das Nötige hinaus. Was ein Dienst braucht, steht bei ihm als cap_add.
