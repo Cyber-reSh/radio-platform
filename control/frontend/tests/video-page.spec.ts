@@ -314,8 +314,8 @@ describe('Seite mit dem Bild eines Senders', () => {
   })
 
   it('wartet die Pause ab, wenn das Bild gleich nach dem Start abbricht, obwohl der Sender überträgt', async () => {
-    // Chrome bricht mit eigenem HLS ab, solange die Liste einer frischen Übertragung erst ein Segment nennt. Ohne
-    // Pause begann die Seite mehrmals je Sekunde von vorn.
+    // Gemessen mit dem HLS von Chrome: Solange die Liste einer frischen Übertragung zwei Segmente nennt, bricht das Bild
+    // nach dem Wechsel der Qualität ab. Ohne Pause begann die Seite mehrmals je Sekunde von vorn.
     canPlay = 'maybe'
     vendor = 'Apple Computer, Inc.'
     const env = environment([200, 200, 200])
