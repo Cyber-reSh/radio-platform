@@ -31,10 +31,12 @@ function stage(retry = '20'): HTMLElement {
 }
 
 /** Nachgestellte Umgebung: Antworten der Hauptliste der Reihe nach, Pausen laufen erst auf Zuruf ab. */
-function environment(answers: Array<number | 'network'>): { deps: VideoPageDeps; fetched: string[]; waits: number[]; elapse: () => Promise<void>; library: ReturnType<typeof vi.fn> } {
+function environment(answers: Array<number | 'network'>): { deps: VideoPageDeps; fetched: string[]; waits: number[]; checks: number[]; elapse: () => Promise<void>; tick: () => Promise<void>; library: ReturnType<typeof vi.fn> } {
   const fetched: string[] = []
   const waits: number[] = []
+  const checks: number[] = []
   let pending: (() => void) | null = null
+  let check: { handle: number; run: () => void } | null = null
   const library = vi.fn(async () => FakeHls as unknown as HlsStatic)
   const deps: VideoPageDeps = {
     fetch: async (url) => {
@@ -46,9 +48,19 @@ function environment(answers: Array<number | 'network'>): { deps: VideoPageDeps;
     library,
     later: (run, seconds) => { waits.push(seconds); pending = run; return waits.length },
     cancel: () => {},
+    every: (run, seconds) => { checks.push(seconds); check = { handle: checks.length, run }; return checks.length },
+    cancelEvery: (handle) => { if (check?.handle === handle) check = null },
   }
+  const tick = async (): Promise<void> => { check?.run(); await settle() }
   const elapse = async (): Promise<void> => { const run = pending; pending = null; run?.(); await settle() }
-  return { deps, fetched, waits, elapse, library }
+  return { deps, fetched, waits, checks, elapse, tick, library }
+}
+
+/** Stellt nach, wie weit das Bild gelaufen ist und ob jemand es angehalten hat. */
+function playback(video: HTMLVideoElement, state: { time: number; paused?: boolean; ended?: boolean }): void {
+  Object.defineProperty(video, 'currentTime', { configurable: true, get: () => state.time })
+  Object.defineProperty(video, 'paused', { configurable: true, get: () => state.paused ?? false })
+  Object.defineProperty(video, 'ended', { configurable: true, get: () => state.ended ?? false })
 }
 
 async function settle(): Promise<void> {
@@ -166,6 +178,69 @@ describe('Seite mit dem Bild eines Senders', () => {
     expect(broken.waits).toEqual([20])
   })
 
+  it('fragt neu nach, wenn das Bild stehen bleibt, und sagt dann, dass der Sender nicht überträgt', async () => {
+    // Browser mit eigenem HLS melden das Ende einer Übertragung nicht: Das Bild friert ein, die Liste ist weg.
+    canPlay = 'maybe'
+    const env = environment([200, 404])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    const video = el.querySelector('video') as HTMLVideoElement
+    const status = el.querySelector('[role="status"]') as HTMLElement
+    const state = { time: 0 }
+    playback(video, state)
+    expect(env.checks).toEqual([20])
+
+    state.time = 8
+    await env.tick()
+    state.time = 16
+    await env.tick()
+    expect(env.fetched).toHaveLength(1)
+    expect(status.hidden).toBe(true)
+
+    // Zwei Prüfungen hintereinander dieselbe Stelle: Das Bild steht.
+    await env.tick()
+    expect(env.fetched).toHaveLength(2)
+    expect(status.textContent).toBe(OFFLINE_TEXT)
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(env.waits).toEqual([20])
+
+    // Die Prüfung endet mit dem Bild; erst die Nachfrage nach der Pause startet es wieder.
+    await env.tick()
+    expect(env.fetched).toHaveLength(2)
+  })
+
+  it('lässt ein angehaltenes und ein beendetes Bild in Ruhe', async () => {
+    canPlay = 'maybe'
+    const env = environment([200, 200])
+    const el = stage('30')
+    startVideoPage(el, env.deps)
+    await settle()
+    const state: { time: number; paused?: boolean; ended?: boolean } = { time: 12, paused: true }
+    playback(el.querySelector('video') as HTMLVideoElement, state)
+    expect(env.checks).toEqual([30])
+    for (let i = 0; i < 3; i++) await env.tick()
+    state.paused = false
+    state.ended = true
+    for (let i = 0; i < 3; i++) await env.tick()
+    expect(env.fetched).toHaveLength(1)
+  })
+
+  it('startet ein stehendes Bild über hls.js neu, wenn der Sender weiter überträgt', async () => {
+    const env = environment([200, 200])
+    const el = stage()
+    startVideoPage(el, env.deps)
+    await settle()
+    playback(el.querySelector('video') as HTMLVideoElement, { time: 4 })
+    await env.tick()
+    await env.tick()
+    expect(FakeHls.instances).toHaveLength(2)
+    expect(FakeHls.instances[0].destroyed).toBe(true)
+    expect(FakeHls.instances[1].source).toBe(SOURCE)
+    expect((el.querySelector('[role="status"]') as HTMLElement).hidden).toBe(true)
+    expect(env.checks).toEqual([20, 20])
+  })
+
   it('hört nach dem Anhalten auf nachzufragen', async () => {
     const env = environment([404, 200])
     const el = stage()
@@ -175,5 +250,17 @@ describe('Seite mit dem Bild eines Senders', () => {
     await env.elapse()
     expect(env.fetched).toHaveLength(1)
     expect(FakeHls.instances).toHaveLength(0)
+
+    // Auch die Prüfung auf ein stehendes Bild endet mit dem Anhalten.
+    canPlay = 'maybe'
+    const playing = environment([200, 200])
+    const second = stage()
+    const stopPlaying = startVideoPage(second, playing.deps)
+    await settle()
+    playback(second.querySelector('video') as HTMLVideoElement, { time: 3 })
+    await playing.tick()
+    stopPlaying()
+    await playing.tick()
+    expect(playing.fetched).toHaveLength(1)
   })
 })

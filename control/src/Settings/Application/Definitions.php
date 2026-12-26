@@ -133,7 +133,7 @@ final class Definitions
             new SettingDefinition('video.buffer_seconds', 'Ausgleichspuffer der Videokodierung', SettingDefinition::TYPE_INT, 2,
                 'Über so viele Sekunden gleicht die Kodierung Schwankungen der Bitrate aus. Ein größerer Wert erlaubt ruhigere Qualität und stärkere Spitzen.', 1, 10, 'Sekunden'),
             new SettingDefinition('video.page_retry_seconds', 'Erneuter Versuch auf der Seite mit dem Bild', SettingDefinition::TYPE_INT, 15,
-                'Überträgt ein Sender gerade kein Bild, fragt die öffentliche Seite mit dem Bild nach dieser Pause erneut nach. Ein kleinerer Wert zeigt den Beginn einer Übertragung früher und fragt öfter an.', 5, 300, 'Sekunden'),
+                'Überträgt ein Sender gerade kein Bild, fragt die öffentliche Seite mit dem Bild nach dieser Pause erneut nach. Im selben Abstand prüft sie, ob ein laufendes Bild weiterläuft; steht es bei zwei Prüfungen an derselben Stelle, fragt sie neu nach. Ein kleinerer Wert zeigt Beginn und Ende einer Übertragung früher und fragt öfter an.', 5, 300, 'Sekunden'),
             new SettingDefinition('video.auth_timeout_ms', 'Frist für die Prüfung des Streamschlüssels', SettingDefinition::TYPE_INT, 2000,
                 'So lange darf die Datenbank für die Prüfung eines Streamschlüssels brauchen. Dauert es länger, lehnt die Annahme die Anmeldung ab, und das Sendeprogramm versucht es erneut.', 200, 10000, 'Millisekunden'),
             new SettingDefinition('delivery.ownership_record_prefix', 'Name des TXT-Eintrags für eigene Domains', SettingDefinition::TYPE_STRING, \App\Delivery\Application\DnsCheck::DEFAULT_OWNERSHIP_PREFIX,

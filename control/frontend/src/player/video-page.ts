@@ -1,6 +1,7 @@
 // Seite mit dem Bild eines Senders (/player/video auf seiner Hörer-Adresse). Die Seite nennt in data-Attributen die
 // Hauptliste, das Stück mit hls.js und die Pause bis zum nächsten Versuch; hier steht der Ablauf: nachfragen, ob der
-// Sender überträgt, das Bild starten und nach einem Abbruch von selbst wieder nachfragen.
+// Sender überträgt, das Bild starten und nach einem Abbruch von selbst wieder nachfragen. Solange das Bild läuft,
+// prüft die Seite im Abstand der Pause, ob es weiterläuft: Ein stehendes Bild beginnt wieder mit der Nachfrage.
 import { HLS_ERROR, HLS_MEDIA_ERROR, NATIVE_HLS_TYPE, loadHlsLibrary } from './hls'
 import type { HlsErrorData, HlsLike, HlsStatic } from './hls'
 
@@ -24,6 +25,8 @@ export interface VideoPageDeps {
   library: (config: VideoPageConfig) => Promise<HlsStatic>
   later: (run: () => void, seconds: number) => unknown
   cancel: (handle: unknown) => void
+  every: (run: () => void, seconds: number) => unknown
+  cancelEvery: (handle: unknown) => void
 }
 
 /** Liest die Angaben der Seite; null, wenn die Hauptliste fehlt. */
@@ -44,6 +47,8 @@ const browserDeps: VideoPageDeps = {
   library: (config) => loadHlsLibrary({ url: config.source, script_url: config.hlsScript, script_integrity: config.hlsIntegrity, max_errors: 0 }),
   later: (run, seconds) => window.setTimeout(run, seconds * 1000),
   cancel: (handle) => window.clearTimeout(handle as number),
+  every: (run, seconds) => window.setInterval(run, seconds * 1000),
+  cancelEvery: (handle) => window.clearInterval(handle as number),
 }
 
 /**
@@ -57,6 +62,7 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
   if (!video || !status || !config) return () => {}
   let hls: HlsLike | null = null
   let timer: unknown = null
+  let check: unknown = null
   let stopped = false
 
   const show = (text: string | null): void => {
@@ -65,6 +71,8 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     video.hidden = text !== null
   }
   const release = (): void => {
+    deps.cancelEvery(check)
+    check = null
     hls?.destroy()
     hls = null
     video.removeAttribute('src')
@@ -76,11 +84,22 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     deps.cancel(timer)
     timer = deps.later(() => void probe(), config.retrySeconds)
   }
+  // Browser mit eigenem HLS melden das Ende einer Übertragung nicht, und auch hls.js kann hängen bleiben: Steht das
+  // Bild bei zwei Prüfungen an derselben Stelle, obwohl es laufen soll, beginnt die Seite wieder mit der Nachfrage.
+  const watch = (): void => {
+    let seen: number | null = null
+    deps.cancelEvery(check)
+    check = deps.every(() => {
+      if (!video.paused && !video.ended && video.currentTime === seen) void probe()
+      else seen = video.currentTime
+    }, config.retrySeconds)
+  }
   const play = async (): Promise<void> => {
     show(null)
     if (video.canPlayType(NATIVE_HLS_TYPE) !== '') {
       video.src = config.source
       void video.play().catch(() => {})
+      watch()
       return
     }
     let Library: HlsStatic
@@ -107,6 +126,7 @@ export function startVideoPage(stage: HTMLElement, deps: VideoPageDeps = browser
     hls.loadSource(config.source)
     hls.attachMedia(video)
     void video.play().catch(() => {})
+    watch()
   }
   async function probe(): Promise<void> {
     if (stopped) return
