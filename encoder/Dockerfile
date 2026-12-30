@@ -11,7 +11,7 @@ ARG OCAML_IMAGE=ocaml-pinned
 ARG DEBIAN_IMAGE=debian-pinned
 ARG RUST_IMAGE=rust-pinned
 
-FROM ocaml/opam:debian-13-ocaml-5.5@sha256:e14c728f9bae325f919f1000c5b9c75e700355e5cf2cb16e2bd52e2592fffb1b AS ocaml-pinned
+FROM ocaml/opam:debian-13-ocaml-5.6@sha256:a6f7ad2e05a36ea953b461e873f2e428ee6382f6620f107db107277e549c4756 AS ocaml-pinned
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-pinned
 FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS rust-pinned
 
