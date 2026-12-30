@@ -38,7 +38,7 @@
         "symfony/uid": "7.4.*",
         "symfony/validator": "7.4.*",
         "symfony/yaml": "7.4.*",
-        "web-auth/webauthn-lib": "~5.3.19"
+        "web-auth/webauthn-lib": "~5.4.4"
     },
     "config": {
         "allow-plugins": {
